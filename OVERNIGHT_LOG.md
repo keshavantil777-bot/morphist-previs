@@ -75,3 +75,47 @@ Carried: HUD chip/hint collision at ≤1366 px, faint undo/redo, rig label bleed
 
 Carried into cycle 3: Timeline < 9 (want bookmarks/markers, onion-skin ghosting, speed-curve
 readability), Director UX < 9 (Image Comp polish, 768p density), E shot-5 FPV graze.
+
+---
+## Cycle 3 — 04:45–04:55 IST · NLE markers, onion skin, Image Comp, research-driven prompts
+
+**Shipped**
+- **Timeline markers / bookmarks** (`project.markers[{t,label,color}]`, optional): `M` adds one at the
+  playhead, `[` / `]` jump, double-click the ruler to add + name, drag to move (snaps), right-click to
+  rename / recolour / delete. Snapping targets include markers. MCP: new `studio_set_markers` (24 tools total).
+- **Onion skin** (`O` / "Onion" button): ±6-frame edge-outline ghosts (red = past, green = future)
+  over the Final Shot, cached per frame. First version used a screen blend and was too faint; switched
+  to Sobel edges after visual check.
+- **Image Comp**: 2K / 4K / Pure Depth now copy the matching image prompt in the same click; active
+  aspect highlighted; overlay select stays in sync.
+- **768p density**: plan-view hint hidden < 1500 px, MP4 button label shortened, export path wraps.
+- **Prompt compiler (research: Seedance / Wan prompt guides — BytePlus ModelArk Seedance 2.0 guide,
+  Alibaba Model Studio video prompt guide)**: guides agree on (a) one consistent timestamp style,
+  (b) precise camera verbs over "moving camera", (c) explicit shot size / framing, (d) sound cues.
+  Video beats now read `[0:04–0:08.2] Shot 2 (4.2s) — CAMERA: orbits 196° counter-clockwise around
+  Hero Runner. Rig: Robotic Arm (Bolt)…` with measured verbs (orbit / dolly / crane / truck / pan /
+  tilt / roll / zoom / dolly-zoom, relative to the subject), FRAMING lines from projecting each pill
+  through the real lens (ECU…EWS + thirds placement), per-shot rig summary, markers as `MARK [m:ss]`,
+  and a new **SOUND** section (cue hits, slowed audio inside bullet-time ramps). Image prompts gain a
+  measured `Framing:` line.
+- **Move fitter** also tries raised-altitude variants (+0.7 / +1.5 m) → E shot-5 FPV dive no longer
+  grazes "Alley Wall R2".
+- CLAUDE.md rewritten for the Phase 2 architecture.
+
+**Tests**: test_studio 35/35, test_mcp 30/30 (new: markers tool, prompt verbs/framing/sound asserts,
+Image Comp one-click export + active aspect). MCP→browser latency median 35 ms.
+
+**Variation results** (`qa_screenshots/cycle_3/`)
+| Var | Audit | Notes |
+|---|---|---|
+| A | PASS | unchanged, clean |
+| B | PASS | unchanged, clean |
+| C | PASS | orbit + vertigo hold |
+| D | PASS | rack focus reads |
+| E | **PASS** | FPV dive fitted at 46 % radius, raised 0.7 m — clear of walls; 0 notes |
+
+| Stability | Timeline | Director UX | MCP | Optics | Physics |
+|---|---|---|---|---|---|
+| 9.4 | 9.2 | 9.1 | 9.5 | 9.1 | 9.4 |
+
+All categories ≥ 9.0. Next: speed-curve readability, final shot selection, morning report.
