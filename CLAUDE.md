@@ -1,0 +1,91 @@
+# FrameZero Studio — Claude Guide
+
+Local, browser-based 3D camera / optical previs studio (vanilla Three.js r170 + Node 20+) that replaces
+Blender blocking for **AI image comps** (Nano Banana, Seedream, Flux) and **AI video previs**
+(**HappyWan 4.0 / Prime** ≤ 45 s, **Seedance 2.5** ≤ 30 s).
+
+**Current phase: Phase 1 (standalone studio polish).** Do NOT build Phase 2 (MCP server `mcp.mjs`,
+WebSocket bridge, `camfix` tools, storyboard→project, API dispatch) until the user explicitly says so.
+
+## Run / Test
+```
+npm start                 # http://127.0.0.1:5811  (zero deps needed to run the studio)
+npm install               # only for render.mjs (puppeteer-core)
+node render.mjs --project <file.json> --out exports/x.mp4 [--start 0 --end 2 --width 1280 --height 720]
+node render.mjs --project <file.json> --out exports/x.png --mode still --width 3840 --height 2160
+```
+- `render.mjs` needs the server running, Chrome (or `CHROME_PATH`), and `ffmpeg` on PATH.
+- API smoke check: `curl http://127.0.0.1:5811/api/profile` and `/api/projects`.
+- Browser check: drive the page with puppeteer-core (`--use-gl=angle`); expect ZERO console errors /
+  shader warnings. Useful invariant: a static frame must have identical mean brightness at shutter
+  0°/90°/180°/360°; a `#c96a5b` pill rendered flat-on must read back as RGB (201,106,91).
+- Three.js loads from the jsDelivr CDN importmap in `public/index.html` (needs internet on first load).
+
+## Repo Map
+- `serve.mjs` — zero-dependency HTTP server bound to `127.0.0.1:5811`. REST: `GET/POST /api/profile`,
+  `GET /api/projects`, `GET/POST /api/projects/:name`, `POST /api/export-file` (dataURL → `exports/`),
+  `POST /api/render-offline` (spawns `render.mjs` on a temp copy in the OS temp dir).
+- `render.mjs` — headless Chrome flipbook: calls `window.FRAMEZERO_API.renderFrameDataURL` per frame,
+  FFmpeg → 24 fps H.264 MP4, or a single PNG still.
+- `studio.profile.json` — personal defaults, `savedMoves`, `promptRules.negativeLock`.
+- `projects/*.json` — scenes (pure JSON). `exports/` — rendered output.
+- `public/index.html`, `public/styles.css` — 3-viewport UI + timeline dock + Prompt Compiler modal.
+- `public/presets.js` — `SENSORS`, `ASPECTS`, `BASIC_PALETTE`, `RIGS` (10), `CAMERA_MOVES` (12),
+  `buildMoveKeyframes`, `createStarterScene` (alley_chase, product_comp, dialogue_two, minimal_void).
+- `public/camera_engine.js` — 3-clock solver (`evaluateClocks`), `sensorGate`, segment-aware
+  interpolation (`evaluateBase`: catmull / ease / robo_snap / linear / hold), tracking, FPV banking,
+  non-destructive shake, `evaluateCameraAt`, `runPhysicsAudit`.
+- `public/optical_post.js` — depth-mask & pill materials, `CinemaOpticalPipeline` (DOF + shutter MB).
+- `public/prompt_compiler.js` — `compilePrompt(project, t, 'image'|'happywan'|'seedance', profile)`.
+- `public/app.js` — scene build, single-WebGL-context multi-canvas blitting, gizmos, plan view,
+  timeline, exporters, `window.FRAMEZERO_API` (`loadProject`, `getProject`, `renderFrameDataURL`).
+
+## "Middle Gap" Hybrid Depth Doctrine
+- Environment = View-Z **depth mask** (near white → far black), auto-normalized per shot
+  (`far = max(distToAim * 2.8, 12)`), no shading, no textures.
+- Hero subjects = limbless **muted basic-color capsules** (`BASIC_PALETTE`) + optional white facing dot
+  (+Z local). No rigged humans, walk cycles, PBR, or lighting rigs — ever.
+- Optics on top: thin-lens CoC DOF, multi-sample shutter motion blur (9 samples on export, 3 in live
+  preview), real sensor gates, 12–200 mm.
+- Composition overlays and HUD are drawn only on the 2D preview canvas — never in exports.
+
+## Optics / Rendering Invariants (don't regress)
+- **Linear pipeline:** everything inside `CinemaOpticalPipeline` is linear light in HalfFloat targets.
+  The final blit is the ONLY linear→sRGB encode. Custom shaders output linear (depth shader converts its
+  display grey with `fzSrgbToLinear`); `THREE.Color(hex)` uniforms are already linear.
+- **Accumulation:** `renderer.autoClear` must be false while compositing sub-frames into `accumRT`
+  (otherwise every pass wipes the accumulator → frames ~1/N brightness). Scene passes temporarily turn
+  it back on so `scene.background` still clears (sketch / greybox looks).
+- **Sensor gate:** FOV comes from `sensorGate(project)` — wide frames use full sensor width, tall frames
+  full height (anamorphic: width × squeeze). DOF uses `st.gateHeight`. Prompts quote the same FOVs.
+- **DOF:** CoC → blur *radius* (diameter/2); max blur = 2 % of frame height so preview, 2K and 4K
+  match. Front samples only contribute if their own CoC reaches the pixel (no sharp-subject halos).
+  Known gather limitation: a blurred foreground edge stays hard over an in-focus subject.
+- **Focus distances are view-space Z** (along lens axis), not ray length.
+- **Blitting:** the GL canvas only grows; each view renders at viewport (0,0,w,h) bottom-left and is
+  copied with source y = `glCanvas.height - h`. Offscreen exports resize the canvas and must read
+  pixels (`consume`) before restoring the size.
+- **Hard cuts never interpolate:** keys at `t ≥ cut` belong to the next shot; edits near a cut target
+  the nearest key in the SAME shot (`nearestKeyInShot`).
+- Pure Depth PNG = crisp depth (no DOF, no motion blur). WebM pre-renders all frames, then plays them
+  back with frame-accurate timing.
+
+## 3-Clock Engine
+Playback time `t` (timeline) → `storyT` (objects; `storyScale`) and `camT` (camera keys; `camScale`)
+via `timeWarps[{t0,t1,storyScale,camScale,blend}]`. Shot segments are chosen by playback `t`;
+interpolation inside a shot uses `camT`. Note: a camera-slowing warp leaves `camT` permanently behind
+`t` for the rest of the timeline (current design — confirm with the user before changing).
+
+## Architectural Guardrails (non-negotiable)
+- Pure vanilla HTML/CSS/JS + Three.js. No React/Next/Vite/Tailwind/bundlers/build steps.
+- No Blender, no heavy 3D (rigged meshes, skeletal animation, PBR textures, complex lighting).
+- State stays pure local JSON: `projects/*.json`, `studio.profile.json`. Keep `window.FRAMEZERO_API`
+  backward compatible (render.mjs and Phase 2 depend on it). Servers bind to `127.0.0.1` only.
+- Keep project JSON schema backward compatible; new fields must be optional with defaults.
+
+## Project JSON (core fields)
+`name, fps, duration, aspect, look (hybrid|depth|greybox|sketch), sensor, shutterAngle, dofEnabled,
+motionBlurPreview, autoFocus, autoNormalizeDepth, depthNear, depthFar, overlay, rig, shake{enabled,
+intensity,frequency,breathing,walkBob,seed}, fpvBank, cuts[], timeWarps[], notes[{t0,t1,text}],
+trackedSubject, objects[{id,name,kind(pill|box|pillar|cone|vehicle|cue),color,size[w,h,d],posStart,
+posEnd,rotY,facingDot,cueStart,cueEnd}], keyframes[{t,pos,aim,lens,roll,aperture,focusDist|null,easing}]`

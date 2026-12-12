@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FrameZero Studio — 3D Optical Previs & Image Comp</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- TOP HEADER BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span class="brand-name">FRAMEZERO</span>
+      <span class="brand-tag">OPTICAL 3D STUDIO</span>
+    </div>
+
+    <div class="top-group">
+      <input id="projectName" class="input-title" type="text" value="alley_chase_hybrid" title="Project name" />
+      <button id="btnSaveProject" class="btn btn-sm" title="Save to projects/ folder">Save</button>
+      <select id="selStarter" class="select-sm" title="Load starter scene">
+        <option value="">Load Starter...</option>
+        <option value="alley_chase">Night Alley Chase (Bullet Time)</option>
+        <option value="product_comp">Product Pedestal (4:5 Image Comp)</option>
+        <option value="dialogue_two">Dialogue Two-Shot (Hard Cut)</option>
+        <option value="minimal_void">Minimal Void</option>
+      </select>
+    </div>
+
+    <div class="top-group">
+      <div class="seg-group" id="layoutBtns">
+        <button class="seg active" data-layout="studio" title="3-Viewport Studio (1)">3-View</button>
+        <button class="seg" data-layout="split" title="Final + 3D Split (2)">Split</button>
+        <button class="seg" data-layout="final" title="Full Final Shot / Image Comp (3)">Final</button>
+      </div>
+      <div id="auditBadge" class="audit-badge pass" title="Live 6-gate camera physics audit">PHYSICS PASS</div>
+      <button id="btnOpenPrompt" class="btn btn-accent">Prompt Compiler</button>
+      <button id="btnQuickStill" class="btn btn-primary" title="Export 2K Still PNG (with DOF & Motion Blur)">2K Still PNG</button>
+    </div>
+  </header>
+
+  <!-- MAIN 3-COLUMN WORKSPACE -->
+  <div class="workspace">
+    <!-- LEFT PANEL: SCENE / MOVES / EXPORT -->
+    <aside class="sidebar sidebar-left">
+      <div class="tabs">
+        <button class="tab active" data-tab="scene">Scene</button>
+        <button class="tab" data-tab="moves">Moves</button>
+        <button class="tab" data-tab="export">Export</button>
+      </div>
+
+      <!-- TAB: SCENE -->
+      <div class="tab-pane active" id="pane-scene">
+        <div class="section">
+          <div class="section-title">Add Placeholder Proxy</div>
+          <div class="btn-grid">
+            <button class="btn btn-sm" data-add="pill">+ Hero Pill</button>
+            <button class="btn btn-sm" data-add="box">+ Box / Wall</button>
+            <button class="btn btn-sm" data-add="pillar">+ Pillar</button>
+            <button class="btn btn-sm" data-add="cone">+ Pine Cone</button>
+            <button class="btn btn-sm" data-add="vehicle">+ Vehicle</button>
+            <button class="btn btn-sm" data-add="cue">+ VFX Cue</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">
+            <span>Scene Objects</span>
+            <button id="btnClearTrack" class="btn-link" title="Unlock subject tracking">Free Aim</button>
+          </div>
+          <div id="objectList" class="object-list"></div>
+        </div>
+
+        <div class="section" id="objectInspector" style="display:none;">
+          <div class="section-title">
+            <span>Selected Object</span>
+            <button id="btnDeleteObj" class="btn-link danger">Delete</button>
+          </div>
+          <div class="field">
+            <label>Name</label>
+            <input id="objName" type="text" />
+          </div>
+          <div class="field" id="objColorRow">
+            <label>Basic Color (Hero Pill)</label>
+            <div class="palette-row" id="paletteSwatches"></div>
+            <input id="objColor" type="color" value="#c96a5b" />
+          </div>
+          <div class="field-row" id="objDotRow">
+            <label class="check"><input id="objFacingDot" type="checkbox" checked /> White Facing Dot</label>
+            <button id="btnTrackSelected" class="btn btn-xs">Track Target</button>
+          </div>
+          <div class="field">
+            <label>Start Position (X, Y, Z)</label>
+            <div class="xyz">
+              <input id="objSX" type="number" step="0.2" />
+              <input id="objSY" type="number" step="0.2" />
+              <input id="objSZ" type="number" step="0.2" />
+            </div>
+          </div>
+          <div class="field">
+            <label>End Position (X, Y, Z)</label>
+            <div class="xyz">
+              <input id="objEX" type="number" step="0.2" />
+              <input id="objEY" type="number" step="0.2" />
+              <input id="objEZ" type="number" step="0.2" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Size (W, H, D)</label>
+            <div class="xyz">
+              <input id="objW" type="number" step="0.1" min="0.05" />
+              <input id="objH" type="number" step="0.1" min="0.05" />
+              <input id="objD" type="number" step="0.1" min="0.05" />
+            </div>
+          </div>
+          <div class="field" id="objCueRow" style="display:none;">
+            <label>VFX Cue Window (Start s / End s)</label>
+            <div class="xyz">
+              <input id="objCueStart" type="number" step="0.1" min="0" />
+              <input id="objCueEnd" type="number" step="0.1" min="0" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: CAMERA MOVES -->
+      <div class="tab-pane" id="pane-moves">
+        <div class="section">
+          <div class="section-title">Apply Move to Current Shot</div>
+          <p class="hint">Generates keyframes around your tracked subject for the active shot window.</p>
+          <div id="moveList" class="move-list"></div>
+        </div>
+        <div class="section">
+          <div class="section-title">Personal Saved Moves</div>
+          <div class="field-row">
+            <input id="saveMoveName" type="text" placeholder="My signature move..." />
+            <button id="btnSaveMove" class="btn btn-sm">Save</button>
+          </div>
+          <div id="savedMoveList" class="move-list"></div>
+        </div>
+      </div>
+
+      <!-- TAB: EXPORT -->
+      <div class="tab-pane" id="pane-export">
+        <div class="section">
+          <div class="section-title">Image Comp Exports (Instant)</div>
+          <p class="hint">Exports exact Final Shot with Hybrid Depth + Basic Color Pill + DOF + 9-sample Shutter Motion Blur (overlays hidden).</p>
+          <div class="btn-stack">
+            <button id="btnExpStill2K" class="btn btn-primary">Export 2K Still PNG</button>
+            <button id="btnExpStill4K" class="btn">Export 4K Still PNG</button>
+            <button id="btnExpPureDepth" class="btn">Export Pure B&amp;W Depth PNG</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Video &amp; Storyboard Exports</div>
+          <div class="btn-stack">
+            <button id="btnExpSheet" class="btn btn-accent">Export 12-Panel Frames Sheet PNG</button>
+            <button id="btnExpWebM" class="btn">Record Video (In-Browser WebM)</button>
+            <button id="btnExpOfflineMP4" class="btn">Render Flipbook MP4 (Headless + FFmpeg)</button>
+          </div>
+          <div class="field-row" style="margin-top:8px;">
+            <label class="tiny">Window (s):</label>
+            <input id="expStart" type="number" step="0.5" min="0" value="0" style="width:58px;" />
+            <span class="tiny">to</span>
+            <input id="expEnd" type="number" step="0.5" min="0.5" value="12" style="width:58px;" />
+          </div>
+          <div id="exportStatus" class="export-status"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Project JSON</div>
+          <div class="btn-grid">
+            <button id="btnDownloadJSON" class="btn btn-sm">Download JSON</button>
+            <label class="btn btn-sm" style="text-align:center;cursor:pointer;">
+              Import JSON <input id="fileImportJSON" type="file" accept=".json" hidden />
+            </label>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER: 3 SYNCHRONIZED VIEWPORTS -->
+    <main class="viewports layout-studio" id="viewportGrid">
+      <!-- VIEW 1: FINAL SHOT (OPTICAL CAMERA OUTPUT) -->
+      <section class="vp-card vp-final">
+        <div class="vp-header">
+          <span class="vp-title">FINAL SHOT <span class="badge" id="badgeLook">HYBRID DEPTH</span></span>
+          <div class="vp-actions">
+            <button id="btnPickFocus" class="btn btn-xs" title="Click anywhere in Final Shot to focus lens">Pick Focus</button>
+            <button id="btnLookAt" class="btn btn-xs" title="Aim camera at tracked subject (L)">Look At (L)</button>
+            <button id="btnLevelRoll" class="btn btn-xs" title="Reset camera roll to 0°">Level</button>
+          </div>
+        </div>
+        <div class="vp-body" id="finalWrap">
+          <canvas id="finalCanvas"></canvas>
+          <div class="hud-telemetry" id="hudTelemetry">35mm · f/2.8 · 180° · Focus 4.0m</div>
+          <div class="hud-hint">Drag: Pan/Tilt · Scroll: Dolly · Shift+Scroll: Zoom · Alt+Click: Focus</div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: 3D DIRECTOR VIEWPORT (GIZMOS & FRUSTUM) -->
+      <section class="vp-card vp-director">
+        <div class="vp-header">
+          <span class="vp-title">DIRECTOR 3D VIEW</span>
+          <div class="vp-actions">
+            <button id="btnGizmoMove" class="btn btn-xs active" title="Move Gizmo (W)">Move (W)</button>
+            <button id="btnGizmoRot" class="btn btn-xs" title="Rotate Gizmo (E)">Rot (E)</button>
+            <button id="btnGizmoCam" class="btn btn-xs active" title="Attach gizmo to active camera">Cam</button>
+          </div>
+        </div>
+        <div class="vp-body" id="directorWrap">
+          <canvas id="directorCanvas"></canvas>
+          <div class="hud-hint">Orbit: Left Drag · Pan: Right Drag · W/E: Camera Gizmo</div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: TOP-DOWN PLAN VIEW -->
+      <section class="vp-card vp-plan">
+        <div class="vp-header">
+          <span class="vp-title">TOP-DOWN FLOOR PLAN</span>
+          <div class="vp-actions">
+            <span class="tiny">Drag yellow keys to reshape camera path</span>
+          </div>
+        </div>
+        <div class="vp-body" id="planWrap">
+          <canvas id="planCanvas"></canvas>
+        </div>
+      </section>
+    </main>
+
+    <!-- RIGHT PANEL: FULL CINEMA OPTICS, RIG & SHAKE -->
+    <aside class="sidebar sidebar-right">
+      <div class="scroll-panel">
+        <!-- LOOK & DEPTH -->
+        <div class="section">
+          <div class="section-title">Render Look ("Middle Gap")</div>
+          <div class="seg-group full" id="lookBtns">
+            <button class="seg active" data-look="hybrid">Hybrid</button>
+            <button class="seg" data-look="depth">Depth</button>
+            <button class="seg" data-look="greybox">Grey</button>
+            <button class="seg" data-look="sketch">Sketch</button>
+          </div>
+          <div class="field-row" style="margin-top:8px;">
+            <label class="check"><input id="chkAutoDepth" type="checkbox" checked /> Auto-Normalize Depth Range</label>
+          </div>
+          <div class="slider-row">
+            <label>Depth Far <span id="valDepthFar">26m</span></label>
+            <input id="sldDepthFar" type="range" min="4" max="80" step="0.5" value="26" />
+          </div>
+        </div>
+
+        <!-- LENS & SENSOR -->
+        <div class="section">
+          <div class="section-title">Cinema Optics &amp; Framing</div>
+          <div class="field-2">
+            <div class="field">
+              <label>Aspect Ratio</label>
+              <select id="selAspect">
+                <option value="16:9">16:9 Cinema</option>
+                <option value="9:16">9:16 Vertical</option>
+                <option value="21:9">21:9 Scope</option>
+                <option value="4:5">4:5 Portrait</option>
+                <option value="3:2">3:2 Photo</option>
+                <option value="1:1">1:1 Square</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Overlay Guide</label>
+              <select id="selOverlay">
+                <option value="thirds">Rule of Thirds</option>
+                <option value="golden">Golden Ratio</option>
+                <option value="cross">Center Cross</option>
+                <option value="safe">Safe Margins</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label>Sensor Format</label>
+            <select id="selSensor">
+              <option value="full_frame">Full Frame (36×24mm)</option>
+              <option value="super35">Super 35 (24.9×14mm)</option>
+              <option value="medium_format">Medium Format (44mm)</option>
+              <option value="anamorphic_2x">Anamorphic 2x (36mm)</option>
+            </select>
+          </div>
+          <div class="slider-row">
+            <label>Focal Length <span id="valLens">35mm</span></label>
+            <input id="sldLens" type="range" min="12" max="200" step="1" value="35" />
+          </div>
+          <div class="chip-row" id="primeChips">
+            <button class="chip" data-mm="18">18</button>
+            <button class="chip" data-mm="24">24</button>
+            <button class="chip" data-mm="35">35</button>
+            <button class="chip" data-mm="50">50</button>
+            <button class="chip" data-mm="85">85</button>
+            <button class="chip" data-mm="135">135</button>
+          </div>
+        </div>
+
+        <!-- DEPTH OF FIELD & FOCUS -->
+        <div class="section">
+          <div class="section-title">
+            <span>Depth of Field &amp; Focus</span>
+            <label class="check"><input id="chkDof" type="checkbox" checked /> On</label>
+          </div>
+          <div class="slider-row">
+            <label>Aperture <span id="valAperture">f/2.8</span></label>
+            <input id="sldAperture" type="range" min="1.2" max="22" step="0.1" value="2.8" />
+          </div>
+          <div class="field-row">
+            <label class="check"><input id="chkAutoFocus" type="checkbox" checked /> Auto-Focus Tracked Hero</label>
+          </div>
+          <div class="slider-row">
+            <label>Focus Distance <span id="valFocusDist">4.0m</span></label>
+            <input id="sldFocusDist" type="range" min="0.3" max="40" step="0.1" value="4.0" />
+          </div>
+        </div>
+
+        <!-- SHUTTER & MOTION BLUR -->
+        <div class="section">
+          <div class="section-title">Shutter &amp; Motion Blur</div>
+          <div class="chip-row" id="shutterChips">
+            <button class="chip" data-shutter="0">0° Crisp</button>
+            <button class="chip" data-shutter="90">90°</button>
+            <button class="chip active" data-shutter="180">180° Cine</button>
+            <button class="chip" data-shutter="360">360°</button>
+          </div>
+          <div class="field-row" style="margin-top:6px;">
+            <label class="check"><input id="chkMbPreview" type="checkbox" /> Live Preview Motion Blur (3×)</label>
+          </div>
+          <p class="hint">Exports automatically render full 9-sample sub-frame optical motion blur.</p>
+        </div>
+
+        <!-- RIG, ROLL & EASING -->
+        <div class="section">
+          <div class="section-title">Camera Rig &amp; Dynamics</div>
+          <div class="field">
+            <label>Rig Profile</label>
+            <select id="selRig"></select>
+          </div>
+          <div class="field">
+            <label>Active Keyframe Easing</label>
+            <select id="selEasing">
+              <option value="catmull">Catmull-Rom (Smooth Cinema)</option>
+              <option value="ease">Ease In-Out (Human)</option>
+              <option value="robo_snap">Robotic Arm Snap (Zero Overshoot)</option>
+              <option value="linear">Linear (Constant)</option>
+              <option value="hold">Hold / Freeze</option>
+            </select>
+          </div>
+          <div class="slider-row">
+            <label>Camera Roll (Dutch) <span id="valRoll">0°</span></label>
+            <input id="sldRoll" type="range" min="-180" max="180" step="1" value="0" />
+          </div>
+          <div class="slider-row">
+            <label>FPV Turn Banking <span id="valFpvBank">0%</span></label>
+            <input id="sldFpvBank" type="range" min="0" max="1" step="0.05" value="0" />
+          </div>
+        </div>
+
+        <!-- NON-DESTRUCTIVE HANDHELD / CAMERA SHAKE -->
+        <div class="section">
+          <div class="section-title">
+            <span>Handheld / Camera Shake</span>
+            <label class="check"><input id="chkShake" type="checkbox" /> On</label>
+          </div>
+          <div class="slider-row">
+            <label>Intensity <span id="valShakeInt">14%</span></label>
+            <input id="sldShakeInt" type="range" min="0" max="1" step="0.02" value="0.14" />
+          </div>
+          <div class="slider-row">
+            <label>Frequency <span id="valShakeFreq">1.4 Hz</span></label>
+            <input id="sldShakeFreq" type="range" min="0.3" max="5" step="0.1" value="1.4" />
+          </div>
+          <div class="slider-row">
+            <label>Breathing Sway <span id="valShakeBreath">8%</span></label>
+            <input id="sldShakeBreath" type="range" min="0" max="0.4" step="0.01" value="0.08" />
+          </div>
+          <div class="slider-row">
+            <label>Walk Bob <span id="valShakeBob">5%</span></label>
+            <input id="sldShakeBob" type="range" min="0" max="0.3" step="0.01" value="0.05" />
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- BOTTOM TIMELINE DOCK -->
+  <footer class="timeline-dock">
+    <div class="tl-toolbar">
+      <div class="tl-group">
+        <button id="btnPlay" class="btn btn-primary btn-sm" title="Play / Pause (Space)">Play</button>
+        <button id="btnPrevF" class="btn btn-xs" title="Previous frame">&lt;</button>
+        <button id="btnNextF" class="btn btn-xs" title="Next frame">&gt;</button>
+        <span id="timecode" class="timecode">00:00.00 / 00:12.00 · f001</span>
+      </div>
+
+      <div class="tl-group">
+        <label class="check" title="Auto-save keyframes whenever you move the camera"><input id="chkAutoKey" type="checkbox" checked /> Auto-Key</label>
+        <button id="btnAddKey" class="btn btn-sm" title="Set camera keyframe at playhead (K)">+ Key (K)</button>
+        <button id="btnDelKey" class="btn btn-xs danger" title="Delete selected keyframe">Del Key</button>
+        <button id="btnAddCut" class="btn btn-sm" title="Insert hard cut at playhead (C)">Cut (C)</button>
+        <button id="btnClearCuts" class="btn btn-xs" title="Remove cut near playhead">Del Cut</button>
+      </div>
+
+      <div class="tl-group">
+        <button id="btnAddBullet" class="btn btn-xs" title="Add 2.5s Bullet Time speed warp at playhead">+ Bullet Time</button>
+        <button id="btnAddSlowMo" class="btn btn-xs" title="Add 2s Slow-Mo 0.25x warp at playhead">+ Slow-Mo</button>
+        <button id="btnAddHoldCam" class="btn btn-xs" title="Freeze camera while action continues">+ Hold Cam</button>
+        <select id="selDuration" class="select-sm" title="Timeline duration ceiling">
+          <option value="8">8s</option>
+          <option value="12" selected>12s</option>
+          <option value="15">15s</option>
+          <option value="30">30s (Seedance)</option>
+          <option value="45">45s (HappyWan)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="tl-tracks" id="tlTracks">
+      <div class="tl-ruler" id="tlRuler"></div>
+      <div class="tl-row">
+        <div class="tl-label">CAMERA KEYS</div>
+        <div class="tl-lane" id="laneKeys"></div>
+      </div>
+      <div class="tl-row">
+        <div class="tl-label">3-CLOCK SPEED</div>
+        <div class="tl-lane" id="laneWarps"></div>
+      </div>
+      <div class="tl-row">
+        <div class="tl-label">SHOT BEATS</div>
+        <div class="tl-lane" id="laneNotes"></div>
+      </div>
+      <div class="tl-playhead" id="tlPlayhead"></div>
+    </div>
+  </footer>
+
+  <!-- PROMPT COMPILER MODAL -->
+  <div class="modal-backdrop" id="promptModal" style="display:none;">
+    <div class="modal">
+      <div class="modal-header">
+        <span>Zero-Drift Prompt Compiler</span>
+        <div class="seg-group" id="promptModeBtns">
+          <button class="seg active" data-pmode="image">Image Comp</button>
+          <button class="seg" data-pmode="happywan">HappyWan 4.0</button>
+          <button class="seg" data-pmode="seedance">Seedance 2.5</button>
+        </div>
+        <button id="btnClosePrompt" class="btn btn-xs">Close</button>
+      </div>
+      <div class="modal-body">
+        <textarea id="promptOutput" readonly></textarea>
+      </div>
+      <div class="modal-footer">
+        <span class="hint">Compiled live from exact camera optics, focal length, aperture, DOF focus, cuts &amp; speed ramps.</span>
+        <button id="btnCopyPrompt" class="btn btn-primary">Copy Prompt</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,427 @@
+// FrameZero Studio — Cinema Sensors, Rigs, Basic Palette, 12 Camera Moves & Starter Scenes
+
+export const SENSORS = {
+  full_frame:    { name: 'Full Frame (36×24mm)',  width: 36.0,  height: 24.0,  squeeze: 1.0 },
+  super35:       { name: 'Super 35 (24.9×14mm)',  width: 24.89, height: 14.0,  squeeze: 1.0 },
+  medium_format: { name: 'Medium Format (44mm)',  width: 44.0,  height: 33.0,  squeeze: 1.0 },
+  anamorphic_2x: { name: 'Anamorphic 2x (36mm)',  width: 36.0,  height: 15.0,  squeeze: 2.0 },
+};
+
+export const ASPECTS = {
+  '16:9': { label: '16:9 Cinema',    ratio: 16 / 9,  w: 1280, h: 720  },
+  '9:16': { label: '9:16 Vertical',  ratio: 9 / 16,  w: 720,  h: 1280 },
+  '21:9': { label: '21:9 Scope',     ratio: 21 / 9,  w: 1680, h: 720  },
+  '4:5':  { label: '4:5 Portrait',   ratio: 4 / 5,   w: 960,  h: 1200 },
+  '3:2':  { label: '3:2 Photo',      ratio: 3 / 2,   w: 1200, h: 800  },
+  '1:1':  { label: '1:1 Square',     ratio: 1,       w: 1024, h: 1024 },
+};
+
+// Muted basic colors ("Middle Gap" — clear subject isolation with zero neon color bleed)
+export const BASIC_PALETTE = [
+  { name: 'Muted Terracotta', hex: '#c96a5b' },
+  { name: 'Warm Clay',        hex: '#c8a986' },
+  { name: 'Slate Blue',       hex: '#5d7ea3' },
+  { name: 'Ochre',            hex: '#c9a349' },
+  { name: 'Muted Sage',       hex: '#6e9678' },
+  { name: 'Signal Red',       hex: '#d63b36' },
+  { name: 'Mustard',          hex: '#d9b526' },
+  { name: 'Dusty Cyan',       hex: '#4aa3b5' },
+];
+
+export const RIGS = {
+  gimbal: {
+    name: 'Gimbal',
+    note: 'Smooth flowing operator move; balanced rotation & speed.',
+    maxDegPerS: 35, minDist: 1.8, maxSpeed: 4.0,
+    shake: { enabled: false, intensity: 0.08, frequency: 0.9, breathing: 0.04, walkBob: 0.0 },
+    defaultEasing: 'catmull', fpvBank: 0.0,
+  },
+  steadicam: {
+    name: 'Steadicam',
+    note: 'Heavier floating long-take feel with subtle breathing sway.',
+    maxDegPerS: 25, minDist: 1.8, maxSpeed: 3.0,
+    shake: { enabled: true, intensity: 0.07, frequency: 0.55, breathing: 0.07, walkBob: 0.03 },
+    defaultEasing: 'catmull', fpvBank: 0.0,
+  },
+  handheld: {
+    name: 'Handheld (Doc / Raw)',
+    note: 'Organic human breathing, subtle micro-tremor & responsive corrections.',
+    maxDegPerS: 55, minDist: 1.0, maxSpeed: 3.8,
+    shake: { enabled: true, intensity: 0.28, frequency: 1.8, breathing: 0.14, walkBob: 0.12 },
+    defaultEasing: 'ease', fpvBank: 0.0,
+  },
+  tripod: {
+    name: 'Tripod (Locked / Pan)',
+    note: 'Zero translation — pure pan/tilt/zoom precision.',
+    maxDegPerS: 45, minDist: 1.5, maxSpeed: 0.05,
+    shake: { enabled: false, intensity: 0.0, frequency: 0.5, breathing: 0.0, walkBob: 0.0 },
+    defaultEasing: 'ease', fpvBank: 0.0,
+  },
+  dolly: {
+    name: 'Cinema Dolly',
+    note: 'Rail-smooth translation with dead-level horizon.',
+    maxDegPerS: 22, minDist: 2.0, maxSpeed: 2.5,
+    shake: { enabled: false, intensity: 0.0, frequency: 0.5, breathing: 0.0, walkBob: 0.0 },
+    defaultEasing: 'ease', fpvBank: 0.0,
+  },
+  crane: {
+    name: 'Technocrane / Jib',
+    note: 'Sweeping vertical arcs with wide parallax coverage.',
+    maxDegPerS: 28, minDist: 2.2, maxSpeed: 5.0,
+    shake: { enabled: false, intensity: 0.0, frequency: 0.5, breathing: 0.0, walkBob: 0.0 },
+    defaultEasing: 'catmull', fpvBank: 0.0,
+  },
+  robo_arm: {
+    name: 'Robotic Arm (Bolt)',
+    note: 'Snappy high-speed motion-control whips that slam in & stop dead.',
+    maxDegPerS: 160, minDist: 0.5, maxSpeed: 8.0,
+    shake: { enabled: false, intensity: 0.0, frequency: 0.5, breathing: 0.0, walkBob: 0.0 },
+    defaultEasing: 'robo_snap', fpvBank: 0.0,
+  },
+  fpv_drone: {
+    name: 'FPV Cinewhoop / Drone',
+    note: 'High speed, proximity dives, ultra-wide lens & automatic turn banking.',
+    maxDegPerS: 200, minDist: 0.9, maxSpeed: 25.0,
+    shake: { enabled: true, intensity: 0.06, frequency: 3.5, breathing: 0.02, walkBob: 0.0 },
+    defaultEasing: 'catmull', fpvBank: 0.45,
+  },
+  car_mount: {
+    name: 'Car Mount / Russian Arm',
+    note: 'High-speed tracking with slight road-surface vibration.',
+    maxDegPerS: 25, minDist: 1.8, maxSpeed: 30.0,
+    shake: { enabled: true, intensity: 0.12, frequency: 4.8, breathing: 0.02, walkBob: 0.05 },
+    defaultEasing: 'catmull', fpvBank: 0.0,
+  },
+  probe_macro: {
+    name: 'Probe Macro (Laowa)',
+    note: 'Centimetre-close product snorkel lens with deep-focus precision.',
+    maxDegPerS: 90, minDist: 0.08, maxSpeed: 1.8,
+    shake: { enabled: false, intensity: 0.0, frequency: 0.5, breathing: 0.0, walkBob: 0.0 },
+    defaultEasing: 'robo_snap', fpvBank: 0.0,
+  },
+};
+
+export const CAMERA_MOVES = [
+  { id: 'push_in',          name: 'Push In',          rig: 'dolly',     desc: 'Smooth forward push toward hero' },
+  { id: 'pull_back',        name: 'Pull Back Reveal', rig: 'crane',     desc: 'Start tight, pull back & rise to reveal space' },
+  { id: 'orbit_180',        name: 'Orbit 180°',       rig: 'gimbal',    desc: 'Half-circle arc around hero' },
+  { id: 'hero_arc',         name: 'Low Hero Arc',     rig: 'steadicam', desc: '75° low-angle upward hero sweep' },
+  { id: 'vertigo',          name: 'Vertigo (Dolly Zoom)', rig: 'dolly', desc: 'Pull back while zooming 24mm -> 75mm' },
+  { id: 'crash_zoom',       name: 'Crash Zoom',       rig: 'robo_arm',  desc: 'Snappy 24mm -> 95mm focal punch' },
+  { id: 'bolt_whip',        name: 'Bolt Whip & Stop', rig: 'robo_arm',  desc: 'Robotic arm whip landing dead-stop on hero' },
+  { id: 'crane_up',         name: 'Crane Up',         rig: 'crane',     desc: 'Rise from eye level to high bird’s-eye' },
+  { id: 'fpv_dive',         name: 'FPV Dive & Bank',  rig: 'fpv_drone', desc: 'High sweeping dive with banking roll' },
+  { id: 'bullet_time',      name: 'Bullet Time 180°', rig: 'robo_arm',  desc: 'Freezes story clock (0.06x) + 180° orbit' },
+  { id: 'low_chase',        name: 'Low-Angle Chase',  rig: 'handheld',  desc: 'Dynamic low pursuit behind/beside hero' },
+  { id: 'rack_two_shot',    name: 'Rack Focus Pull',  rig: 'dolly',     desc: 'Subtle push with f/1.8 focus rack' },
+];
+
+/**
+ * Generates keyframes for a move preset between [tStart, tEnd] around target position getter.
+ */
+export function buildMoveKeyframes(moveId, tStart, tEnd, getTargetPos, baseLens = 35, baseAperture = 2.8) {
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const tm = 0.5 * (tStart + tEnd);
+  const s0 = getTargetPos(tStart);
+  const sm = getTargetPos(tm);
+  const s1 = getTargetPos(tEnd);
+  const mk = (t, pos, aim, lens, roll = 0, aperture = baseAperture, easing = 'catmull', focusDist = null) => ({
+    t: +t.toFixed(3),
+    pos: pos.map(v => +v.toFixed(3)),
+    aim: aim.map(v => +v.toFixed(3)),
+    lens: +lens.toFixed(1),
+    roll: +roll.toFixed(1),
+    aperture: +aperture.toFixed(1),
+    focusDist,
+    easing,
+  });
+
+  const eye = (s, dz = 1.25) => [s[0], s[1] + dz, s[2]];
+  let kfs = [];
+  let extraWarp = null;
+
+  switch (moveId) {
+    case 'push_in':
+      kfs = [
+        mk(tStart, [s0[0] + 0.9, 1.55, s0[2] + 6.0], eye(s0), baseLens, 0, baseAperture, 'ease'),
+        mk(tm,     [sm[0] + 0.5, 1.50, sm[2] + 4.1], eye(sm), baseLens + 6, 0, baseAperture, 'ease'),
+        mk(tEnd,   [s1[0] + 0.2, 1.45, s1[2] + 2.4], eye(s1, 1.35), baseLens + 14, 0, Math.min(baseAperture, 2.2), 'ease'),
+      ];
+      break;
+    case 'pull_back':
+      kfs = [
+        mk(tStart, [s0[0] + 0.4, 1.45, s0[2] + 2.5], eye(s0, 1.35), 45, 0, 2.2, 'catmull'),
+        mk(tm,     [sm[0] + 1.8, 2.50, sm[2] + 5.2], eye(sm, 1.2),  32, 0, 3.5, 'catmull'),
+        mk(tEnd,   [s1[0] + 3.4, 4.40, s1[2] + 9.0], eye(s1, 1.0),  22, 0, 5.6, 'catmull'),
+      ];
+      break;
+    case 'orbit_180':
+    case 'bullet_time': {
+      const r = 4.0;
+      const steps = 7;
+      for (let i = 0; i < steps; i++) {
+        const u = i / (steps - 1);
+        const tt = lerp(tStart, tEnd, u);
+        const sp = getTargetPos(tt);
+        const ang = u * Math.PI;
+        kfs.push(mk(tt, [sp[0] + Math.sin(ang) * r, lerp(1.45, 1.65, u), sp[2] + Math.cos(ang) * r], eye(sp), baseLens, 0, baseAperture, 'catmull'));
+      }
+      if (moveId === 'bullet_time') {
+        extraWarp = {
+          id: 'warp_' + Date.now(),
+          name: 'Bullet Time',
+          t0: +(tStart + 0.2).toFixed(2),
+          t1: +(tEnd - 0.2).toFixed(2),
+          storyScale: 0.06,
+          camScale: 1.0,
+          blend: 0.25,
+        };
+      }
+      break;
+    }
+    case 'hero_arc': {
+      const r = 3.8;
+      const steps = 5;
+      for (let i = 0; i < steps; i++) {
+        const u = i / (steps - 1);
+        const tt = lerp(tStart, tEnd, u);
+        const sp = getTargetPos(tt);
+        const ang = -0.35 + u * 1.35;
+        kfs.push(mk(tt, [sp[0] + Math.sin(ang) * r, lerp(0.65, 1.15, u), sp[2] + Math.cos(ang) * r], eye(sp, 1.32), lerp(28, 36, u), 0, 2.4, 'catmull'));
+      }
+      break;
+    }
+    case 'vertigo':
+      kfs = [
+        mk(tStart, [s0[0] + 0.2, 1.45, s0[2] + 2.6], eye(s0, 1.3), 24, 0, 2.8, 'ease'),
+        mk(tm,     [sm[0] + 0.2, 1.45, sm[2] + 4.8], eye(sm, 1.3), 45, 0, 2.8, 'ease'),
+        mk(tEnd,   [s1[0] + 0.2, 1.45, s1[2] + 8.0], eye(s1, 1.3), 75, 0, 2.8, 'ease'),
+      ];
+      break;
+    case 'crash_zoom':
+      kfs = [
+        mk(tStart, [s0[0] + 0.5, 1.50, s0[2] + 5.4], eye(s0, 1.35), 24, 0, 4.0, 'robo_snap'),
+        mk(tEnd,   [s1[0] + 0.4, 1.50, s1[2] + 5.1], eye(s1, 1.45), 95, 0, 1.8, 'robo_snap'),
+      ];
+      break;
+    case 'bolt_whip':
+      kfs = [
+        mk(tStart,          [s0[0] + 4.8, 2.6, s0[2] + 3.2], eye(s0, 1.1), 24, 12, 3.2, 'robo_snap'),
+        mk(lerp(tStart, tEnd, 0.55), [sm[0] + 0.3, 1.25, sm[2] + 2.1], eye(sm, 1.35), 50, -3, 1.8, 'robo_snap'),
+        mk(tEnd,            [s1[0] + 0.3, 1.25, s1[2] + 2.1], eye(s1, 1.35), 50, 0, 1.8, 'hold'),
+      ];
+      break;
+    case 'crane_up':
+      kfs = [
+        mk(tStart, [s0[0] + 1.4, 1.2, s0[2] + 4.0], eye(s0, 1.2), 32, 0, 2.8, 'catmull'),
+        mk(tm,     [sm[0] + 2.2, 3.8, sm[2] + 5.4], eye(sm, 1.1), 28, 0, 4.0, 'catmull'),
+        mk(tEnd,   [s1[0] + 3.0, 7.2, s1[2] + 7.2], eye(s1, 0.9), 24, 0, 5.6, 'catmull'),
+      ];
+      break;
+    case 'fpv_dive':
+      kfs = [
+        mk(tStart, [s0[0] + 6.5, 9.5, s0[2] + 9.0], eye(s0, 1.0), 16, 22, 4.0, 'catmull'),
+        mk(tm,     [sm[0] + 2.4, 3.8, sm[2] + 3.6], eye(sm, 1.2), 16, -16, 3.2, 'catmull'),
+        mk(tEnd,   [s1[0] - 2.6, 1.2, s1[2] - 2.4], eye(s1, 1.2), 18, 10, 2.8, 'catmull'),
+      ];
+      break;
+    case 'low_chase':
+      kfs = [
+        mk(tStart, [s0[0] + 1.3, 0.55, s0[2] + 3.8], eye(s0, 1.1), 24, -4, 2.4, 'catmull'),
+        mk(tm,     [sm[0] + 1.1, 0.62, sm[2] + 3.1], eye(sm, 1.15), 26, 3, 2.4, 'catmull'),
+        mk(tEnd,   [s1[0] + 0.9, 0.58, s1[2] + 2.5], eye(s1, 1.2), 28, -2, 2.0, 'catmull'),
+      ];
+      break;
+    case 'rack_two_shot':
+      kfs = [
+        mk(tStart, [s0[0] + 1.1, 1.48, s0[2] + 3.4], eye(s0, 1.35), 65, 0, 1.6, 'ease', 2.2),
+        mk(tm,     [sm[0] + 0.9, 1.48, sm[2] + 3.1], eye(sm, 1.35), 70, 0, 1.6, 'ease', 3.4),
+        mk(tEnd,   [s1[0] + 0.7, 1.48, s1[2] + 2.8], eye(s1, 1.35), 75, 0, 1.6, 'ease', 5.8),
+      ];
+      break;
+    default:
+      kfs = [
+        mk(tStart, [s0[0] + 1.0, 1.5, s0[2] + 5.0], eye(s0), baseLens),
+        mk(tEnd,   [s1[0] + 1.0, 1.5, s1[2] + 3.2], eye(s1), baseLens),
+      ];
+  }
+  return { keyframes: kfs, warp: extraWarp };
+}
+
+// ============================================================================
+// 4 Starter Scenes (Three.js right-handed Y-up coordinate system!)
+// ============================================================================
+export function createStarterScene(id = 'alley_chase') {
+  const baseMeta = {
+    version: 1,
+    fps: 24,
+    duration: 12,
+    targetModel: 'happywan',
+    aspect: '16:9',
+    look: 'hybrid',
+    sensor: 'full_frame',
+    shutterAngle: 180,
+    dofEnabled: true,
+    motionBlurPreview: false,
+    autoFocus: true,
+    autoNormalizeDepth: true,
+    depthNear: 0.6,
+    depthFar: 28.0,
+    overlay: 'thirds',
+    rig: 'gimbal',
+    shake: { enabled: false, intensity: 0.14, frequency: 1.4, breathing: 0.08, walkBob: 0.05, seed: 42 },
+    fpvBank: 0.0,
+    cuts: [],
+    timeWarps: [],
+    notes: [],
+  };
+
+  if (id === 'product_comp') {
+    return {
+      ...baseMeta,
+      name: 'product_still_comp',
+      duration: 8,
+      aspect: '4:5',
+      rig: 'robo_arm',
+      depthFar: 14.0,
+      trackedSubject: 'HERO_PRODUCT',
+      objects: [
+        { id: 'HERO_PRODUCT', name: 'Hero Product', kind: 'pill', color: '#c96a5b', size: [0.32, 0.72, 0.32], facingDot: false,
+          posStart: [0, 0.90, 0], posEnd: [0, 0.90, 0], rotY: 0 },
+        { id: 'PEDESTAL', name: 'Pedestal Plinth', kind: 'box', color: '#888888', size: [1.3, 0.9, 1.3],
+          posStart: [0, 0.0, 0], posEnd: [0, 0.0, 0], rotY: 0 },
+        { id: 'ARCH_L', name: 'Background Pillar L', kind: 'pillar', color: '#888888', size: [0.7, 5.0, 0.7],
+          posStart: [-2.6, 0.0, -3.5], posEnd: [-2.6, 0.0, -3.5], rotY: 0 },
+        { id: 'ARCH_R', name: 'Background Pillar R', kind: 'pillar', color: '#888888', size: [0.7, 5.0, 0.7],
+          posStart: [2.6, 0.0, -3.5], posEnd: [2.6, 0.0, -3.5], rotY: 0 },
+        { id: 'BACK_WALL', name: 'Studio Wall', kind: 'box', color: '#888888', size: [16, 8, 0.4],
+          posStart: [0, 0, -7.0], posEnd: [0, 0, -7.0], rotY: 0 },
+      ],
+      keyframes: [
+        { t: 0.0, pos: [1.8, 1.75, 2.8], aim: [0, 1.25, 0], lens: 85, roll: 0, aperture: 1.8, focusDist: null, easing: 'robo_snap' },
+        { t: 4.0, pos: [0.2, 1.38, 1.9], aim: [0, 1.25, 0], lens: 85, roll: 0, aperture: 1.6, focusDist: null, easing: 'robo_snap' },
+        { t: 8.0, pos: [-1.4, 1.55, 2.3], aim: [0, 1.25, 0], lens: 65, roll: 0, aperture: 2.0, focusDist: null, easing: 'ease' },
+      ],
+      notes: [
+        { t0: 0, t1: 8, text: 'Luxury perfume bottle resting on stone pedestal, soft architectural shadows, shallow f/1.8 bokeh.' },
+      ],
+    };
+  }
+
+  if (id === 'dialogue_two') {
+    return {
+      ...baseMeta,
+      name: 'dialogue_two_shot',
+      duration: 10,
+      aspect: '16:9',
+      rig: 'dolly',
+      depthFar: 22.0,
+      trackedSubject: 'CHAR_A',
+      objects: [
+        { id: 'CHAR_A', name: 'Character A', kind: 'pill', color: '#c96a5b', size: [0.50, 1.78, 0.36], facingDot: true,
+          posStart: [-1.1, 0, 0], posEnd: [-1.1, 0, 0], rotY: Math.PI / 2 },
+        { id: 'CHAR_B', name: 'Character B', kind: 'pill', color: '#5d7ea3', size: [0.52, 1.82, 0.36], facingDot: true,
+          posStart: [1.1, 0, 0], posEnd: [1.1, 0, 0], rotY: -Math.PI / 2 },
+        { id: 'TABLE', name: 'Cafe Table', kind: 'box', color: '#888888', size: [1.2, 0.78, 0.9],
+          posStart: [0, 0, 0], posEnd: [0, 0, 0], rotY: 0 },
+        { id: 'WALL_BG', name: 'Back Wall', kind: 'box', color: '#888888', size: [16, 4.5, 0.4],
+          posStart: [0, 0, -5.0], posEnd: [0, 0, -5.0], rotY: 0 },
+        { id: 'COL_1', name: 'Column L', kind: 'pillar', color: '#888888', size: [0.5, 4.5, 0.5],
+          posStart: [-4.0, 0, -3.2], posEnd: [-4.0, 0, -3.2], rotY: 0 },
+        { id: 'COL_2', name: 'Column R', kind: 'pillar', color: '#888888', size: [0.5, 4.5, 0.5],
+          posStart: [4.0, 0, -3.2], posEnd: [4.0, 0, -3.2], rotY: 0 },
+      ],
+      cuts: [4.5],
+      keyframes: [
+        { t: 0.0, pos: [2.6, 1.52, 2.0], aim: [-1.1, 1.42, 0], lens: 50, roll: 0, aperture: 2.0, focusDist: null, easing: 'ease' },
+        { t: 4.45, pos: [2.2, 1.52, 1.7], aim: [-1.1, 1.42, 0], lens: 58, roll: 0, aperture: 1.8, focusDist: null, easing: 'hold' },
+        { t: 4.5, pos: [-2.4, 1.55, 1.9], aim: [1.1, 1.45, 0], lens: 58, roll: 0, aperture: 1.8, focusDist: null, easing: 'ease' },
+        { t: 10.0, pos: [-1.9, 1.55, 1.5], aim: [1.1, 1.45, 0], lens: 68, roll: 0, aperture: 1.6, focusDist: null, easing: 'ease' },
+      ],
+      notes: [
+        { t0: 0, t1: 4.5, text: 'Over-the-shoulder on Character A speaking intensely across the cafe table.' },
+        { t0: 4.5, t1: 10, text: 'Reverse angle tight push-in on Character B reacting quietly.' },
+      ],
+    };
+  }
+
+  if (id === 'minimal_void') {
+    return {
+      ...baseMeta,
+      name: 'minimal_void',
+      duration: 10,
+      rig: 'gimbal',
+      depthFar: 24.0,
+      trackedSubject: 'HERO',
+      objects: [
+        { id: 'HERO', name: 'Hero Subject', kind: 'pill', color: '#c96a5b', size: [0.50, 1.80, 0.36], facingDot: true,
+          posStart: [0, 0, 2], posEnd: [0, 0, -6], rotY: Math.PI },
+      ],
+      keyframes: [
+        { t: 0.0, pos: [2.2, 1.55, 6.2], aim: [0, 1.25, 2], lens: 35, roll: 0, aperture: 2.8, focusDist: null, easing: 'catmull' },
+        { t: 5.0, pos: [1.8, 1.45, 1.8], aim: [0, 1.25, -2], lens: 40, roll: 0, aperture: 2.4, focusDist: null, easing: 'catmull' },
+        { t: 10.0, pos: [1.4, 1.20, -2.5], aim: [0, 1.30, -6], lens: 50, roll: 0, aperture: 2.0, focusDist: null, easing: 'catmull' },
+      ],
+      notes: [
+        { t0: 0, t1: 10, text: 'Hero walks steadily forward while camera tracks smoothly at eye level.' },
+      ],
+    };
+  }
+
+  // Default: Night Alley Chase (3 shots + Bullet Time)
+  const objects = [
+    { id: 'HERO', name: 'Hero Runner', kind: 'pill', color: '#c96a5b', size: [0.52, 1.80, 0.36], facingDot: true,
+      posStart: [0, 0, 6], posEnd: [0, 0, -14], rotY: Math.PI },
+    { id: 'CHASER', name: 'Pursuer', kind: 'pill', color: '#5d7ea3', size: [0.54, 1.84, 0.38], facingDot: true,
+      posStart: [-0.9, 0, 10.2], posEnd: [-0.7, 0, -10.5], rotY: Math.PI },
+    { id: 'BLDG_L1', name: 'Alley Wall L1', kind: 'box', color: '#888888', size: [4, 14, 16], posStart: [-5.5, 0, 4], posEnd: [-5.5, 0, 4], rotY: 0 },
+    { id: 'BLDG_L2', name: 'Alley Wall L2', kind: 'box', color: '#888888', size: [4, 16, 18], posStart: [-5.5, 0, -14], posEnd: [-5.5, 0, -14], rotY: 0 },
+    { id: 'BLDG_R1', name: 'Alley Wall R1', kind: 'box', color: '#888888', size: [4, 13, 16], posStart: [5.5, 0, 4], posEnd: [5.5, 0, 4], rotY: 0 },
+    { id: 'BLDG_R2', name: 'Alley Wall R2', kind: 'box', color: '#888888', size: [4, 15, 18], posStart: [5.5, 0, -14], posEnd: [5.5, 0, -14], rotY: 0 },
+    { id: 'CAR_1',   name: 'Parked Car',    kind: 'vehicle', color: '#888888', size: [1.85, 1.45, 4.3], posStart: [2.4, 0, -2.5], posEnd: [2.4, 0, -2.5], rotY: 0 },
+    { id: 'TREE_1',  name: 'Pine Tree L',   kind: 'cone', color: '#888888', size: [1.8, 5.2, 1.8], posStart: [-2.8, 0, -18], posEnd: [-2.8, 0, -18], rotY: 0 },
+    { id: 'TREE_2',  name: 'Pine Tree R',   kind: 'cone', color: '#888888', size: [2.0, 5.8, 2.0], posStart: [2.9, 0, -20], posEnd: [2.9, 0, -20], rotY: 0 },
+    { id: 'FLASH_1', name: 'Portal Flash Cue', kind: 'cue', color: '#f5a623', size: [0.7, 0.7, 0.7], posStart: [0, 1.6, -4.5], posEnd: [0, 1.6, -4.5], rotY: 0, cueStart: 5.2, cueEnd: 5.5 },
+  ];
+
+  // Add repeating street pillars for crisp depth parallax
+  for (let i = 0; i < 6; i++) {
+    const z = 8 - i * 5.2;
+    objects.push({ id: `LAMP_L${i}`, name: `Bollard L${i+1}`, kind: 'pillar', color: '#888888', size: [0.22, 3.6, 0.22], posStart: [-3.2, 0, z], posEnd: [-3.2, 0, z], rotY: 0 });
+    objects.push({ id: `LAMP_R${i}`, name: `Bollard R${i+1}`, kind: 'pillar', color: '#888888', size: [0.22, 3.6, 0.22], posStart: [3.2, 0, z], posEnd: [3.2, 0, z], rotY: 0 });
+  }
+
+  return {
+    ...baseMeta,
+    name: 'alley_chase_hybrid',
+    duration: 12,
+    rig: 'gimbal',
+    depthFar: 26.0,
+    trackedSubject: 'HERO',
+    cuts: [4.0, 8.2],
+    timeWarps: [
+      { id: 'warp_bt', name: 'Bullet Time', t0: 4.3, t1: 7.8, storyScale: 0.08, camScale: 1.0, blend: 0.25 },
+    ],
+    objects,
+    keyframes: [
+      // Shot 1: Low-angle sprint chase
+      { t: 0.0,  pos: [1.5, 0.65, 9.8],  aim: [0, 1.2, 6.0],  lens: 28, roll: 0,  aperture: 2.8, focusDist: null, easing: 'catmull' },
+      { t: 2.0,  pos: [1.3, 0.62, 6.3],  aim: [0, 1.2, 2.7],  lens: 30, roll: 0,  aperture: 2.6, focusDist: null, easing: 'catmull' },
+      { t: 3.95, pos: [1.1, 0.60, 2.8],  aim: [0, 1.2, -0.7], lens: 32, roll: 0,  aperture: 2.4, focusDist: null, easing: 'hold' },
+      // Shot 2: Bullet-time 180° orbit (story clock nearly frozen!)
+      { t: 4.0,  pos: [0.0, 1.45, 2.4],  aim: [0, 1.25, -1.0], lens: 35, roll: 0, aperture: 2.0, focusDist: null, easing: 'catmull' },
+      { t: 5.4,  pos: [3.2, 1.55, -0.6], aim: [0, 1.25, -1.2], lens: 35, roll: 4, aperture: 1.8, focusDist: null, easing: 'catmull' },
+      { t: 6.8,  pos: [2.1, 1.60, -4.1], aim: [0, 1.25, -1.4], lens: 35, roll: 0, aperture: 1.8, focusDist: null, easing: 'catmull' },
+      { t: 8.15, pos: [-0.8, 1.55, -4.6],aim: [0, 1.25, -1.6], lens: 38, roll: -3,aperture: 2.0, focusDist: null, easing: 'hold' },
+      // Shot 3: Crane pull-back reveal
+      { t: 8.2,  pos: [1.2, 1.50, -3.5], aim: [0, 1.2, -7.2],  lens: 42, roll: 0, aperture: 2.8, focusDist: null, easing: 'ease' },
+      { t: 10.0, pos: [2.2, 3.00, -5.0], aim: [0, 1.1, -10.5], lens: 30, roll: 0, aperture: 4.0, focusDist: null, easing: 'ease' },
+      { t: 12.0, pos: [3.2, 5.20, -6.5], aim: [0, 1.0, -14.0], lens: 24, roll: 0, aperture: 5.6, focusDist: null, easing: 'ease' },
+    ],
+    notes: [
+      { t0: 0.0, t1: 4.0, text: 'Low-angle chase: Hero sprints down rain-slicked alley ahead of Pursuer.' },
+      { t0: 4.0, t1: 8.2, text: 'Bullet-time 180° orbit around Hero mid-stride; brief flash cue at 5.2s.' },
+      { t0: 8.2, t1: 12.0, text: 'Time snaps back to 1x; crane pulls up and wide revealing open street and pine trees.' },
+    ],
+  };
+}

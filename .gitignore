@@ -1,0 +1,4 @@
+node_modules/
+exports/
+qa_screenshots/cycle_*/
+*.log

@@ -1,0 +1,17 @@
+{
+  "name": "framezero-studio",
+  "version": "1.0.0",
+  "description": "FrameZero Studio \u2014 Lightweight local 3D Camera & Optical Previs Studio (Hybrid Depth + Basic-Color Pills + Real DOF + Motion Blur) for AI Image Comps & Video (HappyWan 4.0 / Seedance 2.5).",
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs",
+    "render": "node render.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "optionalDependencies": {
+    "puppeteer-core": "^23.0.0"
+  },
+  "license": "MIT"
+}

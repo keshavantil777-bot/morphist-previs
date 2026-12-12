@@ -1,0 +1,24 @@
+{
+  "studio": "FrameZero",
+  "version": "1.0",
+  "defaults": {
+    "look": "hybrid",
+    "fps": 24,
+    "duration": 15,
+    "targetModel": "happywan",
+    "aspect": "16:9",
+    "sensor": "full_frame",
+    "focalLength": 35,
+    "aperture": 2.8,
+    "shutterAngle": 180,
+    "heroColor": "#c96a5b",
+    "autoNormalizeDepth": true,
+    "showFacingDot": true,
+    "overlay": "thirds"
+  },
+  "savedMoves": [],
+  "promptRules": {
+    "negativeLock": "No CGI, no 3D render, no depth map, no wireframe, no sketch, no cartoon, no plastic skin, no video game.",
+    "dialogueWordsPerSec": 2.5
+  }
+}
