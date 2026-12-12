@@ -440,6 +440,21 @@ export class Timeline {
     };
     line(c.cam, 'rgba(96,165,250,0.85)');
     line(c.story, 'rgba(251,146,60,0.95)');
+    // legend + scale (right edge of the visible lane) so the two curves read without a manual
+    const xr = this.canvas.clientWidth - 8;
+    ctx.font = '600 9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+    const lg = [['camera', '#60a5fa'], ['story', '#fb923c']];
+    let lx = xr;
+    for (const [txt, col] of lg) {
+      const w = ctx.measureText(txt).width;
+      ctx.fillStyle = 'rgba(12,14,20,0.8)'; ctx.fillRect(lx - w - 16, y + 3, w + 16, 12);
+      ctx.fillStyle = col; ctx.fillRect(lx - w - 13, y + 8, 8, 2);
+      ctx.fillStyle = '#d6dbe8'; ctx.fillText(txt, lx - 1, y + 9);
+      lx -= w + 20;
+    }
+    ctx.fillStyle = 'rgba(214,219,232,0.55)'; ctx.font = '8px Consolas, monospace';
+    ctx.fillText('1×', xr, sY(1) + 6);
+    ctx.textAlign = 'left';
   }
 
   drawSubjects(ctx) {
