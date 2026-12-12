@@ -4,11 +4,14 @@ Local, browser-based 3D camera / optical previs studio (vanilla Three.js r170 + 
 Blender blocking for **AI image comps** (Nano Banana, Seedream, Flux) and **AI video previs**
 (**HappyWan 4.0 / Prime** ≤ 45 s, **Seedance 2.5** ≤ 30 s).
 
-**Current phase: Phase 1 (standalone studio polish).** Do NOT build Phase 2 (MCP server `mcp.mjs`,
-WebSocket bridge, `camfix` tools, storyboard→project, API dispatch) until the user explicitly says so.
+**Current phase: Phase 2 built** (live two-way MCP server `mcp.mjs` + SSE bridge in `serve.mjs`).
+Not built: storyboard→project, external model API dispatch — ask before adding those.
 
 ## Run / Test
 ```
+npm test                  # tests/run_all.mjs → test_studio (UI, headless Chrome) + test_mcp (real stdio)
+npm run qa -- qa_screenshots/<dir>   # stress variations A–E via MCP → stills, sheets, MP4s, UI shots
+claude mcp add framezero -- node "<repo>/mcp.mjs"   # MCP (auto-starts serve.mjs if it is not running)
 npm start                 # http://127.0.0.1:5811  (zero deps needed to run the studio)
 npm install               # only for render.mjs (puppeteer-core)
 node render.mjs --project <file.json> --out exports/x.mp4 [--start 0 --end 2 --width 1280 --height 720]
@@ -19,12 +22,22 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
 - Browser check: drive the page with puppeteer-core (`--use-gl=angle`); expect ZERO console errors /
   shader warnings. Useful invariant: a static frame must have identical mean brightness at shutter
   0°/90°/180°/360°; a `#c96a5b` pill rendered flat-on must read back as RGB (201,106,91).
-- Three.js loads from the jsDelivr CDN importmap in `public/index.html` (needs internet on first load).
+- Three.js r170 is vendored in `public/vendor/three/` (importmap → local files; runs fully offline).
+- Tests boot their own server on a spare port with `FRAMEZERO_DATA_DIR` = temp dir (never touch user data).
+  `?headless=1` disables live sync + autosave (render.mjs uses it).
 
 ## Repo Map
-- `serve.mjs` — zero-dependency HTTP server bound to `127.0.0.1:5811`. REST: `GET/POST /api/profile`,
-  `GET /api/projects`, `GET/POST /api/projects/:name`, `POST /api/export-file` (dataURL → `exports/`),
-  `POST /api/render-offline` (spawns `render.mjs` on a temp copy in the OS temp dir).
+- `serve.mjs` — zero-dependency HTTP server bound to `127.0.0.1:5811` (`PORT`, `FRAMEZERO_DATA_DIR`).
+  Holds the authoritative **live project** + server-side undo/redo (coalesced per source/label/client within
+  1.2 s), persisted to `.live_session.json`. SSE `/api/live/events` (hello, project, activity, presence,
+  profile, projects, ping). REST: `/api/health`, `/api/live` GET/POST, `/api/live/undo|redo`,
+  `/api/live/activity`, `/api/profile`, `/api/projects[/:name]` (atomic write; DELETE → `projects/.trash/`),
+  `/api/projects/:name/duplicate`, `/api/export-file`, `/api/render-offline` (mp4|still|depth|sheet), `/api/exports`.
+- `mcp.mjs` — MCP stdio server (official SDK; logs to stderr only). 24 tools (`studio_*`) + resources
+  `framezero://profile`, `framezero://project/live`. Reads live state, mutates via `lib/studio_ops.mjs`,
+  POSTs back with `source:'mcp'`; the browser applies it within ~30 ms and shows a toast + activity entry.
+- `lib/studio_ops.mjs` — pure, non-mutating project ops built on the browser's own engine modules
+  (camfix, applyMove, setCuts/Optics/RigAndShake/TimeWarp/Notes/Markers, telemetry, stateSummary).
 - `render.mjs` — headless Chrome flipbook: calls `window.FRAMEZERO_API.renderFrameDataURL` per frame,
   FFmpeg → 24 fps H.264 MP4, or a single PNG still.
 - `studio.profile.json` — personal defaults, `savedMoves`, `promptRules.negativeLock`.
@@ -37,8 +50,14 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   non-destructive shake, `evaluateCameraAt`, `runPhysicsAudit`.
 - `public/optical_post.js` — depth-mask & pill materials, `CinemaOpticalPipeline` (DOF + shutter MB).
 - `public/prompt_compiler.js` — `compilePrompt(project, t, 'image'|'happywan'|'seedance', profile)`.
-- `public/app.js` — scene build, single-WebGL-context multi-canvas blitting, gizmos, plan view,
-  timeline, exporters, `window.FRAMEZERO_API` (`loadProject`, `getProject`, `renderFrameDataURL`).
+- `public/timeline.js` — canvas NLE timeline (tracks: shots, keys, optics, rig, speed, subjects, notes;
+  markers on the ruler), context menus + mini forms (never alert/prompt/confirm).
+- `public/app.js` — scene build, single-WebGL-context multi-canvas blitting, gizmos, plan view, live sync
+  (snapshot diff per frame → debounced POST, one undo step per gesture), autosave, project drawer, Image
+  Comp mode, onion skin, exporters, `window.FRAMEZERO_API` (`loadProject`, `getProject`, `renderFrameDataURL`,
+  `renderDepthDataURL`, `renderSheetDataURL`, `getState`, `setTime`, `timeline`, `flushSync`, `save`)
+  and `window.FRAMEZERO_DEBUG` (screen positions for tests).
+- `tests/` — `harness.mjs`, `test_studio.mjs`, `test_mcp.mjs`, `qa_variations.mjs`, `run_all.mjs`.
 
 ## "Middle Gap" Hybrid Depth Doctrine
 - Environment = View-Z **depth mask** (near white → far black), auto-normalized per shot
@@ -73,14 +92,25 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
 ## 3-Clock Engine
 Playback time `t` (timeline) → `storyT` (objects; `storyScale`) and `camT` (camera keys; `camScale`)
 via `timeWarps[{t0,t1,storyScale,camScale,blend}]`. Shot segments are chosen by playback `t`;
-interpolation inside a shot uses `camT`. Note: a camera-slowing warp leaves `camT` permanently behind
-`t` for the rest of the timeline (current design — confirm with the user before changing).
+interpolation inside a shot uses `camT`. The camera clock re-syncs at every hard cut (a warp's camera lag
+never leaks into later shots); story time carries across cuts.
+
+## Per-shot rigs, tracking, move fitting, audit
+- `rigRegions[{t0,t1,rig,shake?,fpvBank?,track?}]` override the global rig / shake / banking, and `track`
+  (object id, or null = free aim) overrides `trackedSubject` inside the region (`rigAt`, `trackedIdAt`).
+- `applyBuiltInMoveTo()` (camera_engine.js, used by UI AND MCP) builds a move against the subject's warped
+  story clock, then searches mirrored / tighter variants and scales travel so speed, rotation and min
+  distance fit the rig, the camera stays out of geometry and the subject keeps line of sight.
+- `runPhysicsAudit` gates: per-rig rotation / speed / min distance, shot length (<0.7 s, <2.0 s), dialogue
+  pace (>3.0 w/s in quotes), **camera inside geometry** (≥0.15 s) and **subject hidden behind X** (≥30 %).
+  Robo-arm limits follow MRMC Bolt specs (pan 350°/s → 300°/s, 8 m/s).
 
 ## Architectural Guardrails (non-negotiable)
 - Pure vanilla HTML/CSS/JS + Three.js. No React/Next/Vite/Tailwind/bundlers/build steps.
 - No Blender, no heavy 3D (rigged meshes, skeletal animation, PBR textures, complex lighting).
 - State stays pure local JSON: `projects/*.json`, `studio.profile.json`. Keep `window.FRAMEZERO_API`
-  backward compatible (render.mjs and Phase 2 depend on it). Servers bind to `127.0.0.1` only.
+  backward compatible (render.mjs, tests and the MCP bridge depend on it). Servers bind to `127.0.0.1` only.
+- Edit large files with uniqueness-checked replacements (a splice once silently deleted a block of app.js).
 - Keep project JSON schema backward compatible; new fields must be optional with defaults.
 
 ## Project JSON (core fields)
@@ -88,4 +118,5 @@ interpolation inside a shot uses `camT`. Note: a camera-slowing warp leaves `cam
 motionBlurPreview, autoFocus, autoNormalizeDepth, depthNear, depthFar, overlay, rig, shake{enabled,
 intensity,frequency,breathing,walkBob,seed}, fpvBank, cuts[], timeWarps[], notes[{t0,t1,text}],
 trackedSubject, objects[{id,name,kind(pill|box|pillar|cone|vehicle|cue),color,size[w,h,d],posStart,
-posEnd,rotY,facingDot,cueStart,cueEnd}], keyframes[{t,pos,aim,lens,roll,aperture,focusDist|null,easing}]`
+posEnd,rotY,facingDot,cueStart,cueEnd}], keyframes[{t,pos,aim,lens,roll,aperture,focusDist|null,easing}],
+rigRegions[{t0,t1,rig,shake?,fpvBank?,track?}], markers[{t,label,color}]`
