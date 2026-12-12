@@ -15,7 +15,7 @@ const EXPECTED_TOOLS = [
   'studio_load_project', 'studio_save_project', 'studio_get_state', 'studio_set_objects', 'studio_set_camera',
   'studio_set_keyframes', 'studio_set_cuts', 'studio_set_optics', 'studio_apply_move', 'studio_camfix',
   'studio_set_rig_and_shake', 'studio_set_time_warp', 'studio_set_notes', 'studio_audit', 'studio_render',
-  'studio_compile_prompt', 'studio_undo', 'studio_redo',
+  'studio_compile_prompt', 'studio_undo', 'studio_redo', 'studio_set_markers',
 ];
 
 const rep = makeReporter('test_mcp');
@@ -50,7 +50,7 @@ try {
     return { out, ms: Date.now() - t0, pollMs: ms };
   };
 
-  await rep.step('tools/list exposes all 23 tools', async () => {
+  await rep.step('tools/list exposes all 24 tools', async () => {
     const { tools } = await client.listTools();
     const names = tools.map(t => t.name);
     const missing = EXPECTED_TOOLS.filter(n => !names.includes(n));
@@ -194,6 +194,14 @@ try {
     const pc = out.pacing.find(x => x.t0 === 11);
     assert(pc.dialogueWords === 10 && !pc.fitsPace, JSON.stringify(pc));
     return `${ms}ms · ${pc.wordsPerSec} w/s flagged`;
+  });
+
+  await rep.step('studio_set_markers shows flags live', async () => {
+    const { ms } = await callLive('studio_set_markers', { add: [{ t: 5.2, label: 'FLASH' }, { t: 8.2, label: 'CRANE' }] },
+      p => (p.markers || []).length === 2 && p.markers[0].label === 'FLASH');
+    const s = await call('studio_get_state', { times: [0] });
+    assert(s.markers?.length === 2, 'markers missing from get_state');
+    return `${ms}ms`;
   });
 
   await rep.step('studio_audit flags the rushed dialogue', async () => {

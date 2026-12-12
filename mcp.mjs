@@ -340,6 +340,12 @@ export function buildServer() {
     removeAt: z.array(z.number()).optional(),
   }, async (a) => mutate((r) => `Notes: ${r.notes.length} beats`, (p) => ops.setNotes(p, a)));
 
+  tool(server, 'studio_set_markers', 'Timeline markers / bookmarks: named moments (e.g. "impact", "logo reveal") shown as flags on the ruler; the user jumps between them with [ and ].', {
+    markers: z.array(z.object({ t: z.number(), label: z.string().optional(), color: z.string().optional() })).optional().describe('Full replacement list'),
+    add: z.array(z.object({ t: z.number(), label: z.string().optional(), color: z.string().optional() })).optional(),
+    removeAt: z.array(z.number()).optional(),
+  }, async (a) => mutate((r) => `Markers: ${r.markers.length}`, (p) => ops.setMarkers(p, a)));
+
   // 12. audit ----------------------------------------------------------------
   tool(server, 'studio_audit', 'Run the full audit: rig rotation/speed limits, subject proximity, shot pacing (<0.7s / <2.0s), dialogue pace and model duration ceilings.', {}, async () => {
     const { project } = await getLive();

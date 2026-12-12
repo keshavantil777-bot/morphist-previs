@@ -277,6 +277,47 @@ try {
     return `t ${t1.toFixed(2)} → ${t3.toFixed(3)}`;
   });
 
+  await rep.step('Markers: M adds, [ ] jump, ruler double-click names one, drag retimes', async () => {
+    await page.focus('body');
+    await api(() => window.FRAMEZERO_API.setTime(1.5)); await key('KeyM');
+    await api(() => window.FRAMEZERO_API.setTime(7.25)); await key('KeyM');
+    let p = await proj();
+    assert(p.markers.length === 2 && p.markers[0].t === 1.5 && p.markers[1].t === 7.25, JSON.stringify(p.markers));
+    await api(() => window.FRAMEZERO_API.setTime(4)); await key('BracketRight');
+    assert(Math.abs((await state()).t - 7.25) < 1e-3, 'jump next');
+    await key('BracketLeft'); await key('BracketLeft');
+    assert(Math.abs((await state()).t - 1.5) < 1e-3, 'jump prev');
+    const r = await lane('ruler', 10.0);
+    await page.mouse.click(r.x, r.y, { clickCount: 2 });
+    await page.waitForSelector('.fz-form');
+    await page.$eval('.fz-form [data-field="label"]', el => { el.value = 'IMPACT'; });
+    await page.click('.fz-form button[type="submit"]');
+    p = await proj();
+    const imp = p.markers.find(m => m.label === 'IMPACT');
+    assert(imp && Math.abs(imp.t - 10) < 0.1, JSON.stringify(p.markers));
+    const m = await loc('marker', p.markers.indexOf(imp));
+    await page.mouse.move(m.x, m.y); await page.mouse.down(); await page.mouse.move(m.x - 40, m.y, { steps: 5 }); await page.mouse.up();
+    const moved = (await proj()).markers.find(x => x.label === 'IMPACT');
+    assert(moved.t < imp.t - 0.2, `marker drag ${imp.t} → ${moved.t}`);
+    await shot(page, 'ui_timeline_markers');
+    return `3 markers · IMPACT ${imp.t.toFixed(2)}s → ${moved.t.toFixed(2)}s`;
+  });
+
+  await rep.step('Onion skin (O) ghosts neighbouring frames into the Final view', async () => {
+    await api(() => window.FRAMEZERO_API.setTime(9.0));
+    await page.focus('body');
+    const grab = () => api(() => { const c = document.getElementById('finalCanvas'); const f = c._frameRect; const d = c.getContext('2d').getImageData(f.ox, f.oy, f.rw, f.rh).data; let s = 0; for (let i = 0; i < d.length; i += 16) s += Math.abs(d[i] - d[i + 1]); return s; });
+    await sleep(150);
+    const before = await grab();
+    await key('KeyO'); await sleep(250);
+    assert((await state()).onion, 'onion state');
+    const after = await grab();
+    await shot(page, 'ui_onion_skin');
+    await key('KeyO'); await sleep(100);
+    assert(after !== before && Math.abs(after - before) / Math.max(1, before) > 0.01, `onion changed nothing (${before} vs ${after})`);
+    return `tint delta ${((after - before) / Math.max(1, before) * 100).toFixed(1)}%`;
+  });
+
   // ---------------------------------------------------------------- viewports
   const finalRect = () => api(() => { const c = document.getElementById('finalCanvas'); const r = c.getBoundingClientRect(); const f = c._frameRect; return { x: r.left + (f.ox + f.rw / 2) * r.width / c.width, y: r.top + (f.oy + f.rh / 2) * r.height / c.height, w: f.rw * r.width / c.width, h: f.rh * r.height / c.height }; });
 

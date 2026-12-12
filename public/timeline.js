@@ -114,6 +114,7 @@ export class Timeline {
     for (const k of p.keyframes) if (k !== excludeRef && !this.selKeys.has(k)) cands.push(k.t);
     for (const w of p.timeWarps || []) if (w !== excludeRef) cands.push(w.t0, w.t1);
     for (const n of p.notes || []) if (n !== excludeRef) cands.push(n.t0, n.t1);
+    for (const m of p.markers || []) if (m !== excludeRef) cands.push(m.t);
     const tolT = 7 / this.pps();
     let best = null, bestD = tolT;
     for (const c of cands) { const d = Math.abs(c - t); if (d < bestD) { best = c; bestD = d; } }
@@ -201,6 +202,22 @@ export class Timeline {
       ctx.strokeStyle = 'rgba(224,82,82,0.55)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, RULER_H); ctx.lineTo(x, y); ctx.stroke();
     }
+    // Markers / bookmarks: flag on the ruler + faint line through every track
+    (p.markers || []).forEach((m, idx) => {
+      const x = Math.round(this.tToX(m.t)) + 0.5;
+      const col = m.color || '#f5c542';
+      ctx.strokeStyle = col + '55'; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(x, RULER_H); ctx.lineTo(x, y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(x - 5, 2); ctx.lineTo(x + 5, 2); ctx.lineTo(x + 5, 10); ctx.lineTo(x, 14); ctx.lineTo(x - 5, 10); ctx.closePath(); ctx.fill();
+      if (m.label) {
+        ctx.font = '700 9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(m.label).width;
+        ctx.fillStyle = 'rgba(14,16,22,0.85)'; ctx.fillRect(x + 7, 3, tw + 6, 12);
+        ctx.fillStyle = col; ctx.fillText(m.label, x + 10, 9.5);
+      }
+      this.hits.push({ type: 'marker', idx, ref: m, x0: x - 6, x1: x + 6, y0: 0, y1: RULER_H, z: 5 });
+    });
     // Playhead
     const px = Math.round(this.tToX(this.host.currentT())) + 0.5;
     ctx.strokeStyle = '#ff4d4d'; ctx.lineWidth = 1.5;
@@ -564,6 +581,11 @@ export class Timeline {
       }
       this.dirty = true; return;
     }
+    if (hit?.type === 'marker') {
+      this.drag = { type: 'marker', ref: hit.ref, a: hit.ref.t, t0: t, moved: false };
+      this.host.seek(hit.ref.t);
+      return;
+    }
     if (hit?.type === 'cut') {
       const cutT = this.project.cuts[hit.idx];
       const keyAtCut = this.project.keyframes.find(k => Math.abs(k.t - cutT) < 1e-3);
@@ -599,7 +621,7 @@ export class Timeline {
     let tt = clamp(t, 0, this.project.duration);
     if (this.snap) {
       const tol = 6 / this.pps();
-      for (const c of [...(this.project.cuts || []), ...this.project.keyframes.map(k => k.t)]) if (Math.abs(c - tt) < tol) return c;
+      for (const c of [...(this.project.cuts || []), ...this.project.keyframes.map(k => k.t), ...(this.project.markers || []).map(m => m.t)]) if (Math.abs(c - tt) < tol) return c;
     }
     return clamp(Math.round(tt * fps) / fps, 0, this.project.duration);
   }
@@ -673,6 +695,14 @@ export class Timeline {
       this.host.live('Moved cut');
       return;
     }
+    if (d.type === 'marker') {
+      d.ref.t = r3(clamp(this.snapT(d.a + (t - d.t0), d.ref), 0, p.duration));
+      d.moved = true;
+      this.host.seek(d.ref.t);
+      this.host.live('Moved marker');
+      this.autoScroll(x);
+      return;
+    }
     if (d.type === 'block') {
       const ref = d.ref, dt = t - d.t0;
       const minLen = d.kind === 'cue' ? 1 / this.fps() : 0.1;
@@ -706,7 +736,8 @@ export class Timeline {
       if (d.type === 'block' && d.kind === 'warp') this.project.timeWarps.sort((a, b) => a.t0 - b.t0);
       if (d.type === 'block' && d.kind === 'rig') this.project.rigRegions.sort((a, b) => a.t0 - b.t0);
       if (d.type === 'cut') this.project.cuts.sort((a, b) => a - b);
-      const label = { keys: `Retimed ${d.origin?.length || 1} key${(d.origin?.length || 1) > 1 ? 's' : ''}`, lens: 'Edited lens key', cut: 'Moved cut',
+      if (d.type === 'marker') this.project.markers.sort((a, b) => a.t - b.t);
+      const label = { marker: 'Moved marker', keys: `Retimed ${d.origin?.length || 1} key${(d.origin?.length || 1) > 1 ? 's' : ''}`, lens: 'Edited lens key', cut: 'Moved cut',
         block: { warp: 'Resized speed warp', rig: 'Moved rig region', note: 'Moved beat', cue: 'Retimed VFX cue' }[d.kind] }[d.type];
       this.host.commit(label || 'Timeline edit');
     }
@@ -720,6 +751,8 @@ export class Timeline {
     const p = this.project;
     if (x < LABEL_W) return;
     if (hit?.type === 'key' || hit?.type === 'lensDot') return this.editKey(hit.ref, e.clientX, e.clientY);
+    if (hit?.type === 'marker') return this.editMarker(hit.ref, e.clientX, e.clientY);
+    if (track === 'ruler') { const m = this.addMarker(this.snapScrub(t)); return this.editMarker(m, e.clientX, e.clientY); }
     if (hit?.type === 'cut') {
       p.cuts.splice(hit.idx, 1);
       this.host.commit('Merged shots (removed cut)');
@@ -729,7 +762,7 @@ export class Timeline {
     if (hit?.type === 'note' || hit?.type === 'noteEdgeL' || hit?.type === 'noteEdgeR') return this.editNote(hit.ref, e.clientX, e.clientY);
     if (hit?.type?.startsWith('rig')) { if (hit.ref) return this.rigMenu(hit.ref, e.clientX, e.clientY); }
     if (hit?.type?.startsWith('cue')) return this.editCue(hit.ref, e.clientX, e.clientY);
-    if (track === 'shots' || track === 'ruler') { this.host.seek(this.snapScrub(t)); this.host.addCut?.(); return; }
+    if (track === 'shots') { this.host.seek(this.snapScrub(t)); this.host.addCut?.(); return; }
     if (track === 'keys') { this.host.seek(this.snapScrub(t)); this.host.addKey(); return; }
     if (track === 'notes') {
       const n = { t0: r3(this.snapScrub(t)), t1: r3(Math.min(p.duration, this.snapScrub(t) + 2)), text: 'New beat' };
@@ -791,6 +824,17 @@ export class Timeline {
         { label: 'Edit cue timing…', action: () => this.editCue(o, e.clientX, e.clientY) },
         { label: 'Move cue to playhead', action: () => { const len = (o.cueEnd ?? 0.3) - (o.cueStart ?? 0); o.cueStart = r3(this.host.currentT()); o.cueEnd = r3(o.cueStart + len); this.host.commit('Moved VFX cue'); } },
       ], e.clientX, e.clientY);
+    }
+    if (hit?.type === 'marker') {
+      const m = hit.ref;
+      return showMenu([
+        { label: 'Rename / recolour marker…', action: () => this.editMarker(m, e.clientX, e.clientY) },
+        { label: 'Move marker to playhead', action: () => { m.t = r3(this.host.currentT()); p.markers.sort((a, b) => a.t - b.t); this.host.commit('Moved marker'); } },
+        { label: 'Delete marker', danger: true, action: () => { p.markers.splice(p.markers.indexOf(m), 1); this.host.commit('Deleted marker'); } },
+      ], e.clientX, e.clientY);
+    }
+    if (this.trackAt(y) === 'ruler') {
+      return showMenu([{ label: 'Add marker here  (M at playhead)', action: () => { const m = this.addMarker(this.snapScrub(t)); this.editMarker(m, e.clientX, e.clientY); } }], e.clientX, e.clientY);
     }
     if (hit?.type === 'cut') {
       return showMenu([{ label: 'Remove cut (merge shots)', danger: true, action: () => { p.cuts.splice(hit.idx, 1); this.host.commit('Merged shots (removed cut)'); } }], e.clientX, e.clientY);
@@ -910,6 +954,41 @@ export class Timeline {
     ], (v) => { o = this.project.objects.find(x => x.id === o.id) || o; o.cueStart = r3(v.cueStart); o.cueEnd = r3(Math.max(v.cueEnd, v.cueStart + 1 / this.fps())); this.host.commit('Retimed VFX cue'); }, cx, cy);
   }
 
+  // ---------------------------------------------------------------- markers
+  addMarker(t, label) {
+    const p = this.project;
+    p.markers = p.markers || [];
+    const tt = r3(clamp(t, 0, p.duration));
+    let m = p.markers.find(x => Math.abs(x.t - tt) < 1e-3);
+    if (!m) {
+      m = { t: tt, label: label ?? `M${p.markers.length + 1}`, color: MARKER_COLORS[p.markers.length % MARKER_COLORS.length] };
+      p.markers.push(m); p.markers.sort((a, b) => a.t - b.t);
+      this.host.commit(`Marker "${m.label}" @ ${tt.toFixed(2)}s`);
+    }
+    return m;
+  }
+  /** Jump to the previous (-1) / next (+1) marker from the playhead. Returns the marker or null. */
+  jumpMarker(dir) {
+    const ms = (this.project.markers || []).slice().sort((a, b) => a.t - b.t);
+    const now = this.host.currentT();
+    const m = dir > 0 ? ms.find(x => x.t > now + 1e-3) : ms.slice().reverse().find(x => x.t < now - 1e-3);
+    if (m) { this.host.seek(m.t); this.ensureVisible(m.t); }
+    return m || null;
+  }
+  editMarker(m0, cx, cy) {
+    const t0 = m0.t;
+    showForm('Marker / bookmark', [
+      { id: 'label', label: 'Label', value: m0.label || '', text: true },
+      { id: 't', label: 'Time (s)', value: m0.t, step: 1 / this.fps() },
+      { id: 'color', label: 'Colour', value: m0.color || MARKER_COLORS[0], options: Object.fromEntries(MARKER_COLORS.map((c, i) => [c, MARKER_NAMES[i]])) },
+    ], (v) => {
+      const m = (this.project.markers || []).find(x => Math.abs(x.t - t0) < 1e-4) || m0;
+      Object.assign(m, { label: v.label.slice(0, 40), t: r3(clamp(v.t, 0, this.project.duration)), color: v.color });
+      this.project.markers.sort((a, b) => a.t - b.t);
+      this.host.commit(`Edited marker "${m.label}"`);
+    }, cx, cy);
+  }
+
   // ---------------------------------------------------------------- key ops
   selectedOrPrimary() {
     if (this.selKeys.size) return [...this.selKeys].filter(k => this.project.keyframes.includes(k));
@@ -983,6 +1062,9 @@ export function showMenu(items, cx, cy) {
   place(m, cx, cy);
   return m;
 }
+
+export const MARKER_COLORS = ['#f5c542', '#4fd1c5', '#f97373', '#a78bfa', '#7ee2b8', '#ffffff'];
+const MARKER_NAMES = ['Amber', 'Teal', 'Red', 'Violet', 'Mint', 'White'];
 
 export function showForm(title, fields, onApply, cx, cy) {
   closeFloating();

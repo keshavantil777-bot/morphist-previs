@@ -402,8 +402,57 @@ function drawCompositionOverlay(ctx, x, y, w, h, mode) {
 // ============================================================================
 // RENDER ALL 3 VIEWPORTS
 // ============================================================================
+// Onion skin: ghost frames ±N frames around the playhead in the Final view (red = past, green = future)
+const onion = { on: false, frames: 6, canvas: null };
+function setOnion(on) {
+  onion.on = on;
+  document.getElementById('btnOnion')?.classList.toggle('active', on);
+  toast(on ? `Onion skin ON (±${onion.frames} frames)` : 'Onion skin OFF');
+}
+function renderOnionGhosts(rw, rh) {
+  if (!onion.on || isPlaying) return null;
+  const fps = project.fps || 24;
+  const times = [-onion.frames, onion.frames].map(f => currentT + f / fps).filter(t => t >= 0 && t <= project.duration);
+  if (!times.length) return null;
+  const sig = `${projVersion}|${currentT.toFixed(4)}|${rw}x${rh}|${project.look}`;
+  if (onion.sig === sig && onion.canvas) return onion.canvas;   // paused: reuse the cached ghosts
+  if (!onion.canvas) onion.canvas = document.createElement('canvas');
+  const oc = onion.canvas; oc.width = rw; oc.height = rh;
+  const octx = oc.getContext('2d');
+  const out = octx.createImageData(rw, rh);
+  const tmp = document.createElement('canvas'); tmp.width = rw; tmp.height = rh;
+  const tctx = tmp.getContext('2d', { willReadFrequently: true });
+  for (const t of times) {
+    setSceneAtTime(t, true);
+    glRenderer.setRenderTarget(null);
+    glRenderer.setViewport(0, 0, rw, rh); glRenderer.setScissor(0, 0, rw, rh); glRenderer.setScissorTest(true);
+    glRenderer.clear();
+    glRenderer.render(scene, finalCam);
+    glRenderer.setScissorTest(false);
+    tctx.drawImage(glRenderer.domElement, 0, glRenderer.domElement.height - rh, rw, rh, 0, 0, rw, rh);
+    const d = tctx.getImageData(0, 0, rw, rh).data;
+    // Edge outline (Sobel-lite on luma + chroma) tinted red (past) / green (future)
+    const [cr, cg, cb] = t < currentT ? [255, 96, 84] : [84, 255, 150];
+    const L = (i) => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 + Math.abs(d[i] - d[i + 2]) * 0.6;
+    for (let y = 1; y < rh - 1; y++) {
+      for (let x = 1; x < rw - 1; x++) {
+        const i = (y * rw + x) * 4;
+        const gx = L(i + 4) - L(i - 4), gy = L(i + rw * 4) - L(i - rw * 4);
+        const g = Math.abs(gx) + Math.abs(gy);
+        if (g > 26) {
+          const a = Math.min(255, g * 3);
+          if (a > out.data[i + 3]) { out.data[i] = cr; out.data[i + 1] = cg; out.data[i + 2] = cb; out.data[i + 3] = a; }
+        }
+      }
+    }
+  }
+  octx.putImageData(out, 0, 0);
+  onion.sig = sig;
+  return oc;
+}
+
 function renderFrame() {
-  const st = setSceneAtTime(currentT, true);
+  let st = setSceneAtTime(currentT, true);
 
   // --- 1. FINAL SHOT VIEWPORT (Optical DOF + Optional Preview Motion Blur + Aspect Letterbox) ---
   const fWrap = document.getElementById('finalWrap');
@@ -423,6 +472,8 @@ function renderFrame() {
   applyRenderLook(project.look, false);
 
   const mbSamples = (project.motionBlurPreview && project.shutterAngle > 0) ? 3 : 1;
+  const ghosts = renderOnionGhosts(rw, rh);
+  if (ghosts) st = setSceneAtTime(currentT, true);
 
   optical.renderOpticalFrame(
     scene, finalCam,
@@ -446,6 +497,10 @@ function renderFrame() {
   finalCtx.fillRect(0, 0, fw, fh);
   const sy = glRenderer.domElement.height - rh;
   finalCtx.drawImage(glRenderer.domElement, 0, sy, rw, rh, ox, oy, rw, rh);
+  if (ghosts) {
+    finalCtx.save(); finalCtx.globalAlpha = 0.85;
+    finalCtx.drawImage(ghosts, ox, oy); finalCtx.restore();
+  }
   drawCompositionOverlay(finalCtx, ox, oy, rw, rh, project.overlay);
 
   // Border around active aspect frame
@@ -1465,6 +1520,7 @@ function initStaticUI() {
   bindShake('sldShakeBob', 'walkBob', v => { document.getElementById('valShakeBob').textContent = `${Math.round(v * 100)}%`; });
 
   // Viewport buttons
+  document.getElementById('btnOnion').addEventListener('click', () => setOnion(!onion.on));
   document.getElementById('btnPickFocus').addEventListener('click', (e) => {
     pickFocusMode = !pickFocusMode;
     e.target.classList.toggle('active', pickFocusMode);
@@ -1608,6 +1664,10 @@ function initStaticUI() {
     else if (k === 't') lookAtTrackedSubject();
     else if (k === 'i') setImageComp(!document.body.classList.contains('image-comp'));
     else if (k === 'p') openProjectDrawer();
+    else if (k === 'm') { const m = timeline.addMarker(currentT); toast(`Marker "${m.label}" @ ${currentT.toFixed(2)}s`); }
+    else if (e.key === '[') timeline.jumpMarker(-1);
+    else if (e.key === ']') timeline.jumpMarker(1);
+    else if (k === 'o') setOnion(!onion.on);
     else if (k === 'f') { timeline.fit(); document.getElementById('tlZoom').value = '0'; }
     else if (e.key === '.') frameDirectorOn(gizmoTarget === 'camera' ? 'camera' : selectedObjId);
     else if (k === 'escape') { if (document.body.classList.contains('image-comp')) setImageComp(false); closeProjectDrawer(); }
@@ -2138,7 +2198,7 @@ window.FRAMEZERO_API = {
   renderSheetDataURL: () => buildFramesSheetDataURL(),
   getState: () => ({
     t: currentT, rev: liveRev, version: projVersion, live: liveConnected, playing: isPlaying, selectedKfIndex, selectedObjId,
-    saveState: document.getElementById('saveState').textContent, imageComp: document.body.classList.contains('image-comp'),
+    saveState: document.getElementById('saveState').textContent, imageComp: document.body.classList.contains('image-comp'), onion: onion.on,
     camera: evaluateCameraAt(project, currentT, false), audit: runPhysicsAudit(project),
   }),
   setTime: (t) => { currentT = clamp(t, 0, project.duration); syncOpticsUI(); renderFrame(); return currentT; },
