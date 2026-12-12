@@ -236,6 +236,9 @@ try {
     assert(/50mm|50 mm/.test(img), 'image prompt lacks 50mm');
     assert(/21:9/.test(hw) && /SEEDANCE/i.test(sd), 'video prompts');
     assert(/Bullet Time/i.test(hw), 'speed ramp missing from HappyWan prompt');
+    assert(/CAMERA: [a-z]/.test(sd) && /FRAMING: opens on/.test(sd) && /\[0:00–0:0\d/.test(sd), 'beats lack camera verbs / framing / timestamps');
+    assert(/orbits \d+°/.test(hw), 'bullet-time orbit not described');
+    assert(/5\. SOUND/.test(hw) && /Framing: /.test(img), 'sound / framing sections');
     return `${img.length}/${hw.length}/${sd.length} chars`;
   });
 

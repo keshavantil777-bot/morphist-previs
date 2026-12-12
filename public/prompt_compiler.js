@@ -5,7 +5,110 @@
 //   3. Seedance 2.5 (up to 30s)
 
 import { SENSORS, RIGS, BASIC_PALETTE } from './presets.js';
-import { evaluateCameraAt, evaluateObjectPos, len3, sub3 } from './camera_engine.js';
+import { evaluateCameraAt, evaluateObjectPos, len3, sub3, rigAt, trackedIdAt } from './camera_engine.js';
+
+/** m:ss or m:ss.s — one consistent timestamp style for every beat (video models key off it). */
+export function fmtTC(t) {
+  const m = Math.floor(t / 60), sec = t - m * 60;
+  const whole = Math.abs(sec - Math.round(sec)) < 0.05;
+  return `${m}:${whole ? String(Math.round(sec)).padStart(2, '0') : sec.toFixed(1).padStart(4, '0')}`;
+}
+
+/**
+ * Projects every hero pill through the real lens at time t and names the framing like a script supervisor:
+ * shot size from the fraction of frame height the subject fills, placement from its screen position.
+ * Returns [{ name, size, place, frac }] for subjects in frame, largest first.
+ */
+export function describeFraming(project, t) {
+  const st = evaluateCameraAt(project, t, false);
+  const f = sub3(st.aim, st.pos); const fl = Math.hypot(...f) || 1; const fw = f.map(v => v / fl);
+  let r = [-fw[2], 0, fw[0]]; const rl = Math.hypot(r[0], r[2]) || 1; r = [r[0] / rl, 0, r[2] / rl];
+  const u = [r[1] * fw[2] - r[2] * fw[1], r[2] * fw[0] - r[0] * fw[2], r[0] * fw[1] - r[1] * fw[0]];
+  const tanV = Math.tan((st.fovV * Math.PI / 180) / 2), tanH = Math.tan((st.fovH * Math.PI / 180) / 2);
+  const out = [];
+  for (const o of (project.objects || []).filter(x => x.kind === 'pill')) {
+    const p = evaluateObjectPos(o, st.clocks.storyT, project.duration);
+    const h = o.size?.[1] || 1.8;
+    const c = [p[0], p[1] + h * 0.5, p[2]];
+    const d = sub3(c, st.pos);
+    const z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
+    if (z < 0.2) continue;
+    const x = (d[0] * r[0] + d[2] * r[2]) / (z * tanH);
+    const y = (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / (z * tanV);
+    const frac = h / (2 * z * tanV);
+    if (Math.abs(x) > 1.15 || Math.abs(y) > 1.6) continue;
+    const size = frac > 2.6 ? 'extreme close-up' : frac > 1.6 ? 'close-up' : frac > 1.15 ? 'medium close-up'
+      : frac > 0.8 ? 'medium shot' : frac > 0.55 ? 'medium-full shot' : frac > 0.3 ? 'full shot' : frac > 0.12 ? 'wide shot' : 'extreme wide shot';
+    const place = x < -0.45 ? 'left third' : x > 0.45 ? 'right third' : Math.abs(x) < 0.15 ? 'dead center' : x < 0 ? 'left of center' : 'right of center';
+    out.push({ name: o.name || o.id, size, place, frac: +frac.toFixed(2) });
+  }
+  return out.sort((a, b) => b.frac - a.frac);
+}
+
+function framingText(project, t) {
+  const fr = describeFraming(project, t);
+  if (!fr.length) return 'no hero subject in frame (environment / establishing frame)';
+  return fr.slice(0, 3).map((f, i) => i === 0 ? `${f.size} of ${f.name}, ${f.place}` : `${f.name} ${f.place} (${f.size})`).join('; ');
+}
+
+/**
+ * Measures what the camera actually does across [t0, t1] relative to the subject it is filming and
+ * returns precise cinematography verbs, strongest first ("orbits 170° clockwise around Hero Runner,
+ * craning up 1.4 m, zooming 24→35mm").
+ */
+export function describeCameraMove(project, t0, t1) {
+  const N = 10, samples = [];
+  for (let i = 0; i <= N; i++) {
+    const t = t0 + 0.02 + (t1 - t0 - 0.04) * (i / N);
+    const st = evaluateCameraAt(project, t, false);
+    const tid = trackedIdAt(project, t);
+    const subj = (project.objects || []).find(o => o.id === tid);
+    const sp = subj ? evaluateObjectPos(subj, st.clocks.storyT, project.duration) : st.aim;
+    samples.push({ st, sp, subj });
+  }
+  const a = samples[0], b = samples[N];
+  const fwd = (st) => { const d = sub3(st.aim, st.pos); const l = Math.hypot(d[0], d[1], d[2]) || 1; return d.map(v => v / l); };
+  const yaw = (st) => Math.atan2(fwd(st)[0], -fwd(st)[2]) * 180 / Math.PI;
+  const pitch = (st) => Math.asin(Math.max(-1, Math.min(1, fwd(st)[1]))) * 180 / Math.PI;
+  const wrap = (d) => ((d + 540) % 360) - 180;
+  // orbit: signed angle swept by the camera around the subject (top view)
+  let orbit = 0, pan = 0;
+  for (let i = 1; i <= N; i++) {
+    const p = samples[i - 1], q = samples[i];
+    const a0 = Math.atan2(p.st.pos[0] - p.sp[0], p.st.pos[2] - p.sp[2]), a1 = Math.atan2(q.st.pos[0] - q.sp[0], q.st.pos[2] - q.sp[2]);
+    orbit += wrap((a1 - a0) * 180 / Math.PI);
+    pan += wrap(yaw(q.st) - yaw(p.st));
+  }
+  const dist = (s) => Math.hypot(s.st.pos[0] - s.sp[0], s.st.pos[2] - s.sp[2]);
+  const dDist = dist(b) - dist(a);
+  const dY = (b.st.pos[1] - b.sp[1]) - (a.st.pos[1] - a.sp[1]);
+  const travel = len3(sub3(b.st.pos, a.st.pos));
+  const right = (() => { const f = fwd(a.st); const r = [-f[2], 0, f[0]]; const l = Math.hypot(r[0], r[2]) || 1; return [r[0] / l, 0, r[2] / l]; })();
+  // truck / crane are measured RELATIVE to the subject (a camera running beside a runner is not "trucking")
+  const relVec = sub3(sub3(b.st.pos, b.sp), sub3(a.st.pos, a.sp));
+  const lateral = relVec[0] * right[0] + relVec[2] * right[2];
+  const subjTravel = len3(sub3(b.sp, a.sp));
+  const tilt = pitch(b.st) - pitch(a.st);
+  const roll = (b.st.roll || 0) - (a.st.roll || 0);
+  const name = a.subj?.name || 'the subject';
+  const parts = [];
+  if (subjTravel > 1.0 && travel > 0.8 && Math.abs(orbit) <= 35) parts.push([subjTravel * 0.5, `travels ${travel.toFixed(1)}m with ${name}`]);
+  if (Math.abs(orbit) > 35) parts.push([Math.abs(orbit) / 30, `orbits ${Math.round(Math.abs(orbit))}° ${orbit > 0 ? 'counter-clockwise' : 'clockwise'} around ${name}`]);
+  if (Math.abs(dDist) > 0.6) parts.push([Math.abs(dDist), dDist < 0 ? `dollies in ${Math.abs(dDist).toFixed(1)}m toward ${name}` : `dollies out ${dDist.toFixed(1)}m from ${name}`]);
+  if (Math.abs(dY) > 0.5) parts.push([Math.abs(dY) * 1.2, dY > 0 ? `cranes up ${dY.toFixed(1)}m` : `cranes down ${Math.abs(dY).toFixed(1)}m`]);
+  if (Math.abs(orbit) <= 35 && Math.abs(lateral) > 0.8) parts.push([Math.abs(lateral) * 0.8, `trucks ${lateral > 0 ? 'right' : 'left'} ${Math.abs(lateral).toFixed(1)}m`]);
+  if (Math.abs(orbit) <= 35 && Math.abs(pan) > 12) parts.push([Math.abs(pan) / 20, `pans ${pan > 0 ? 'right' : 'left'} ${Math.round(Math.abs(pan))}°`]);
+  if (Math.abs(tilt) > 8) parts.push([Math.abs(tilt) / 20, `tilts ${tilt > 0 ? 'up' : 'down'} ${Math.round(Math.abs(tilt))}°`]);
+  if (Math.abs(roll) > 90) parts.push([Math.abs(roll) / 60, `${Math.abs(roll) >= 300 ? 'full barrel roll' : `rolls ${Math.round(Math.abs(roll))}°`}`]);
+  else if (Math.abs(roll) > 6) parts.push([Math.abs(roll) / 30, `Dutch-rolls ${Math.round(roll)}°`]);
+  const dl = b.st.lens - a.st.lens;
+  if (Math.abs(dl) > 4) parts.push([Math.abs(dl) / 15, `${dl > 0 ? 'zooms in' : 'zooms out'} ${Math.round(a.st.lens)}→${Math.round(b.st.lens)}mm${travel > 0.5 && Math.sign(dDist) === Math.sign(dl) ? ' (dolly-zoom / vertigo)' : ''}`]);
+  if (!parts.length) parts.push([0, travel < 0.08 ? (subjTravel > 0.5 ? `static, locked-off as ${name} moves through frame` : 'static, locked-off') : 'subtle drift, near-static']);
+  parts.sort((x, y) => y[0] - x[0]);
+  const spd = travel / Math.max(0.1, t1 - t0);
+  const pace = spd > 4 ? ' — fast, energetic' : spd < 0.4 && travel > 0.08 ? ' — slow, deliberate' : '';
+  return parts.slice(0, 3).map(p => p[1]).join(', ') + pace;
+}
 
 function classifyHeight(y) {
   if (y < 0.55) return "worm's-eye / floor-level";
@@ -74,6 +177,7 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
       `- Lens: ${Math.round(st.lens)}mm ${classifyLens(st.lens)} (${st.fovH.toFixed(0)}° H-FOV × ${st.fovV.toFixed(0)}° V-FOV)`,
       `- Aperture & Focus: f/${st.aperture.toFixed(1)}, focused at ${st.focusDist.toFixed(2)}m (${project.dofEnabled ? 'matching exact shallow bokeh falloff in reference' : 'deep focus'})`,
       `- Shutter / Motion Blur: ${project.shutterAngle}° shutter angle`,
+      `- Framing: ${framingText(project, currentT)}`,
       `- Camera Angle: ${classifyHeight(st.pos[1])} (height ${st.pos[1].toFixed(2)}m, pitch ${st.pitchDeg >= 0 ? '+' : ''}${st.pitchDeg.toFixed(0)}°${Math.abs(st.roll) > 1 ? `, Dutch roll ${st.roll.toFixed(0)}°` : ''})`,
       ``,
       `[SUBJECT & GEOMETRY MAPPING]`,
@@ -99,27 +203,28 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     const t0 = cuts[i], t1 = cuts[i + 1];
     const st0 = evaluateCameraAt(project, t0 + 0.02, false);
     const st1 = evaluateCameraAt(project, t1 - 0.02, false);
-    const distDelta = st1.distToAim - st0.distToAim;
-    const dy = st1.pos[1] - st0.pos[1];
-    let moveTxt = 'tracking / orbiting';
-    if (len3(sub3(st1.pos, st0.pos)) < 0.08) moveTxt = Math.abs(st1.lens - st0.lens) > 5 ? 'locked position with optical zoom' : 'locked off';
-    else if (distDelta < -0.5) moveTxt = 'pushing in';
-    else if (distDelta > 0.5)  moveTxt = 'pulling back';
-    else if (Math.abs(dy) > 0.6) moveTxt = dy > 0 ? 'craning up' : 'descending';
+    const moveTxt = describeCameraMove(project, t0, t1);
+    const shotRig = rigAt(project, (t0 + t1) / 2);
+    const shotShake = shotRig.shake?.enabled ? ` + handheld shake ${Math.round((shotRig.shake.intensity || 0) * 100)}%` : '';
+    const trackId = trackedIdAt(project, (t0 + t1) / 2);
+    const trackName = (project.objects || []).find(o => o.id === trackId)?.name;
 
     const warps = (project.timeWarps || []).filter(w => w.t0 < t1 && w.t1 > t0);
-    const warpTxt = warps.map(w => ` | SPEED RAMP ${w.t0.toFixed(1)}s–${w.t1.toFixed(1)}s: ${w.name} (story ${w.storyScale}x, camera ${w.camScale}x)`).join('');
+    const warpTxt = warps.map(w => ` | SPEED RAMP [${fmtTC(Math.max(t0, w.t0))}–${fmtTC(Math.min(t1, w.t1))}]: ${w.name} (subjects ${w.storyScale}x, camera ${w.camScale}x)`).join('');
+    const marks = (project.markers || []).filter(m => m.t >= t0 - 1e-3 && m.t < t1 - 1e-3);
     const rack = Math.abs(st1.focusDist - st0.focusDist) > 0.35;
     const focusTxt = `focus ${st0.focusDist.toFixed(2)}m${rack ? `→${st1.focusDist.toFixed(2)}m (${project.autoFocus !== false ? 'follow focus on subject' : 'rack focus'})` : ''}`;
     const apTxt = `f/${st0.aperture.toFixed(1)}${Math.abs(st1.aperture - st0.aperture) > 0.25 ? `→f/${st1.aperture.toFixed(1)}` : ''}`;
     const note = (project.notes || []).find(n => n.t0 <= t0 + 0.2 && n.t1 >= t0 + 0.2)?.text || 'Action continues seamlessly following the placeholder trajectory.';
 
     beatLines.push(
-      `[${t0.toFixed(1)}s – ${t1.toFixed(1)}s | Shot ${i + 1}] ` +
+      `[${fmtTC(t0)}–${fmtTC(t1)}] Shot ${i + 1} (${(t1 - t0).toFixed(1)}s) — CAMERA: ${moveTxt}. Rig: ${RIGS[shotRig.rigId]?.name || shotRig.rigId}${shotShake}${trackName ? `, framing locked on ${trackName}` : ''}.\n  OPTICS: ` +
       `${Math.round(st0.lens)}mm${Math.abs(st1.lens - st0.lens) > 2 ? `→${Math.round(st1.lens)}mm` : ''} ${classifyLens(st0.lens)} ` +
       `(${st0.fovH.toFixed(0)}° H-FOV), ${apTxt}, ${focusTxt}, ${classifyHeight(st0.pos[1])} (camera height ${st0.pos[1].toFixed(2)}m, pitch ${st0.pitchDeg.toFixed(0)}°` +
-      `${Math.abs(st0.roll) > 1.5 ? `, roll ${st0.roll.toFixed(0)}°` : ''}), ~${st0.distToAim.toFixed(1)}m from subject, ${moveTxt}${warpTxt}.\n` +
-      `  Action: ${note}`
+      `${Math.abs(st0.roll) > 1.5 ? `, roll ${st0.roll.toFixed(0)}°` : ''}), ~${st0.distToAim.toFixed(1)}m from subject${warpTxt}.\n` +
+      `  FRAMING: opens on ${framingText(project, t0 + 0.05)}${(() => { const a = framingText(project, t0 + 0.05), b = framingText(project, t1 - 0.05); return a !== b ? ` → ends on ${b}` : ''; })()}.\n` +
+      `  ACTION: ${note}` +
+      marks.map(m => `\n  MARK [${fmtTC(m.t)}] ${m.label}`).join('')
     );
   }
 
@@ -136,15 +241,40 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     ...(mappingLines.length ? mappingLines : ['- Replace all grey depth geometry with photorealistic location surfaces.']),
     ``,
     `3. CAMERA RIG & OPTICAL PROFILE`,
-    `- Rig Feel: ${rig.name} (${rig.note})${project.shake?.enabled ? ' with subtle organic handheld breathing/micro-sway' : ''}`,
+    rigSummaryLine(project, rig, cuts),
     `- Sensor & Shutter: ${sensor.name}, ${project.shutterAngle}° shutter, ${fps}fps natural cinema motion blur`,
     `- Film Aesthetic: Naturalistic 35mm cinematography, authentic skin texture, grounded practical lighting, zero synthetic gloss.`,
     ``,
     `4. TIMELINE BEATS & CAMERA MATH`,
     ...beatLines,
     ``,
-    `5. HARD CONTINUITY & NEGATIVE LOCK`,
+    `5. SOUND`,
+    ...soundLines(project, cues),
+    ``,
+    `6. HARD CONTINUITY & NEGATIVE LOCK`,
     `- Maintain exact subject count (${pills.length || 1}), wardrobe, hand/prop persistence, and screen direction across every cut.`,
     `- ${negLock}`,
   ].join('\n');
+}
+
+function rigSummaryLine(project, rig, cuts) {
+  const per = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const r = rigAt(project, (cuts[i] + cuts[i + 1]) / 2);
+    const nm = RIGS[r.rigId]?.name || r.rigId;
+    if (!per.length || per[per.length - 1].nm !== nm) per.push({ nm, shots: [i + 1] }); else per[per.length - 1].shots.push(i + 1);
+  }
+  if (per.length <= 1) return `- Rig Feel: ${rig.name} (${rig.note})${project.shake?.enabled ? ' with subtle organic handheld breathing/micro-sway' : ''}`;
+  return `- Rig Feel per shot: ${per.map(p => `${p.nm} (shot${p.shots.length > 1 ? 's' : ''} ${p.shots.join(', ')})`).join(' → ')} — each shot must keep its own rig's motion character.`;
+}
+
+function soundLines(project, cues) {
+  const out = ['- Natural diegetic location ambience; footsteps and movement synced to the subjects on screen.'];
+  for (const c of cues) out.push(`- [${fmtTC(c.cueStart ?? 0)}] ${c.name}: sharp transient hit / whoosh synced exactly to the light flash.`);
+  for (const w of project.timeWarps || []) {
+    if (w.storyScale < 0.5) out.push(`- [${fmtTC(w.t0)}–${fmtTC(w.t1)}] ${w.name}: audio slows and stretches into a low, muffled drone; snaps back to real time at ${fmtTC(w.t1)}.`);
+    else if (w.storyScale > 1.5) out.push(`- [${fmtTC(w.t0)}–${fmtTC(w.t1)}] ${w.name}: accelerated whoosh / pitch rise.`);
+  }
+  if ((project.cuts || []).length) out.push('- Hard cuts are clean picture cuts; ambience carries continuously across them.');
+  return out;
 }
