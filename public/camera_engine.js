@@ -593,13 +593,13 @@ export function applyBuiltInMoveTo(project, moveId, t0, t1, { subjectId = null, 
     const yFloor = 0.25;
     let best = null;
     const candidates = [];
-    for (const radial of [1, 0.85, 0.7, 0.58, 0.46, 0.36]) for (const mir of ['none', 'x', 'z', 'xz']) candidates.push({ radial, mir });
+    for (const lift of [0, 0.7, 1.5]) for (const radial of [1, 0.85, 0.7, 0.58, 0.46, 0.36]) for (const mir of ['none', 'x', 'z', 'xz']) candidates.push({ radial, mir, lift });
     for (const c of candidates) {
       const offs = offs0.map(o => [o[0] * (c.mir.includes('x') ? -1 : 1), o[1], o[2] * (c.mir.includes('z') ? -1 : 1)]);
       const ref = offs[offs.length - 1];
       let motion = 1, push = c.radial, m = null, trial = null;
       const make = () => keys.map((k, i) => {
-        const o = offs[i].map((v, j) => (ref[j] + (v - ref[j]) * motion) * (j === 1 ? 1 : push));
+        const o = offs[i].map((v, j) => (ref[j] + (v - ref[j]) * motion) * (j === 1 ? 1 : push) + (j === 1 ? c.lift : 0));
         const p = [0, 1, 2].map(j => +(centres[i][j] + o[j]).toFixed(3));
         p[1] = Math.max(yFloor, p[1]);
         return { ...k, pos: p };
@@ -615,13 +615,13 @@ export function applyBuiltInMoveTo(project, moveId, t0, t1, { subjectId = null, 
       }
       const score = m.inside * 10 + (m.blocked >= 0.08 ? m.blocked * 40 : 0)
         + (m.spd > rigDef.maxSpeed ? 5 : 0) + (m.rot > rigDef.maxDegPerS ? 5 : 0) + (m.dist < rigDef.minDist ? 5 : 0)
-        + (1 - motion) * 0.5 + (1 - c.radial) * 0.6 + (c.mir === 'none' ? 0 : 0.2);   // prefer the move as designed
+        + (1 - motion) * 0.5 + (1 - c.radial) * 0.6 + (c.mir === 'none' ? 0 : 0.2) + c.lift * 0.5;   // prefer the move as designed
       if (!best || score < best.score) best = { score, trial, motion, c };
       if (m.inside === 0 && m.blocked < 0.08 && score < 1) break;
     }
     keys = best.trial;
     fit = +best.motion.toFixed(2);
-    variant = [best.c.mir !== 'none' ? `mirrored ${best.c.mir}` : '', best.c.radial < 1 ? `${Math.round(best.c.radial * 100)}% radius` : ''].filter(Boolean).join(', ') || 'as designed';
+    variant = [best.c.mir !== 'none' ? `mirrored ${best.c.mir}` : '', best.c.radial < 1 ? `${Math.round(best.c.radial * 100)}% radius` : '', best.c.lift ? `raised ${best.c.lift}m` : ''].filter(Boolean).join(', ') || 'as designed';
   }
   project.keyframes = base.concat(keys).sort((a, b) => a.t - b.t);
   return { name: move.name, rig: move.rig, keys: keys.length, fit, variant };
