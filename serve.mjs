@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 /**
  * FrameZero Studio — Local Server (127.0.0.1:5811)
- * Zero external npm dependencies required to run the full studio!
- * Serves public/ UI, saves/loads projects/ & studio.profile.json,
- * and triggers render.mjs for offline headless flipbook MP4 exports.
+ * Zero external npm dependencies required to run the full studio.
  *
- * Designed so Phase 2 (MCP server) drops straight alongside this file.
+ *  - Serves public/ UI (Three.js vendored in public/vendor → works 100% offline)
+ *  - Projects / profile / exports REST API
+ *  - LIVE SYNC BRIDGE: one authoritative "live project" shared by every open studio tab and the
+ *    Claude MCP server (mcp.mjs). Changes arrive by POST /api/live and fan out over Server-Sent
+ *    Events (GET /api/live/events) in milliseconds. Server-side undo/redo history covers BOTH
+ *    UI edits and MCP edits.
+ *  - Spawns render.mjs (headless Chrome + FFmpeg) for MP4 / still / depth / frames-sheet renders.
+ *
+ * Env: PORT (default 5811), FRAMEZERO_DATA_DIR (projects/, exports/, studio.profile.json; default = here)
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -19,12 +25,19 @@ const PORT = Number(process.env.PORT || 5811);
 const HOST = '127.0.0.1';
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const PROJECTS_DIR = path.join(__dirname, 'projects');
-const EXPORTS_DIR = path.join(__dirname, 'exports');
-const PROFILE_PATH = path.join(__dirname, 'studio.profile.json');
+const DATA_DIR = path.resolve(process.env.FRAMEZERO_DATA_DIR || __dirname);
+const PROJECTS_DIR = path.join(DATA_DIR, 'projects');
+const TRASH_DIR = path.join(PROJECTS_DIR, '.trash');
+const EXPORTS_DIR = path.join(DATA_DIR, 'exports');
+const PROFILE_PATH = path.join(DATA_DIR, 'studio.profile.json');
+const LIVE_PATH = path.join(DATA_DIR, '.live_session.json');
 
 fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+if (!fs.existsSync(PROFILE_PATH)) {
+  const src = path.join(__dirname, 'studio.profile.json');
+  fs.writeFileSync(PROFILE_PATH, fs.existsSync(src) ? fs.readFileSync(src, 'utf8') : '{}', 'utf8');
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -35,135 +48,374 @@ const MIME = {
   '.png':  'image/png',
   '.jpg':  'image/jpeg',
   '.mp4':  'video/mp4',
+  '.webm': 'video/webm',
   '.svg':  'image/svg+xml',
+  '.glb':  'model/gltf-binary',
 };
 
-function readBody(req) {
+function readBody(req, limit = 200 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', c => chunks.push(c));
+    let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(new Error('Request body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
-
-function sendJSON(res, status, obj) {
-  const data = JSON.stringify(obj, null, 2);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(data);
+async function readJSON(req) {
+  const txt = await readBody(req);
+  return txt ? JSON.parse(txt) : {};
 }
 
-function safeName(name) {
+function sendJSON(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj, null, 2));
+}
+
+export function safeName(name) {
   return String(name || 'untitled').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'untitled';
 }
 
+function writeFileAtomic(fp, text) {
+  const tmp = `${fp}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text, 'utf8');
+  fs.renameSync(tmp, fp);
+}
+
+// ============================================================================
+// LIVE PROJECT STATE + HISTORY + SSE FAN-OUT
+// ============================================================================
+const live = {
+  project: null,
+  rev: 0,
+  source: 'none',
+  label: '',
+  updatedAt: 0,
+  undo: [],      // [{project, label, source}]
+  redo: [],
+  lastPush: { source: '', label: '', clientId: '', at: 0 },
+};
+const activity = []; // [{at, source, text}]
+const sseClients = new Map(); // id -> { res, clientId, kind }
+let sseSeq = 0;
+
+try {
+  if (fs.existsSync(LIVE_PATH)) {
+    const saved = JSON.parse(fs.readFileSync(LIVE_PATH, 'utf8'));
+    if (saved?.project) { live.project = saved.project; live.rev = 1; live.source = 'restore'; }
+  }
+} catch { /* corrupt session file → start fresh */ }
+
+let persistTimer = null;
+function persistLiveSoon() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try { writeFileAtomic(LIVE_PATH, JSON.stringify({ project: live.project, savedAt: Date.now() })); } catch { /* ignore */ }
+  }, 600);
+}
+
+function broadcast(event, data, exceptClientId = null) {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const [, c] of sseClients) {
+    if (exceptClientId && c.clientId === exceptClientId) continue;
+    try { c.res.write(payload); } catch { /* dropped */ }
+  }
+}
+
+function logActivity(source, text) {
+  const item = { at: Date.now(), source, text };
+  activity.push(item);
+  if (activity.length > 200) activity.shift();
+  broadcast('activity', item);
+  return item;
+}
+
+function liveSummary() {
+  return {
+    rev: live.rev,
+    source: live.source,
+    label: live.label,
+    updatedAt: live.updatedAt,
+    canUndo: live.undo.length > 0,
+    canRedo: live.redo.length > 0,
+    undoLabel: live.undo.at(-1)?.label || null,
+    redoLabel: live.redo.at(-1)?.label || null,
+    clients: [...sseClients.values()].filter(c => c.kind === 'studio').length,
+  };
+}
+
+/** Replace the live project. Coalesces rapid same-gesture UI updates into one undo step. */
+function setLiveProject(project, { source = 'ui', label = 'Edit', clientId = '', history = true } = {}) {
+  const now = Date.now();
+  const lp = live.lastPush;
+  const coalesce = source === lp.source && label === lp.label && clientId === lp.clientId && now - lp.at < 1200;
+  if (history && live.project && !coalesce) {
+    live.undo.push({ project: live.project, label, source });
+    if (live.undo.length > 150) live.undo.shift();
+    live.redo = [];
+  }
+  live.lastPush = { source, label, clientId, at: now };
+  live.project = project;
+  live.rev += 1;
+  live.source = source;
+  live.label = label;
+  live.updatedAt = now;
+  persistLiveSoon();
+  broadcast('project', { rev: live.rev, project, source, label, clientId, ...liveSummary() });
+  if (source !== 'ui') logActivity(source, label);
+}
+
+function stepHistory(dir, source, clientId) {
+  const from = dir === 'undo' ? live.undo : live.redo;
+  const to = dir === 'undo' ? live.redo : live.undo;
+  const entry = from.pop();
+  if (!entry) return null;
+  to.push({ project: live.project, label: entry.label, source: entry.source });
+  live.project = entry.project;
+  live.rev += 1;
+  live.source = source;
+  live.label = `${dir === 'undo' ? 'Undo' : 'Redo'}: ${entry.label}`;
+  live.updatedAt = Date.now();
+  live.lastPush = { source: '', label: '', clientId: '', at: 0 };
+  persistLiveSoon();
+  broadcast('project', { rev: live.rev, project: live.project, source, label: live.label, clientId: '', ...liveSummary() });
+  logActivity(source, live.label);
+  return entry;
+}
+
+// ============================================================================
+// PROJECT FILES
+// ============================================================================
+function listProjects() {
+  return fs.readdirSync(PROJECTS_DIR)
+    .filter(f => f.endsWith('.json') && !f.startsWith('.') && !f.startsWith('_'))
+    .map(f => {
+      const fp = path.join(PROJECTS_DIR, f);
+      const st = fs.statSync(fp);
+      let meta = {};
+      try {
+        const pj = JSON.parse(fs.readFileSync(fp, 'utf8'));
+        meta = {
+          duration: pj.duration, aspect: pj.aspect, look: pj.look,
+          shots: (pj.cuts || []).length + 1, objects: (pj.objects || []).length,
+          keyframes: (pj.keyframes || []).length, thumbnail: pj.thumbnail || null,
+        };
+      } catch { meta = { corrupt: true }; }
+      return { name: f.replace(/\.json$/, ''), mtime: st.mtimeMs, ...meta };
+    })
+    .sort((a, b) => b.mtime - a.mtime);
+}
+
+function projectPath(name) { return path.join(PROJECTS_DIR, `${safeName(name)}.json`); }
+
+// ============================================================================
+// OFFLINE RENDER (render.mjs)
+// ============================================================================
+function runRender(payload) {
+  return new Promise((resolve) => {
+    const project = payload.project || live.project;
+    if (!project) return resolve({ ok: false, error: 'No project to render (open the studio or load a project first).' });
+    const mode = ['mp4', 'still', 'depth', 'sheet'].includes(payload.mode) ? payload.mode : 'mp4';
+    const name = safeName(project.name || 'shot');
+    const tmpProj = path.join(os.tmpdir(), `framezero_render_${name}_${Date.now()}.json`);
+    fs.writeFileSync(tmpProj, JSON.stringify(project, null, 2), 'utf8');
+    const ext = mode === 'mp4' ? 'mp4' : 'png';
+    const tag = payload.tag ? `_${safeName(payload.tag)}` : '';
+    const outName = `${name}_${mode}${tag}_${Date.now()}.${ext}`;
+    const outPath = path.join(EXPORTS_DIR, outName);
+    const args = [
+      path.join(__dirname, 'render.mjs'),
+      '--project', tmpProj, '--out', outPath, '--mode', mode, '--port', String(PORT),
+    ];
+    if (payload.start != null) args.push('--start', String(payload.start));
+    if (payload.end != null) args.push('--end', String(payload.end));
+    if (payload.t != null) args.push('--start', String(payload.t));
+    if (payload.width) args.push('--width', String(payload.width));
+    if (payload.height) args.push('--height', String(payload.height));
+    const child = spawn(process.execPath, args, { cwd: __dirname });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', d => { stdout += d.toString(); });
+    child.stderr.on('data', d => { stderr += d.toString(); });
+    child.on('close', code => {
+      fs.rmSync(tmpProj, { force: true });
+      if (code === 0 && fs.existsSync(outPath)) {
+        resolve({ ok: true, mode, output: `exports/${outName}`, path: outPath, bytes: fs.statSync(outPath).size, log: stdout.trim() });
+      } else {
+        resolve({ ok: false, error: (stderr || stdout || `render.mjs exited ${code}`).trim() });
+      }
+    });
+  });
+}
+
+// ============================================================================
+// HTTP ROUTER
+// ============================================================================
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
   const p = url.pathname;
 
   try {
-    // --- API: Profile ---
+    if (p === '/api/health') {
+      return sendJSON(res, 200, { ok: true, studio: 'FrameZero', port: PORT, dataDir: DATA_DIR, ...liveSummary() });
+    }
+
+    // --- Profile ---
     if (p === '/api/profile' && req.method === 'GET') {
-      const txt = fs.existsSync(PROFILE_PATH) ? fs.readFileSync(PROFILE_PATH, 'utf8') : '{}';
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(txt);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(fs.readFileSync(PROFILE_PATH, 'utf8'));
     }
     if (p === '/api/profile' && req.method === 'POST') {
-      const body = JSON.parse(await readBody(req));
-      fs.writeFileSync(PROFILE_PATH, JSON.stringify(body, null, 2), 'utf8');
+      const body = await readJSON(req);
+      writeFileAtomic(PROFILE_PATH, JSON.stringify(body, null, 2));
+      broadcast('profile', body);
       return sendJSON(res, 200, { ok: true });
     }
 
-    // --- API: Projects list / load / save ---
-    if (p === '/api/projects' && req.method === 'GET') {
-      const list = fs.readdirSync(PROJECTS_DIR)
-        .filter(f => f.endsWith('.json'))
-        .map(f => f.replace(/\.json$/, ''))
-        .sort();
-      return sendJSON(res, 200, { projects: list });
+    // --- Live sync bridge ---
+    if (p === '/api/live' && req.method === 'GET') {
+      return sendJSON(res, 200, { project: live.project, ...liveSummary() });
     }
-    if (p.startsWith('/api/projects/') && req.method === 'GET') {
-      const name = safeName(decodeURIComponent(p.slice('/api/projects/'.length)));
-      const fp = path.join(PROJECTS_DIR, `${name}.json`);
-      if (!fs.existsSync(fp)) return sendJSON(res, 404, { error: 'Not found' });
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(fs.readFileSync(fp, 'utf8'));
+    if (p === '/api/live' && req.method === 'POST') {
+      const body = await readJSON(req);
+      if (!body.project || typeof body.project !== 'object') return sendJSON(res, 400, { ok: false, error: 'Missing project' });
+      setLiveProject(body.project, {
+        source: body.source || 'ui', label: body.label || 'Edit', clientId: body.clientId || '', history: body.history !== false,
+      });
+      return sendJSON(res, 200, { ok: true, ...liveSummary() });
     }
-    if (p.startsWith('/api/projects/') && req.method === 'POST') {
-      const name = safeName(decodeURIComponent(p.slice('/api/projects/'.length)));
-      const body = JSON.parse(await readBody(req));
-      const fp = path.join(PROJECTS_DIR, `${name}.json`);
-      fs.writeFileSync(fp, JSON.stringify(body, null, 2), 'utf8');
-      return sendJSON(res, 200, { ok: true, file: `projects/${name}.json` });
+    if ((p === '/api/live/undo' || p === '/api/live/redo') && req.method === 'POST') {
+      const body = await readJSON(req);
+      const entry = stepHistory(p.endsWith('undo') ? 'undo' : 'redo', body.source || 'ui', body.clientId || '');
+      return sendJSON(res, 200, { ok: Boolean(entry), reverted: entry?.label || null, project: live.project, ...liveSummary() });
+    }
+    if (p === '/api/live/activity' && req.method === 'GET') {
+      return sendJSON(res, 200, { activity: activity.slice(-80) });
+    }
+    if (p === '/api/live/activity' && req.method === 'POST') {
+      const body = await readJSON(req);
+      return sendJSON(res, 200, { ok: true, item: logActivity(body.source || 'mcp', String(body.text || '').slice(0, 300)) });
+    }
+    if (p === '/api/live/events' && req.method === 'GET') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      const id = ++sseSeq;
+      const clientId = url.searchParams.get('clientId') || `anon_${id}`;
+      const kind = url.searchParams.get('kind') || 'studio';
+      sseClients.set(id, { res, clientId, kind });
+      res.write(`retry: 1000\nevent: hello\ndata: ${JSON.stringify({ project: live.project, ...liveSummary(), activity: activity.slice(-30) })}\n\n`);
+      const ping = setInterval(() => { try { res.write(`event: ping\ndata: {"t":${Date.now()}}\n\n`); } catch { /* */ } }, 15000);
+      broadcast('presence', liveSummary());
+      req.on('close', () => { clearInterval(ping); sseClients.delete(id); broadcast('presence', liveSummary()); });
+      return;
     }
 
-    // --- API: Save client-rendered PNG/dataURL directly into exports/ ---
+    // --- Projects ---
+    if (p === '/api/projects' && req.method === 'GET') {
+      const items = listProjects();
+      return sendJSON(res, 200, { projects: items.map(i => i.name), items });
+    }
+    const mDup = p.match(/^\/api\/projects\/([^/]+)\/duplicate$/);
+    if (mDup && req.method === 'POST') {
+      const src = projectPath(decodeURIComponent(mDup[1]));
+      if (!fs.existsSync(src)) return sendJSON(res, 404, { ok: false, error: 'Not found' });
+      const body = await readJSON(req);
+      let newName = safeName(body.newName || `${path.basename(src, '.json')}_copy`);
+      let i = 2;
+      while (fs.existsSync(projectPath(newName))) newName = safeName(`${body.newName || path.basename(src, '.json') + '_copy'}_${i++}`);
+      const pj = JSON.parse(fs.readFileSync(src, 'utf8'));
+      pj.name = newName;
+      writeFileAtomic(projectPath(newName), JSON.stringify(pj, null, 2));
+      return sendJSON(res, 200, { ok: true, name: newName, file: `projects/${newName}.json` });
+    }
+    if (p.startsWith('/api/projects/')) {
+      const name = safeName(decodeURIComponent(p.slice('/api/projects/'.length)));
+      const fp = projectPath(name);
+      if (req.method === 'GET') {
+        if (!fs.existsSync(fp)) return sendJSON(res, 404, { error: 'Not found' });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(fs.readFileSync(fp, 'utf8'));
+      }
+      if (req.method === 'POST') {
+        const body = await readJSON(req);
+        if (!body || typeof body !== 'object' || !Array.isArray(body.keyframes)) {
+          return sendJSON(res, 400, { ok: false, error: 'Not a FrameZero project (missing keyframes[])' });
+        }
+        writeFileAtomic(fp, JSON.stringify(body, null, 2));
+        broadcast('projects', { changed: name });
+        return sendJSON(res, 200, { ok: true, name, file: `projects/${name}.json`, savedAt: Date.now() });
+      }
+      if (req.method === 'DELETE') {
+        if (!fs.existsSync(fp)) return sendJSON(res, 404, { ok: false, error: 'Not found' });
+        fs.mkdirSync(TRASH_DIR, { recursive: true });
+        fs.renameSync(fp, path.join(TRASH_DIR, `${name}_${Date.now()}.json`)); // recoverable, never hard-deleted
+        broadcast('projects', { deleted: name });
+        return sendJSON(res, 200, { ok: true, trashed: `projects/.trash/` });
+      }
+    }
+
+    // --- Save client-rendered PNG/dataURL into exports/ ---
     if (p === '/api/export-file' && req.method === 'POST') {
-      const { filename, dataUrl } = JSON.parse(await readBody(req));
+      const { filename, dataUrl } = await readJSON(req);
       const clean = safeName(path.basename(filename, path.extname(filename))) + (path.extname(filename) || '.png');
       const base64 = String(dataUrl).replace(/^data:[^;]+;base64,/, '');
       const outPath = path.join(EXPORTS_DIR, clean);
       fs.writeFileSync(outPath, Buffer.from(base64, 'base64'));
-      return sendJSON(res, 200, { ok: true, path: `exports/${clean}` });
+      return sendJSON(res, 200, { ok: true, path: `exports/${clean}`, abs: outPath });
     }
 
-    // --- API: Trigger offline headless Chrome + FFmpeg render.mjs ---
+    // --- Offline headless render (mp4 | still | depth | sheet) ---
     if (p === '/api/render-offline' && req.method === 'POST') {
-      const payload = JSON.parse(await readBody(req));
-      const name = safeName(payload.project?.name || 'shot');
-      // Temp copy outside projects/ so a render never overwrites the user's saved project file
-      const tmpProj = path.join(os.tmpdir(), `framezero_render_${name}_${Date.now()}.json`);
-      fs.writeFileSync(tmpProj, JSON.stringify(payload.project, null, 2), 'utf8');
-      const outName = `${name}_${payload.mode || 'mp4'}_${Date.now()}.${payload.mode === 'still' ? 'png' : 'mp4'}`;
-      const outPath = path.join(EXPORTS_DIR, outName);
+      const payload = await readJSON(req);
+      const out = await runRender(payload);
+      if (out.ok) logActivity(payload.source || 'ui', `Rendered ${out.mode.toUpperCase()} → ${out.output}`);
+      return sendJSON(res, out.ok ? 200 : 500, out);
+    }
 
-      const args = [
-        path.join(__dirname, 'render.mjs'),
-        '--project', tmpProj,
-        '--out', outPath,
-        '--mode', payload.mode || 'mp4',
-        '--port', String(PORT),
-      ];
-      if (payload.start != null) args.push('--start', String(payload.start));
-      if (payload.end != null) args.push('--end', String(payload.end));
-      if (payload.width) args.push('--width', String(payload.width));
-      if (payload.height) args.push('--height', String(payload.height));
-
-      const child = spawn(process.execPath, args, { cwd: __dirname });
-      let stdout = '', stderr = '';
-      child.stdout.on('data', d => { stdout += d.toString(); });
-      child.stderr.on('data', d => { stderr += d.toString(); });
-      child.on('close', code => {
-        fs.rmSync(tmpProj, { force: true });
-        if (code === 0) sendJSON(res, 200, { ok: true, output: `exports/${outName}`, log: stdout });
-        else sendJSON(res, 500, { ok: false, error: stderr || stdout || `render.mjs exited ${code}` });
-      });
-      return;
+    // --- Exports listing (read-only) ---
+    if (p === '/api/exports' && req.method === 'GET') {
+      const items = fs.readdirSync(EXPORTS_DIR).map(f => ({ name: f, mtime: fs.statSync(path.join(EXPORTS_DIR, f)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime).slice(0, 100);
+      return sendJSON(res, 200, { dir: EXPORTS_DIR, items });
     }
 
     // --- Static files from public/ ---
-    const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
+    const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
     const filePath = path.resolve(PUBLIC_DIR, rel);
-    if (!filePath.startsWith(PUBLIC_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    if (!filePath.startsWith(PUBLIC_DIR + path.sep) && filePath !== PUBLIC_DIR) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      return res.end('Forbidden');
+    }
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       return res.end('Not found');
     }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': 'no-store',
-    });
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     fs.createReadStream(filePath).pipe(res);
   } catch (err) {
-    sendJSON(res, 500, { error: String(err?.message || err) });
+    if (!res.headersSent) sendJSON(res, 500, { ok: false, error: String(err?.message || err) });
+    else res.end();
   }
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use — FrameZero may already be running at http://${HOST}:${PORT}`);
+    process.exit(2);
+  }
+  throw err;
 });
 
 server.listen(PORT, HOST, () => {
   console.log(`\n  FrameZero Studio running at  http://${HOST}:${PORT}`);
-  console.log(`  Projects folder:             ${PROJECTS_DIR}`);
-  console.log(`  Exports folder:              ${EXPORTS_DIR}\n`);
+  console.log(`  Data folder:                 ${DATA_DIR}`);
+  console.log(`  Live sync:                   SSE /api/live/events  (MCP: node mcp.mjs)\n`);
 });

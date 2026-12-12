@@ -316,7 +316,7 @@ export function createStarterScene(id = 'alley_chase') {
       aspect: '16:9',
       rig: 'dolly',
       depthFar: 22.0,
-      trackedSubject: 'CHAR_A',
+      trackedSubject: null, // each shot keys its own aim: A in shot 1, B in the reverse angle
       objects: [
         { id: 'CHAR_A', name: 'Character A', kind: 'pill', color: '#c96a5b', size: [0.50, 1.78, 0.36], facingDot: true,
           posStart: [-1.1, 0, 0], posEnd: [-1.1, 0, 0], rotY: Math.PI / 2 },
@@ -399,6 +399,11 @@ export function createStarterScene(id = 'alley_chase') {
     depthFar: 26.0,
     trackedSubject: 'HERO',
     cuts: [4.0, 8.2],
+    rigRegions: [
+      { id: 'rig_chase', t0: 0.0, t1: 4.0, rig: 'handheld' },
+      { id: 'rig_bullet', t0: 4.0, t1: 8.2, rig: 'robo_arm' },
+      { id: 'rig_crane', t0: 8.2, t1: 12.0, rig: 'crane' },
+    ],
     timeWarps: [
       { id: 'warp_bt', name: 'Bullet Time', t0: 4.3, t1: 7.8, storyScale: 0.08, camScale: 1.0, blend: 0.25 },
     ],
@@ -414,9 +419,9 @@ export function createStarterScene(id = 'alley_chase') {
       { t: 6.8,  pos: [2.1, 1.60, -4.1], aim: [0, 1.25, -1.4], lens: 35, roll: 0, aperture: 1.8, focusDist: null, easing: 'catmull' },
       { t: 8.15, pos: [-0.8, 1.55, -4.6],aim: [0, 1.25, -1.6], lens: 38, roll: -3,aperture: 2.0, focusDist: null, easing: 'hold' },
       // Shot 3: Crane pull-back reveal
-      { t: 8.2,  pos: [1.2, 1.50, -3.5], aim: [0, 1.2, -7.2],  lens: 42, roll: 0, aperture: 2.8, focusDist: null, easing: 'ease' },
-      { t: 10.0, pos: [2.2, 3.00, -5.0], aim: [0, 1.1, -10.5], lens: 30, roll: 0, aperture: 4.0, focusDist: null, easing: 'ease' },
-      { t: 12.0, pos: [3.2, 5.20, -6.5], aim: [0, 1.0, -14.0], lens: 24, roll: 0, aperture: 5.6, focusDist: null, easing: 'ease' },
+      { t: 8.2,  pos: [2.2, 1.60, -6.6], aim: [0, 1.2, -2.4],  lens: 42, roll: 0, aperture: 2.8, focusDist: null, easing: 'catmull' },
+      { t: 10.0, pos: [3.0, 3.20, -10.2], aim: [0, 1.1, -5.5], lens: 30, roll: 0, aperture: 4.0, focusDist: null, easing: 'catmull' },
+      { t: 12.0, pos: [3.4, 5.40, -13.6], aim: [0, 1.0, -8.5], lens: 24, roll: 0, aperture: 5.6, focusDist: null, easing: 'ease' },
     ],
     notes: [
       { t0: 0.0, t1: 4.0, text: 'Low-angle chase: Hero sprints down rain-slicked alley ahead of Pursuer.' },

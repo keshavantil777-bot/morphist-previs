@@ -1,11 +1,16 @@
 {
   "name": "framezero-studio",
   "version": "1.0.0",
-  "description": "FrameZero Studio \u2014 Lightweight local 3D Camera & Optical Previs Studio (Hybrid Depth + Basic-Color Pills + Real DOF + Motion Blur) for AI Image Comps & Video (HappyWan 4.0 / Seedance 2.5).",
+  "description": "FrameZero Studio — Lightweight local 3D Camera & Optical Previs Studio (Hybrid Depth + Basic-Color Pills + Real DOF + Motion Blur) for AI Image Comps & Video (HappyWan 4.0 / Seedance 2.5).",
   "type": "module",
   "scripts": {
     "start": "node serve.mjs",
-    "render": "node render.mjs"
+    "mcp": "node mcp.mjs",
+    "render": "node render.mjs",
+    "test": "node tests/run_all.mjs",
+    "test:studio": "node tests/test_studio.mjs",
+    "test:mcp": "node tests/test_mcp.mjs",
+    "qa": "node tests/qa_variations.mjs"
   },
   "engines": {
     "node": ">=20.0.0"
@@ -13,5 +18,12 @@
   "optionalDependencies": {
     "puppeteer-core": "^23.0.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "three": "0.170.0"
+  }
 }

@@ -133,6 +133,29 @@ function getShotSegment(project, t) {
 }
 
 // ============================================================================
+// Per-shot rig regions: optional project.rigRegions[{t0,t1,rig,shake?,fpvBank?}] override the global
+// rig / shake / FPV banking inside their window (playback time). Backward compatible: none → global.
+// ============================================================================
+export function rigRegionAt(project, t) {
+  const regs = project.rigRegions || [];
+  for (let i = regs.length - 1; i >= 0; i--) {
+    const r = regs[i];
+    if (t >= r.t0 - 1e-4 && t < r.t1 - 1e-4) return r;
+  }
+  return null;
+}
+
+export function rigAt(project, t) {
+  const reg = rigRegionAt(project, t);
+  const rigId = reg?.rig || project.rig || 'gimbal';
+  const rigDef = RIGS[rigId] || RIGS.gimbal;
+  if (!reg) return { rigId, rigDef, shake: project.shake, fpvBank: project.fpvBank || 0, region: null };
+  const shake = { ...(project.shake || {}), ...(rigDef.shake || {}), ...(reg.shake || {}) };
+  if (shake.seed == null) shake.seed = project.shake?.seed ?? 42;
+  return { rigId, rigDef, shake, fpvBank: reg.fpvBank ?? rigDef.fpvBank ?? 0, region: reg };
+}
+
+// ============================================================================
 // Procedural Non-Destructive Handheld / Camera Shake Layer
 // ============================================================================
 function evaluateShake(shake, t) {
@@ -187,20 +210,22 @@ export function evaluateCameraAt(project, t, includeShake = true) {
     }
   }
 
+  const rigNow = rigAt(project, t);
+
   // FPV automatic turn banking (adds physical banking roll from lateral acceleration)
-  if ((project.fpvBank || 0) > 0.01 && t > 0.05 && t < project.duration - 0.05) {
+  if ((rigNow.fpvBank || 0) > 0.01 && t > 0.05 && t < project.duration - 0.05) {
     const dt = 0.04;
     const pPrev = evaluateBase(project, allKfs, seg, tEval - dt).pos;
     const pNext = evaluateBase(project, allKfs, seg, tEval + dt).pos;
     const vx0 = (pos[0] - pPrev[0]) / dt, vz0 = (pos[2] - pPrev[2]) / dt;
     const vx1 = (pNext[0] - pos[0]) / dt, vz1 = (pNext[2] - pos[2]) / dt;
     const crossY = vx0 * vz1 - vz0 * vx1;
-    roll += clamp(crossY * 2.2 * project.fpvBank, -38, 38);
+    roll += clamp(crossY * 2.2 * rigNow.fpvBank, -38, 38);
   }
 
   // Non-destructive handheld / camera shake overlay
   if (includeShake) {
-    const sh = evaluateShake(project.shake, t);
+    const sh = evaluateShake(rigNow.shake, t);
     pos = add3(pos, sh.dPos);
     aim = add3(aim, sh.dAim);
     roll += sh.dRoll;
@@ -225,6 +250,7 @@ export function evaluateCameraAt(project, t, includeShake = true) {
     fovV, fovH, pitchDeg,
     gateHeight: gate.height,
     shotIndex: seg.shotIndex,
+    rig: rigNow.rigId,
     clocks,
   };
 }
@@ -302,6 +328,8 @@ export function runPhysicsAudit(project) {
 
   let maxRot = 0, maxSpeed = 0, minDist = Infinity;
   const issues = [];
+  const rigViolations = new Map(); // rigName -> {rot, spd, dist}
+  const shots = [];
 
   for (let s = 0; s < cuts.length - 1; s++) {
     const t0 = cuts[s], t1 = cuts[s + 1];
@@ -311,6 +339,7 @@ export function runPhysicsAudit(project) {
 
     const step = 1 / 12;
     let prevPos = null, prevFwd = null;
+    let shotMaxRot = 0, shotMaxSpeed = 0;
     for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
       const st = evaluateCameraAt(project, t, false);
       const fwd = norm3(sub3(st.aim, st.pos));
@@ -319,26 +348,64 @@ export function runPhysicsAudit(project) {
         const rot = Math.acos(clamp(dot3(fwd, prevFwd), -1, 1)) * (180 / Math.PI) / step;
         if (spd > maxSpeed) maxSpeed = spd;
         if (rot > maxRot) maxRot = rot;
+        if (spd > shotMaxSpeed) shotMaxSpeed = spd;
+        if (rot > shotMaxRot) shotMaxRot = rot;
+        const rr = rigAt(project, t).rigDef;
+        const v = rigViolations.get(rr.name) || { rig: rr, rot: 0, spd: 0, dist: Infinity };
+        v.rot = Math.max(v.rot, rot); v.spd = Math.max(v.spd, spd);
+        rigViolations.set(rr.name, v);
       }
-      if (hero) {
+      // Proximity gate measures the subject actually being filmed: the tracked subject, otherwise the
+      // pill nearest the aim point (so an intentional OTS foreground shoulder is not flagged).
+      let subj = hero;
+      if (!project.trackedSubject) {
+        let bestD = Infinity;
+        for (const o of project.objects || []) {
+          if (o.kind !== 'pill') continue;
+          const op = evaluateObjectPos(o, st.clocks.storyT, dur);
+          const d = len3(sub3(st.aim, [op[0], op[1] + (o.size?.[1] || 1.8) * 0.6, op[2]]));
+          if (d < bestD) { bestD = d; subj = o; }
+        }
+      }
+      if (subj) {
+        const hero = subj;
         const hp = evaluateObjectPos(hero, st.clocks.storyT, dur);
         const hc = [hp[0], hp[1] + (hero.size?.[1] || 1.8) * 0.5, hp[2]];
         const d = Math.max(0, len3(sub3(st.pos, hc)) - Math.max(hero.size?.[0] || 0.5, hero.size?.[2] || 0.5) * 0.5);
         if (d < minDist) minDist = d;
+        const rr = rigAt(project, t).rigDef;
+        const v = rigViolations.get(rr.name) || { rig: rr, rot: 0, spd: 0, dist: Infinity };
+        v.dist = Math.min(v.dist, d);
+        rigViolations.set(rr.name, v);
       }
       prevPos = st.pos; prevFwd = fwd;
     }
+    shots.push({ index: s + 1, t0: +t0.toFixed(3), t1: +t1.toFixed(3), duration: +shotDur.toFixed(3),
+      rig: rigAt(project, t0 + 0.01).rigId, maxRot: +shotMaxRot.toFixed(1), maxSpeed: +shotMaxSpeed.toFixed(2) });
   }
 
-  if (maxRot > rig.maxDegPerS) issues.push(`Rotation ${maxRot.toFixed(0)}°/s exceeds ${rig.name} limit (${rig.maxDegPerS}°/s)`);
-  if (maxSpeed > rig.maxSpeed) issues.push(`Speed ${maxSpeed.toFixed(1)}m/s exceeds ${rig.name} limit (${rig.maxSpeed}m/s)`);
-  if (minDist < rig.minDist)   issues.push(`Min subject distance ${minDist.toFixed(2)}m < ${rig.minDist}m`);
+  for (const [, v] of rigViolations) {
+    if (v.rot > v.rig.maxDegPerS) issues.push(`Rotation ${v.rot.toFixed(0)}°/s exceeds ${v.rig.name} limit (${v.rig.maxDegPerS}°/s)`);
+    if (v.spd > v.rig.maxSpeed) issues.push(`Speed ${v.spd.toFixed(1)}m/s exceeds ${v.rig.name} limit (${v.rig.maxSpeed}m/s)`);
+    if (v.dist < v.rig.minDist) issues.push(`Min subject distance ${v.dist.toFixed(2)}m < ${v.rig.name} min ${v.rig.minDist}m`);
+  }
+  void rig;
+
+  // Dialogue pacing gate: quoted dialogue in notes must fit ~2.5 words/sec inside its window
+  for (const n of project.notes || []) {
+    const quoted = String(n.text || '').match(/["“]([^"”]+)["”]/g);
+    if (!quoted) continue;
+    const words = quoted.join(' ').split(/\s+/).filter(Boolean).length;
+    const win = Math.max(0.1, (n.t1 ?? n.t0) - n.t0);
+    if (words / win > 3.0) issues.push(`Dialogue at ${n.t0.toFixed(1)}s: ${words} words in ${win.toFixed(1)}s (${(words / win).toFixed(1)} w/s > 2.5 natural pace)`);
+  }
 
   return {
     pass: issues.length === 0,
     maxRot: +maxRot.toFixed(1),
     maxSpeed: +maxSpeed.toFixed(2),
     minDist: Number.isFinite(minDist) ? +minDist.toFixed(2) : null,
+    shots,
     issues,
   };
 }

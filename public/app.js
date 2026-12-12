@@ -5,6 +5,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 import { SENSORS, ASPECTS, BASIC_PALETTE, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene } from './presets.js';
 import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, clamp, len3, sub3 } from './camera_engine.js';
+import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
 
@@ -21,6 +22,24 @@ let selectedKfIndex = 0;
 let pickFocusMode = false;
 let gizmoTarget = 'camera'; // 'camera' | 'object'
 let currentPromptMode = 'image';
+
+// Live-sync / persistence state
+const URLQ = new URLSearchParams(location.search);
+const HEADLESS = URLQ.has('headless');            // render.mjs / automated renders: no sync, no autosave
+const CLIENT_ID = 'ui_' + Math.random().toString(36).slice(2, 10);
+let projVersion = 0;          // bumps on every project mutation (drives caches + timeline redraw)
+let lastSnap = '';            // JSON snapshot of the project as last seen
+let syncedSnap = '';          // JSON snapshot last confirmed by the live server
+let savedSnap = '';           // JSON snapshot last written to projects/<name>.json
+let pendingLabel = '';        // human label for the next undo step / activity entry
+let syncTimer = null, autosaveTimer = null;
+let pointerDown = false;
+let liveConnected = false;
+let liveRev = 0;
+let shuttle = 0;              // J/L shuttle speed (negative = reverse)
+window.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+window.addEventListener('pointerup', () => { pointerDown = false; }, true);
+function noteAction(label) { pendingLabel = label; }
 
 // Shared Single-Context WebGLRenderer (blits cleanly to both Final Shot & Director 3D canvases!)
 const glRenderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -93,6 +112,7 @@ directorGroup.add(tcHelper);
 
 transformControls.addEventListener('dragging-changed', (ev) => {
   orbitControls.enabled = !ev.value;
+  if (ev.value) noteAction(gizmoTarget === 'camera' ? (transformControls.mode === 'rotate' ? 'Rotated camera (gizmo)' : 'Moved camera (gizmo)') : `Moved ${project.objects.find(o => o.id === selectedObjId)?.name || 'object'} (gizmo)`);
 });
 transformControls.addEventListener('objectChange', () => {
   if (!transformControls.dragging) return;
@@ -103,6 +123,13 @@ transformControls.addEventListener('objectChange', () => {
     const dist = Math.max(2.0, st.distToAim);
     const aim = project.trackedSubject ? st.aim : [p[0] + fwd.x * dist, p[1] + fwd.y * dist, p[2] + fwd.z * dist];
     upsertCameraAtPlayhead({ pos: p, aim });
+    if (transformControls.mode === 'rotate') {
+      // roll = rotation around the camera's own forward axis relative to a level horizon
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camProxy.quaternion);
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camProxy.quaternion);
+      const roll = THREE.MathUtils.radToDeg(Math.atan2(-right.y, up.y));
+      upsertCameraAtPlayhead({ roll: +roll.toFixed(1) });
+    }
   } else if (gizmoTarget === 'object' && selectedObjId) {
     const obj = project.objects.find(o => o.id === selectedObjId);
     const mesh = meshMap.get(selectedObjId);
@@ -301,25 +328,33 @@ function updateDirectorHelpers(st) {
   }
   camFrustumHelper.update();
 
-  // Rebuild 3D blue camera path line
-  const pts = [];
-  const samples = Math.min(240, Math.max(40, Math.round(project.duration * 12)));
-  for (let i = 0; i <= samples; i++) {
-    const tt = (i / samples) * project.duration;
-    const s = evaluateCameraAt(project, tt, false);
-    pts.push(new THREE.Vector3(s.pos[0], s.pos[1], s.pos[2]));
-  }
+  // Rebuild 3D blue camera path line + key spheres only when the project / selection changed
+  const sig = `${projVersion}|${selectedKfIndex}`;
+  if (pathLine.userData.sig === sig) return;
+  pathLine.userData.sig = sig;
+  const pts = cameraPathSamples().map(s => new THREE.Vector3(s.pos[0], s.pos[1], s.pos[2]));
   pathLine.geometry.dispose();
   pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
 
-  // Keyframe spheres along 3D path
-  while (kfMarkersGroup.children.length) kfMarkersGroup.remove(kfMarkersGroup.children[0]);
-  const sGeo = new THREE.SphereGeometry(0.16, 10, 8);
+  for (const m of kfMarkersGroup.children) m.material.dispose();
+  kfMarkersGroup.clear();
   project.keyframes.forEach((kf, idx) => {
-    const m = new THREE.Mesh(sGeo, new THREE.MeshBasicMaterial({ color: idx === selectedKfIndex ? 0xffffff : 0xe59a3c }));
+    const m = new THREE.Mesh(kfSphereGeo, new THREE.MeshBasicMaterial({ color: idx === selectedKfIndex ? 0xffffff : 0xe59a3c }));
     m.position.set(kf.pos[0], kf.pos[1], kf.pos[2]);
+    m.userData.kfIndex = idx;
     kfMarkersGroup.add(m);
   });
+}
+
+const kfSphereGeo = new THREE.SphereGeometry(0.16, 10, 8);
+let pathCache = { v: -1, pts: [] };
+function cameraPathSamples() {
+  if (pathCache.v === projVersion) return pathCache.pts;
+  const samples = Math.min(360, Math.max(60, Math.round(project.duration * 16)));
+  const pts = [];
+  for (let i = 0; i <= samples; i++) pts.push(evaluateCameraAt(project, (i / samples) * project.duration, false));
+  pathCache = { v: projVersion, pts };
+  return pts;
 }
 
 // ============================================================================
@@ -459,29 +494,72 @@ function renderFrame() {
   const frameNum = Math.floor(currentT * (project.fps || 24)) + 1;
   document.getElementById('timecode').textContent =
     `${fmtTime(currentT)} / ${fmtTime(project.duration)} · f${String(frameNum).padStart(3, '0')}`;
+  updateHud(st);
+}
+
+let hudSig = '';
+function updateHud(st) {
+  const sig = `${projVersion}|${currentT.toFixed(4)}`;
+  if (sig === hudSig) return;
+  hudSig = sig;
   document.getElementById('hudTelemetry').textContent =
     `${Math.round(st.lens)}mm · f/${st.aperture.toFixed(1)} · ${project.shutterAngle}° · Focus ${st.focusDist.toFixed(2)}m · H ${st.pos[1].toFixed(2)}m` +
-    (Math.abs(st.roll) > 0.5 ? ` · Roll ${st.roll.toFixed(0)}°` : '') +
-    (st.clocks.storyScale < 0.99 ? ` · Story ${st.clocks.storyScale.toFixed(2)}×` : '');
-
-  // Update playhead marker
-  const tlTracks = document.getElementById('tlTracks');
-  const laneW = tlTracks.clientWidth - 104;
-  document.getElementById('tlPlayhead').style.left = `${104 + (currentT / project.duration) * laneW}px`;
+    (Math.abs(st.roll) > 0.5 ? ` · Roll ${st.roll.toFixed(0)}°` : '');
+  // Live camera dynamics (un-shaken base camera, central difference over one frame)
+  const dt = 1 / (project.fps || 24);
+  let ta = clamp(currentT - dt, 0, project.duration), tb = clamp(currentT + dt, 0, project.duration);
+  const base = evaluateCameraAt(project, currentT, false);
+  let a = evaluateCameraAt(project, ta, false), b = evaluateCameraAt(project, tb, false);
+  if (a.shotIndex !== base.shotIndex) { a = base; ta = currentT; }   // never measure across a hard cut
+  if (b.shotIndex !== base.shotIndex) { b = base; tb = currentT; }
+  const span = Math.max(1e-6, tb - ta);
+  const vel = len3(sub3(b.pos, a.pos)) / span;
+  const fa = new THREE.Vector3(...sub3(a.aim, a.pos)).normalize(), fb = new THREE.Vector3(...sub3(b.aim, b.pos)).normalize();
+  const rot = THREE.MathUtils.radToDeg(fa.angleTo(fb)) / span;
+  const hero = project.objects.find(o => o.id === project.trackedSubject) || project.objects.find(o => o.kind === 'pill');
+  let dHero = null;
+  if (hero) { const hp = evaluateObjectPos(hero, st.clocks.storyT, project.duration); dHero = len3(sub3(st.pos, [hp[0], hp[1] + (hero.size?.[1] || 1.8) * 0.5, hp[2]])); }
+  const rig = RIGS[st.rig] || RIGS.gimbal;
+  const chips = [
+    `<span>SHOT ${st.shotIndex + 1}</span>`,
+    `<span class="${vel > rig.maxSpeed ? 'hot' : ''}">${vel.toFixed(2)} m/s</span>`,
+    `<span class="${rot > rig.maxDegPerS ? 'hot' : ''}">${rot.toFixed(0)}°/s</span>`,
+    dHero != null ? `<span>${dHero.toFixed(2)} m to hero</span>` : '',
+    `<span>H-FOV ${st.fovH.toFixed(1)}°</span>`,
+    `<span>${rig.name}</span>`,
+    (Math.abs(st.clocks.storyScale - 1) > 0.01 || Math.abs(st.clocks.camScale - 1) > 0.01)
+      ? `<span class="warp">story ${st.clocks.storyScale.toFixed(2)}× · cam ${st.clocks.camScale.toFixed(2)}×</span>` : '',
+  ];
+  document.getElementById('hudDynamics').innerHTML = chips.join('');
 }
 
 // ============================================================================
 // TOP-DOWN 2D PLAN VIEW + DRAGGABLE KEYFRAMES
 // ============================================================================
 let planDragKf = -1;
-const planScale = 12; // pixels per meter
+let planDragObj = null;
+let planPan = null;
+const planView = { scale: 12, cx: 0, cz: 0 }; // pixels per metre, world centre
+function planToScreen(x, z) { return [planCanvas.width * 0.5 + (x - planView.cx) * planView.scale, planCanvas.height * 0.5 + (z - planView.cz) * planView.scale]; }
+function planToWorld(sx, sy) { return [planView.cx + (sx - planCanvas.width * 0.5) / planView.scale, planView.cz + (sy - planCanvas.height * 0.5) / planView.scale]; }
+function fitPlanView() {
+  const xs = [], zs = [];
+  for (const s of cameraPathSamples()) { xs.push(s.pos[0], s.aim[0]); zs.push(s.pos[2], s.aim[2]); }
+  for (const o of project.objects) if (o.kind === 'pill' || o.kind === 'vehicle' || o.kind === 'cue') { xs.push(o.posStart[0], o.posEnd[0]); zs.push(o.posStart[2], o.posEnd[2]); }
+  if (!xs.length) return;
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  planView.cx = (minX + maxX) / 2; planView.cz = (minZ + maxZ) / 2;
+  const w = Math.max(160, planCanvas.width), h = Math.max(120, planCanvas.height);
+  planView.scale = clamp(Math.min(w / Math.max(4, maxX - minX + 4), h / Math.max(4, maxZ - minZ + 4)), 3, 80);
+}
 
 function drawPlanView(st) {
   const wrap = document.getElementById('planWrap');
   const w = Math.max(160, wrap.clientWidth), h = Math.max(120, wrap.clientHeight);
   if (planCanvas.width !== w || planCanvas.height !== h) { planCanvas.width = w; planCanvas.height = h; }
-  const cx = w * 0.5, cy = h * 0.55;
-  const toScreen = (x, z) => [cx + x * planScale, cy + z * planScale];
+  if (planView.needsFit) { planView.needsFit = false; fitPlanView(); }
+  const planScale = planView.scale;
+  const toScreen = planToScreen;
 
   planCtx.fillStyle = '#090b0f';
   planCtx.fillRect(0, 0, w, h);
@@ -489,14 +567,20 @@ function drawPlanView(st) {
   // Subtle meter grid
   planCtx.strokeStyle = '#171b24';
   planCtx.lineWidth = 1;
-  for (let gx = -20; gx <= 20; gx += 2) {
+  const gStep = planScale < 6 ? 10 : planScale < 14 ? 2 : 1;
+  const [wx0, wz0] = planToWorld(0, 0), [wx1, wz1] = planToWorld(w, h);
+  for (let gx = Math.floor(wx0 / gStep) * gStep; gx <= wx1; gx += gStep) {
     const [sx] = toScreen(gx, 0);
+    planCtx.strokeStyle = gx === 0 ? '#232a38' : '#151922';
     planCtx.beginPath(); planCtx.moveTo(sx, 0); planCtx.lineTo(sx, h); planCtx.stroke();
   }
-  for (let gz = -24; gz <= 20; gz += 2) {
+  for (let gz = Math.floor(wz0 / gStep) * gStep; gz <= wz1; gz += gStep) {
     const [, sy] = toScreen(0, gz);
+    planCtx.strokeStyle = gz === 0 ? '#232a38' : '#151922';
     planCtx.beginPath(); planCtx.moveTo(0, sy); planCtx.lineTo(w, sy); planCtx.stroke();
   }
+  planCtx.fillStyle = '#4b5366'; planCtx.font = '9px Consolas, monospace';
+  planCtx.fillText(`${gStep} m grid`, 6, h - 6);
 
   // Draw objects
   for (const obj of project.objects) {
@@ -519,16 +603,27 @@ function drawPlanView(st) {
     }
   }
 
-  // Blue camera path
+  // Moving subjects: dashed travel line start → end
+  for (const obj of project.objects) {
+    if (!obj.posEnd || obj.posEnd.every((v, i) => Math.abs(v - obj.posStart[i]) < 1e-3)) continue;
+    const [ax, ay] = toScreen(obj.posStart[0], obj.posStart[2]), [bx, by] = toScreen(obj.posEnd[0], obj.posEnd[2]);
+    planCtx.setLineDash([3, 3]); planCtx.strokeStyle = (obj.kind === 'pill' ? obj.color : '#8b92a6') + '99';
+    planCtx.beginPath(); planCtx.moveTo(ax, ay); planCtx.lineTo(bx, by); planCtx.stroke(); planCtx.setLineDash([]);
+  }
+
+  // Blue camera path (cached), split at hard cuts
   planCtx.strokeStyle = '#3b82f6';
   planCtx.lineWidth = 1.6;
+  const path = cameraPathSamples();
   planCtx.beginPath();
-  for (let i = 0; i <= 80; i++) {
-    const s = evaluateCameraAt(project, (i / 80) * project.duration, false);
+  let prevShot = -1;
+  path.forEach((s, i) => {
     const [sx, sy] = toScreen(s.pos[0], s.pos[2]);
-    if (i === 0) planCtx.moveTo(sx, sy); else planCtx.lineTo(sx, sy);
-  }
+    if (i === 0 || s.shotIndex !== prevShot) planCtx.moveTo(sx, sy); else planCtx.lineTo(sx, sy);
+    prevShot = s.shotIndex;
+  });
   planCtx.stroke();
+  planCtx.lineWidth = 1;
 
   // Active camera FOV wedge
   const [camX, camY] = toScreen(st.pos[0], st.pos[2]);
@@ -563,31 +658,80 @@ function drawPlanView(st) {
 planCanvas.addEventListener('pointerdown', (e) => {
   const rect = planCanvas.getBoundingClientRect();
   const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-  const cx = planCanvas.width * 0.5, cy = planCanvas.height * 0.55;
-  planDragKf = -1;
+  if (e.button === 1 || e.button === 2) { planPan = { x: mx, y: my, cx: planView.cx, cz: planView.cz }; e.preventDefault(); return; }
+  planDragKf = -1; planDragObj = null;
+  let best = 12;
   project.keyframes.forEach((kf, idx) => {
-    const kx = cx + kf.pos[0] * planScale, ky = cy + kf.pos[2] * planScale;
-    if (Math.hypot(mx - kx, my - ky) < 12) {
-      planDragKf = idx;
-      selectedKfIndex = idx;
-      currentT = kf.t;
-      renderTimeline();
-    }
+    const [kx, ky] = planToScreen(kf.pos[0], kf.pos[2]);
+    const d = Math.hypot(mx - kx, my - ky);
+    if (d < best) { best = d; planDragKf = idx; }
   });
+  if (planDragKf >= 0) {
+    selectedKfIndex = planDragKf;
+    currentT = project.keyframes[planDragKf].t;
+    timeline.selKeys = new Set([project.keyframes[planDragKf]]);
+    noteAction('Moved camera key (plan)');
+    renderTimeline(); syncOpticsUI();
+    return;
+  }
+  // Pills / props: drag their current position (shifts start+end together)
+  const st = evaluateCameraAt(project, currentT, false);
+  for (const obj of project.objects) {
+    const p = evaluateObjectPos(obj, st.clocks.storyT, project.duration);
+    const [sx, sy] = planToScreen(p[0], p[2]);
+    const r = Math.max(8, (obj.size?.[0] || 1) * planView.scale * 0.5);
+    if (Math.hypot(mx - sx, my - sy) < r) {
+      planDragObj = { id: obj.id, w0: planToWorld(mx, my), s0: [...obj.posStart], e0: [...(obj.posEnd || obj.posStart)] };
+      selectedObjId = obj.id; gizmoTarget = 'object'; updateGizmoAttachment(); rebuildObjectListUI();
+      noteAction(`Moved ${obj.name} (plan)`);
+      return;
+    }
+  }
+  planPan = { x: mx, y: my, cx: planView.cx, cz: planView.cz };
 });
-window.addEventListener('pointermove', (e) => {
-  if (planDragKf < 0) return;
+planCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+planCanvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
   const rect = planCanvas.getBoundingClientRect();
   const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-  const cx = planCanvas.width * 0.5, cy = planCanvas.height * 0.55;
-  const kf = project.keyframes[planDragKf];
-  if (kf) {
-    kf.pos[0] = +((mx - cx) / planScale).toFixed(2);
-    kf.pos[2] = +((my - cy) / planScale).toFixed(2);
-    refreshAudit();
+  const [wx, wz] = planToWorld(mx, my);
+  planView.scale = clamp(planView.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 2, 120);
+  const [nx, nz] = planToWorld(mx, my);
+  planView.cx += wx - nx; planView.cz += wz - nz;
+}, { passive: false });
+window.addEventListener('pointermove', (e) => {
+  const rect = planCanvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  if (planPan) {
+    planView.cx = planPan.cx - (mx - planPan.x) / planView.scale;
+    planView.cz = planPan.cz - (my - planPan.y) / planView.scale;
+    return;
+  }
+  if (planDragKf >= 0) {
+    const kf = project.keyframes[planDragKf];
+    if (kf) {
+      const [wx, wz] = planToWorld(mx, my);
+      const dx = wx - kf.pos[0], dz = wz - kf.pos[2];
+      kf.pos[0] = +wx.toFixed(3); kf.pos[2] = +wz.toFixed(3);
+      if (e.shiftKey && !project.trackedSubject) { kf.aim[0] = +(kf.aim[0] + dx).toFixed(3); kf.aim[2] = +(kf.aim[2] + dz).toFixed(3); }
+    }
+    return;
+  }
+  if (planDragObj) {
+    const obj = project.objects.find(o => o.id === planDragObj.id);
+    if (!obj) return;
+    const [wx, wz] = planToWorld(mx, my);
+    const dx = wx - planDragObj.w0[0], dz = wz - planDragObj.w0[1];
+    obj.posStart = [+(planDragObj.s0[0] + dx).toFixed(3), planDragObj.s0[1], +(planDragObj.s0[2] + dz).toFixed(3)];
+    obj.posEnd = [+(planDragObj.e0[0] + dx).toFixed(3), planDragObj.e0[1], +(planDragObj.e0[2] + dz).toFixed(3)];
+    syncObjectInspector();
   }
 });
-window.addEventListener('pointerup', () => { planDragKf = -1; });
+window.addEventListener('pointerup', () => {
+  if (planDragKf >= 0 || planDragObj) refreshAudit();
+  planDragKf = -1; planDragObj = null; planPan = null;
+});
+document.getElementById('btnPlanFit').addEventListener('click', fitPlanView);
 
 // ============================================================================
 // FINAL SHOT DIRECT INTERACTION (Pan/Tilt, Dolly, Shift+Zoom, Alt+Click Focus)
@@ -602,6 +746,7 @@ finalCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
   finalDragging = true;
+  noteAction(e.button === 2 || e.shiftKey ? 'Trucked camera (final view)' : 'Pan/tilt camera (final view)');
   lastMX = e.clientX; lastMY = e.clientY;
 });
 
@@ -639,6 +784,7 @@ finalCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
 finalCanvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   const st = evaluateCameraAt(project, currentT, false);
+  noteAction(e.shiftKey ? 'Zoomed lens (scroll)' : 'Dollied camera (scroll)');
   if (e.shiftKey) {
     // Shift+Scroll changes focal length
     const nextLens = clamp(st.lens + (e.deltaY < 0 ? 3 : -3), 12, 200);
@@ -671,9 +817,11 @@ function pickFocusAtMouse(e) {
     const d = +clamp(viewZ, 0.3, 40).toFixed(2);
     project.autoFocus = false;
     document.getElementById('chkAutoFocus').checked = false;
+    noteAction(`Focus pulled to ${d}m`);
     upsertCameraAtPlayhead({ focusDist: d });
     syncOpticsUI();
     setExportStatus(`Focused lens at ${d}m`);
+    toast(`Focused lens at ${d}m`, 'ok');
   }
 }
 
@@ -682,6 +830,11 @@ function pickFocusAtMouse(e) {
 // ============================================================================
 function upsertCameraAtPlayhead(patch = {}, forceNewKey = false) {
   const autoKey = document.getElementById('chkAutoKey').checked;
+  if (!pointerDown || !pendingLabel) {
+    const k = Object.keys(patch);
+    noteAction(forceNewKey && !k.length ? 'Added camera key' : k.includes('lens') ? `Lens ${Math.round(patch.lens)}mm` : k.includes('aperture') ? `Aperture f/${(+patch.aperture).toFixed(1)}`
+      : k.includes('focusDist') ? `Focus ${(+patch.focusDist).toFixed(2)}m` : k.includes('roll') ? `Roll ${Math.round(patch.roll)}°` : k.includes('pos') ? 'Moved camera' : k.includes('aim') ? 'Re-aimed camera' : 'Camera key');
+  }
   const st = evaluateCameraAt(project, currentT, false);
   const nearIdx = nearestKeyInShot(currentT, 0.08);
 
@@ -729,109 +882,39 @@ function nearestKeyInShot(t, tol) {
 }
 
 function renderTimeline() {
-  const dur = project.duration || 12;
-  const ruler = document.getElementById('tlRuler');
-  ruler.innerHTML = '';
-  const step = dur <= 15 ? 1 : (dur <= 30 ? 2 : 5);
-  for (let s = 0; s <= dur; s += step) {
-    const el = document.createElement('div');
-    el.className = 'tl-tick';
-    el.style.left = `${(s / dur) * 100}%`;
-    el.textContent = `${s}s`;
-    ruler.appendChild(el);
-  }
-
-  // Lane 1: Keyframes + Cuts
-  const laneKeys = document.getElementById('laneKeys');
-  laneKeys.innerHTML = '';
-  (project.cuts || []).forEach(c => {
-    const line = document.createElement('div');
-    line.className = 'cut-line';
-    line.style.left = `${(c / dur) * 100}%`;
-    laneKeys.appendChild(line);
-  });
-  project.keyframes.forEach((kf, idx) => {
-    const d = document.createElement('div');
-    d.className = 'kf-diamond' + (idx === selectedKfIndex ? ' selected' : '');
-    d.style.left = `${(kf.t / dur) * 100}%`;
-    d.title = `Key @ ${kf.t.toFixed(2)}s | ${kf.lens}mm | f/${kf.aperture ?? 2.8} | ${kf.easing || 'catmull'}`;
-    d.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-      selectedKfIndex = idx;
-      currentT = kf.t;
-      syncOpticsUI();
-      renderTimeline();
-      const laneRect = laneKeys.getBoundingClientRect();
-      const onMove = (me) => {
-        const u = clamp((me.clientX - laneRect.left) / laneRect.width, 0, 1);
-        kf.t = +(u * dur).toFixed(2);
-        currentT = kf.t;
-        project.keyframes.sort((a, b) => a.t - b.t);
-        selectedKfIndex = project.keyframes.indexOf(kf);
-        renderTimeline();
-        refreshAudit();
-      };
-      const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    });
-    laneKeys.appendChild(d);
-  });
-
-  // Lane 2: 3-Clock Speed Warps
-  const laneWarps = document.getElementById('laneWarps');
-  laneWarps.innerHTML = '';
-  (project.timeWarps || []).forEach((w, idx) => {
-    const el = document.createElement('div');
-    el.className = 'warp-block';
-    el.style.left = `${(w.t0 / dur) * 100}%`;
-    el.style.width = `${Math.max(2, ((w.t1 - w.t0) / dur) * 100)}%`;
-    el.textContent = `${w.name} (Story ${w.storyScale}× / Cam ${w.camScale}×)`;
-    el.title = 'Click to remove this speed warp block';
-    el.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (confirm(`Remove speed warp "${w.name}" (${w.t0}s–${w.t1}s)?`)) {
-        project.timeWarps.splice(idx, 1);
-        renderTimeline();
-      }
-    });
-    laneWarps.appendChild(el);
-  });
-
-  // Lane 3: Shot Notes / Beats
-  const laneNotes = document.getElementById('laneNotes');
-  laneNotes.innerHTML = '';
-  (project.notes || []).forEach((n, idx) => {
-    const el = document.createElement('div');
-    el.className = 'note-block';
-    el.style.left = `${(n.t0 / dur) * 100}%`;
-    el.style.width = `${Math.max(4, ((n.t1 - n.t0) / dur) * 100)}%`;
-    el.textContent = n.text;
-    el.title = 'Click to edit action note (used in Prompt Compiler)';
-    el.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const updated = prompt('Edit shot action note:', n.text);
-      if (updated !== null) { n.text = updated; renderTimeline(); }
-    });
-    laneNotes.appendChild(el);
-  });
+  if (timeline) timeline.dirty = true;
 }
 
-// Timeline scrubbing
-const tlRuler = document.getElementById('tlRuler');
-tlRuler.addEventListener('pointerdown', (e) => {
-  isPlaying = false;
-  document.getElementById('btnPlay').textContent = 'Play';
-  const scrub = (ev) => {
-    const r = tlRuler.getBoundingClientRect();
-    currentT = clamp((ev.clientX - r.left) / r.width, 0, 1) * project.duration;
+// ============================================================================
+// PRO NLE TIMELINE (public/timeline.js)
+// ============================================================================
+const timeline = new Timeline(document.getElementById('tlCanvas'), {
+  project: () => project,
+  version: () => projVersion,
+  currentT: () => currentT,
+  seek: (t, opts = {}) => {
+    if (opts.scrub) { isPlaying = false; shuttle = 0; updatePlayButton(); }
+    currentT = clamp(t, 0, project.duration);
     syncOpticsUI();
-  };
-  scrub(e);
-  const up = () => { window.removeEventListener('pointermove', scrub); window.removeEventListener('pointerup', up); };
-  window.addEventListener('pointermove', scrub);
-  window.addEventListener('pointerup', up);
+  },
+  evalCam: (t) => evaluateCameraAt(project, t, false),
+  selectKey: (idx) => { if (idx >= 0) { selectedKfIndex = idx; syncOpticsUI(); } },
+  selectedKey: () => selectedKfIndex,
+  selectObject: (id) => { selectedObjId = id; gizmoTarget = 'object'; document.getElementById('btnGizmoCam').classList.remove('active'); updateGizmoAttachment(); rebuildObjectListUI(); },
+  shotBounds: (t) => shotBounds(t),
+  live: (label) => { noteAction(label); bumpVersion(); },
+  commit: (label) => { noteAction(label); bumpVersion(); refreshAudit(); syncOpticsUI(); scheduleSync(true); },
+  addKey: () => { noteAction('Added camera key'); upsertCameraAtPlayhead({}, true); },
+  addCut: () => addHardCutAtPlayhead(),
+  play: () => { if (!isPlaying) togglePlay(); },
+  toast: (m) => toast(m),
+  onZoom: (z) => { const el = document.getElementById('tlZoom'); el.value = String(Math.round(Math.log(z) / Math.log(40) * 100)); },
 });
+
+function bumpVersion() {
+  projVersion++;
+  if (timeline) timeline.dirty = true;
+}
 
 // ============================================================================
 // HIGH-RES IN-BROWSER EXPORTERS (2K/4K Still PNG, Pure Depth, 12-Panel Sheet, WebM, Offline MP4)
@@ -913,10 +996,21 @@ function exportStill(scale = 2, overrideLook = null) {
     const fname = `${project.name || 'shot'}_${tag}_${w}x${h}.png`;
     triggerDownload(url, fname);
     setExportStatus(`Saved ${fname}`);
+    toast(`Saved exports/${fname}`, 'ok');
   });
 }
 
 function exportFramesSheet() {
+  setExportStatus('Rendering 12-panel Frames Sheet...');
+  return buildFramesSheetDataURL().then((url) => {
+    const fname = `${project.name || 'shot'}_frames_sheet_12.png`;
+    triggerDownload(url, fname);
+    setExportStatus(`Saved ${fname}`);
+    toast(`Saved ${fname}`, 'ok');
+  });
+}
+
+function buildFramesSheetDataURL() {
   const cols = 4, rows = 3, count = 12;
   const asp = ASPECTS[project.aspect] || ASPECTS['16:9'];
   const tw = 480, th = Math.round(tw / asp.ratio);
@@ -928,7 +1022,6 @@ function exportFramesSheet() {
   ctx.fillStyle = '#0d0f14';
   ctx.fillRect(0, 0, sheet.width, sheet.height);
 
-  setExportStatus('Rendering 12-panel Frames Sheet...');
   const imgPromises = [];
   for (let i = 0; i < count; i++) {
     const t = (i / (count - 1)) * project.duration;
@@ -948,18 +1041,14 @@ function exportFramesSheet() {
         ctx.fillText(`#${i + 1}  ${t.toFixed(2)}s`, x + 8, y + th + 17);
         ctx.fillStyle = '#cfd5e6';
         ctx.font = '12px monospace';
-        ctx.fillText(`${Math.round(st.lens)}mm · f/${st.aperture.toFixed(1)} · H:${st.pos[1].toFixed(1)}m`, x + 115, y + th + 17);
+        ctx.fillText(`S${st.shotIndex + 1} · ${Math.round(st.lens)}mm · f/${st.aperture.toFixed(1)} · H ${st.pos[1].toFixed(1)}m${st.clocks.storyScale < 0.95 ? ` · ${st.clocks.storyScale.toFixed(2)}×` : ''}`, x + 112, y + th + 17);
         resolve();
       };
       img.src = dataUrl;
     }));
   }
 
-  Promise.all(imgPromises).then(() => {
-    const fname = `${project.name || 'shot'}_frames_sheet_12.png`;
-    triggerDownload(sheet.toDataURL('image/png'), fname);
-    setExportStatus(`Saved ${fname}`);
-  });
+  return Promise.all(imgPromises).then(() => sheet.toDataURL('image/png'));
 }
 
 async function recordWebMVideo() {
@@ -1035,10 +1124,10 @@ async function triggerOfflineFlipbookMP4() {
     const res = await fetch('/api/render-offline', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project, mode: 'mp4', start: t0, end: t1, width: asp.w, height: asp.h }),
+      body: JSON.stringify({ project, mode: 'mp4', start: t0, end: t1, width: asp.w, height: asp.h, source: 'ui' }),
     });
     const data = await res.json();
-    if (data.ok) setExportStatus(`MP4 ready: ${data.output}`);
+    if (data.ok) { setExportStatus(`MP4 ready: ${data.output}`); toast(`MP4 ready: ${data.output}`, 'ok'); }
     else setExportStatus(`Error: ${data.error}`);
   } catch (err) {
     setExportStatus(`Offline render needs \`npm start\` + \`npm install\` (${err.message})`);
@@ -1388,23 +1477,23 @@ function initStaticUI() {
   document.getElementById('btnPrevF').addEventListener('click', () => stepFrame(-1));
   document.getElementById('btnNextF').addEventListener('click', () => stepFrame(1));
   document.getElementById('btnAddKey').addEventListener('click', () => upsertCameraAtPlayhead({}, true));
-  document.getElementById('btnDelKey').addEventListener('click', () => {
-    if (project.keyframes.length > 1 && project.keyframes[selectedKfIndex]) {
-      project.keyframes.splice(selectedKfIndex, 1);
-      selectedKfIndex = Math.max(0, selectedKfIndex - 1);
-      renderTimeline(); refreshAudit();
-    }
-  });
+  document.getElementById('btnDelKey').addEventListener('click', () => timeline.deleteSelectedKeys());
   document.getElementById('btnAddCut').addEventListener('click', addHardCutAtPlayhead);
   document.getElementById('btnClearCuts').addEventListener('click', () => {
-    project.cuts = (project.cuts || []).filter(c => Math.abs(c - currentT) > 0.4);
+    const cuts = project.cuts || [];
+    if (!cuts.length) return;
+    const nearest = cuts.reduce((b, c) => Math.abs(c - currentT) < Math.abs(b - currentT) ? c : b, cuts[0]);
+    project.cuts = cuts.filter(c => c !== nearest);
+    noteAction(`Removed cut @ ${nearest.toFixed(2)}s`);
     renderTimeline(); refreshAudit();
   });
   document.getElementById('btnAddBullet').addEventListener('click', () => addTimeWarp('Bullet Time', 0.08, 1.0, 2.5));
   document.getElementById('btnAddSlowMo').addEventListener('click', () => addTimeWarp('Slow-Mo 0.25x', 0.25, 0.35, 2.0));
   document.getElementById('btnAddHoldCam').addEventListener('click', () => addTimeWarp('Hold Camera', 1.0, 0.0, 2.0));
   document.getElementById('selDuration').addEventListener('change', (e) => {
+    noteAction(`Timeline duration ${e.target.value}s`);
     project.duration = +e.target.value;
+    timeline.fit();
     currentT = clamp(currentT, 0, project.duration);
     document.getElementById('expEnd').value = String(project.duration);
     renderTimeline(); refreshAudit();
@@ -1412,12 +1501,27 @@ function initStaticUI() {
 
   // Header & Export actions
   document.getElementById('projectName').addEventListener('input', (e) => { project.name = e.target.value; });
-  document.getElementById('selStarter').addEventListener('change', (e) => {
-    if (!e.target.value) return;
-    loadProject(createStarterScene(e.target.value));
-    e.target.value = '';
-  });
-  document.getElementById('btnSaveProject').addEventListener('click', saveProjectToServer);
+  document.getElementById('btnSaveProject').addEventListener('click', () => saveProjectToServer(false));
+  document.getElementById('btnProjects').addEventListener('click', openProjectDrawer);
+  document.getElementById('btnCloseDrawer').addEventListener('click', closeProjectDrawer);
+  document.getElementById('projectDrawer').addEventListener('pointerdown', (e) => { if (e.target.id === 'projectDrawer') closeProjectDrawer(); });
+  document.getElementById('btnNewProject').addEventListener('click', createNewProject);
+  document.getElementById('newProjName').addEventListener('keydown', (e) => { if (e.key === 'Enter') createNewProject(); });
+  document.getElementById('btnUndo').addEventListener('click', () => liveHistory('undo'));
+  document.getElementById('btnRedo').addEventListener('click', () => liveHistory('redo'));
+  document.getElementById('btnImageComp').addEventListener('click', () => setImageComp(!document.body.classList.contains('image-comp')));
+  document.getElementById('mcpBadge').addEventListener('click', toggleActivityPanel);
+  document.getElementById('btnCloseActivity').addEventListener('click', toggleActivityPanel);
+  document.getElementById('tlZoom').addEventListener('input', (e) => timeline.setZoom(timeline.fitPx() * Math.pow(40, +e.target.value / 100), currentT));
+  document.getElementById('btnTlFit').addEventListener('click', () => { timeline.fit(); document.getElementById('tlZoom').value = '0'; });
+  document.getElementById('chkSnap').addEventListener('change', (e) => { timeline.snap = e.target.checked; timeline.dirty = true; });
+  document.querySelectorAll('#compAspects .seg').forEach(b => b.addEventListener('click', () => { noteAction(`Aspect ${b.dataset.asp}`); project.aspect = b.dataset.asp; syncOpticsUI(); }));
+  document.getElementById('compOverlay').addEventListener('change', (e) => { project.overlay = e.target.value; syncOpticsUI(); });
+  document.getElementById('compStill2K').addEventListener('click', () => exportStill(2, null));
+  document.getElementById('compStill4K').addEventListener('click', () => exportStill(4, null));
+  document.getElementById('compDepth').addEventListener('click', () => exportStill(2, 'depth'));
+  document.getElementById('compPrompt').addEventListener('click', () => copyText(compilePrompt(project, currentT, 'image', profile), 'Image prompt copied'));
+  document.getElementById('compExit').addEventListener('click', () => setImageComp(false));
   document.getElementById('btnQuickStill').addEventListener('click', () => exportStill(2, null));
   document.getElementById('btnExpStill2K').addEventListener('click', () => exportStill(2, null));
   document.getElementById('btnExpStill4K').addEventListener('click', () => exportStill(4, null));
@@ -1456,25 +1560,57 @@ function initStaticUI() {
     });
   });
   document.getElementById('btnCopyPrompt').addEventListener('click', () => {
-    navigator.clipboard.writeText(document.getElementById('promptOutput').value);
+    copyText(document.getElementById('promptOutput').value, 'Prompt copied');
     document.getElementById('btnCopyPrompt').textContent = 'Copied!';
     setTimeout(() => { document.getElementById('btnCopyPrompt').textContent = 'Copy Prompt'; }, 1200);
   });
 
+  // Generic undo labels for every sidebar control (captured before the control's own handler runs)
+  const labelFor = (el) => {
+    const row = el.closest('.slider-row, .field, .field-row, .section');
+    const txt = (row?.querySelector('label')?.childNodes[0]?.textContent || row?.querySelector('.section-title')?.textContent || el.id || 'Edit').trim();
+    return txt.replace(/\s+/g, ' ').slice(0, 48);
+  };
+  for (const evName of ['input', 'change']) {
+    document.querySelector('.workspace').addEventListener(evName, (e) => { if (e.target.matches('input, select')) noteAction(labelFor(e.target)); }, true);
+  }
+  document.querySelector('.workspace').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-look], button[data-shutter], button[data-mm], button[data-add], .swatch');
+    if (b) noteAction(b.dataset.look ? `Look: ${b.dataset.look}` : b.dataset.shutter ? `Shutter ${b.dataset.shutter}°` : b.dataset.mm ? `Prime ${b.dataset.mm}mm` : b.dataset.add ? `Added ${b.dataset.add}` : 'Pill colour');
+  }, true);
+
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
-    if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-    else if (e.key === 'k' || e.key === 'K') upsertCameraAtPlayhead({}, true);
-    else if (e.key === 'c' || e.key === 'C') addHardCutAtPlayhead();
-    else if (e.key === 'w' || e.key === 'W') setGizmoMode('translate');
-    else if (e.key === 'e' || e.key === 'E') setGizmoMode('rotate');
-    else if (e.key === 'l' || e.key === 'L') lookAtTrackedSubject();
-    else if (e.key === '1') setLayout('studio');
-    else if (e.key === '2') setLayout('split');
-    else if (e.key === '3') setLayout('final');
-    else if (e.key === 'ArrowLeft') stepFrame(-1);
-    else if (e.key === 'ArrowRight') stepFrame(1);
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && k === 'z') { e.preventDefault(); liveHistory(e.shiftKey ? 'redo' : 'undo'); return; }
+    if (mod && k === 'y') { e.preventDefault(); liveHistory('redo'); return; }
+    if (mod && k === 's') { e.preventDefault(); saveProjectToServer(false); return; }
+    if (mod && k === 'c') { if (timeline.copyKeys()) e.preventDefault(); return; }
+    if (mod && k === 'v') { if (timeline.pasteKeys()) e.preventDefault(); return; }
+    if (mod) return;
+    if (e.code === 'Space') { e.preventDefault(); shuttle = 0; togglePlay(); }
+    else if (k === 'j') { shuttle = shuttle > 0 ? 0 : Math.max(-8, (shuttle || 0) === 0 ? -1 : shuttle * 2); setPlaying(shuttle !== 0); }
+    else if (k === 'l') { shuttle = shuttle < 0 ? 0 : Math.min(8, (shuttle || 0) === 0 ? 1 : shuttle * 2); setPlaying(shuttle !== 0); }
+    else if (k === 'k') { if (isPlaying) { shuttle = 0; setPlaying(false); } else { noteAction('Added camera key'); upsertCameraAtPlayhead({}, true); } }
+    else if (k === 'c') addHardCutAtPlayhead();
+    else if (k === 'w') setGizmoMode('translate');
+    else if (k === 'e') setGizmoMode('rotate');
+    else if (k === 't') lookAtTrackedSubject();
+    else if (k === 'i') setImageComp(!document.body.classList.contains('image-comp'));
+    else if (k === 'p') openProjectDrawer();
+    else if (k === 'f') { timeline.fit(); document.getElementById('tlZoom').value = '0'; }
+    else if (k === 'escape') { if (document.body.classList.contains('image-comp')) setImageComp(false); closeProjectDrawer(); }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); timeline.deleteSelectedKeys(); }
+    else if (e.key === 'Home') { currentT = 0; syncOpticsUI(); }
+    else if (e.key === 'End') { currentT = project.duration; syncOpticsUI(); }
+    else if (k === '1') setLayout('studio');
+    else if (k === '2') setLayout('split');
+    else if (k === '3') setLayout('final');
+    else if (e.key === 'ArrowLeft') stepFrame(e.shiftKey ? -(project.fps || 24) : -1);
+    else if (e.key === 'ArrowRight') stepFrame(e.shiftKey ? (project.fps || 24) : 1);
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); jumpKey(e.key === 'ArrowUp' ? -1 : 1); }
   });
 }
 
@@ -1490,17 +1626,35 @@ function setGizmoMode(mode) {
   document.getElementById('btnGizmoRot').classList.toggle('active', mode === 'rotate');
 }
 
-function togglePlay() {
-  isPlaying = !isPlaying;
-  document.getElementById('btnPlay').textContent = isPlaying ? 'Pause' : 'Play';
+function togglePlay() { shuttle = 0; setPlaying(!isPlaying); }
+function setPlaying(on) {
+  isPlaying = on;
+  if (!on) currentT = Math.round(currentT * (project.fps || 24)) / (project.fps || 24); // land on a frame
+  updatePlayButton();
   lastFrameMs = performance.now();
+  if (!on) syncOpticsUI();
+}
+function updatePlayButton() {
+  const b = document.getElementById('btnPlay');
+  b.textContent = isPlaying ? (shuttle && Math.abs(shuttle) !== 1 ? `${shuttle > 0 ? '▶' : '◀'} ${Math.abs(shuttle)}×` : shuttle < 0 ? '◀ Rev' : 'Pause') : 'Play';
 }
 
 function stepFrame(delta) {
-  isPlaying = false;
-  document.getElementById('btnPlay').textContent = 'Play';
-  currentT = clamp(currentT + delta / (project.fps || 24), 0, project.duration);
+  isPlaying = false; shuttle = 0;
+  updatePlayButton();
+  const fps = project.fps || 24;
+  currentT = clamp(Math.round(currentT * fps + delta) / fps, 0, project.duration);
+  timeline.ensureVisible(currentT);
   syncOpticsUI();
+}
+
+function jumpKey(dir) {
+  const ks = project.keyframes.map(k => k.t);
+  const next = dir > 0 ? ks.find(t => t > currentT + 1e-3) : [...ks].reverse().find(t => t < currentT - 1e-3);
+  if (next == null) return;
+  currentT = next; selectedKfIndex = project.keyframes.findIndex(k => k.t === next);
+  timeline.ensureVisible(currentT);
+  syncOpticsUI(); renderTimeline();
 }
 
 function lookAtTrackedSubject() {
@@ -1509,14 +1663,19 @@ function lookAtTrackedSubject() {
   if (!target) return;
   const st = evaluateCameraAt(project, currentT, false);
   const p = evaluateObjectPos(target, st.clocks.storyT, project.duration);
+  noteAction(`Look at ${target.name}`);
   upsertCameraAtPlayhead({ aim: [p[0], p[1] + (target.size?.[1] || 1.8) * 0.68, p[2]] });
 }
 
 function addHardCutAtPlayhead() {
   if (currentT < 0.2 || currentT > project.duration - 0.2) return;
-  const tCut = +currentT.toFixed(2);
+  const fps = project.fps || 24;
+  const tCut = +(Math.round(currentT * fps) / fps).toFixed(3);
+  if ((project.cuts || []).some(c => Math.abs(c - tCut) < 0.05)) return;
+  currentT = tCut;
   project.cuts = [...new Set([...(project.cuts || []), tCut])].sort((a, b) => a - b);
   upsertCameraAtPlayhead({}, true);
+  noteAction(`Hard cut @ ${tCut.toFixed(2)}s`);
   renderTimeline(); refreshAudit();
 }
 
@@ -1525,6 +1684,8 @@ function addTimeWarp(name, storyScale, camScale, len) {
   const t1 = +clamp(t0 + len, t0 + 0.4, project.duration - 0.1).toFixed(2);
   project.timeWarps = project.timeWarps || [];
   project.timeWarps.push({ id: 'w_' + Date.now(), name, t0, t1, storyScale, camScale, blend: 0.25 });
+  project.timeWarps.sort((a, b) => a.t0 - b.t0);
+  noteAction(`Added ${name} ${t0}–${t1}s`);
   renderTimeline();
 }
 
@@ -1542,16 +1703,24 @@ function applyBuiltInMove(moveDef) {
   };
   const { keyframes, warp } = buildMoveKeyframes(moveDef.id, t0, t1 - 0.02, getTarget, Number(document.getElementById('sldLens').value || 35), Number(document.getElementById('sldAperture').value || 2.8));
   // Replace keyframes inside [t0, t1]
-  project.keyframes = project.keyframes.filter(k => k.t < t0 - 1e-3 || k.t > t1 + 1e-3);
+  project.keyframes = project.keyframes.filter(k => k.t < t0 - 1e-3 || (t1 < project.duration - 1e-3 && k.t >= t1 - 1e-3));
   project.keyframes.push(...keyframes);
   project.keyframes.sort((a, b) => a.t - b.t);
   if (warp) {
     project.timeWarps = (project.timeWarps || []).filter(w => w.t1 < t0 || w.t0 > t1);
     project.timeWarps.push(warp);
   }
-  project.rig = moveDef.rig;
-  const r = RIGS[moveDef.rig];
-  if (r) { project.shake = { ...project.shake, ...r.shake }; project.fpvBank = r.fpvBank; }
+  if ((project.cuts || []).length) {
+    // Multi-shot timeline: the move's rig applies to this shot only
+    project.rigRegions = (project.rigRegions || []).filter(r => r.t1 <= t0 + 1e-3 || r.t0 >= t1 - 1e-3);
+    project.rigRegions.push({ id: 'rig_' + Math.round(t0 * 1000), t0: +t0.toFixed(3), t1: +t1.toFixed(3), rig: moveDef.rig });
+    project.rigRegions.sort((a, b) => a.t0 - b.t0);
+  } else {
+    project.rig = moveDef.rig;
+    const r = RIGS[moveDef.rig];
+    if (r) { project.shake = { ...project.shake, ...r.shake }; project.fpvBank = r.fpvBank; }
+  }
+  noteAction(`Applied move: ${moveDef.name}`);
   syncOpticsUI(); renderTimeline(); refreshAudit();
 }
 
@@ -1589,37 +1758,404 @@ function refreshPromptModal() {
   document.getElementById('promptOutput').value = compilePrompt(project, currentT, currentPromptMode, profile);
 }
 
-async function saveProjectToServer() {
+// ============================================================================
+// SAVE / AUTOSAVE / DIRTY STATE
+// ============================================================================
+let saveInFlight = false;
+async function saveProjectToServer(auto = false) {
+  if (HEADLESS) return false;
+  if (saveInFlight) return false;
+  saveInFlight = true;
+  const snap = JSON.stringify(project);
+  setSaveState('saving', auto ? 'Auto-saving…' : 'Saving…');
   try {
     const res = await fetch(`/api/projects/${encodeURIComponent(project.name || 'untitled')}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(project),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: snap,
     });
     const d = await res.json();
-    setExportStatus(d.ok ? `Saved -> ${d.file}` : `Save failed: ${d.error}`);
-  } catch {
-    localStorage.setItem('framezero_last_project', JSON.stringify(project));
-    setExportStatus('Saved locally in browser storage');
+    if (!d.ok) throw new Error(d.error || 'save failed');
+    savedSnap = snap;
+    const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setSaveState(lastSnap === snap ? 'saved' : 'dirty', lastSnap === snap ? `${auto ? 'Auto-saved' : 'Saved'} ${hhmm}` : '● Unsaved');
+    setExportStatus(`Saved -> ${d.file}`);
+    if (!auto) toast(`Project saved → ${d.file}`, 'ok');
+    if (document.getElementById('projectDrawer').style.display !== 'none') refreshProjectList();
+    return true;
+  } catch (err) {
+    localStorage.setItem('framezero_last_project', snap);
+    setSaveState('error', 'Save failed');
+    toast(`Save failed (${err.message}) — kept a copy in browser storage`, 'warn');
+    return false;
+  } finally {
+    saveInFlight = false;
   }
 }
 
-function loadProject(nextProj) {
+function setSaveState(kind, text) {
+  const el = document.getElementById('saveState');
+  el.className = `save-state ${kind}`;
+  el.textContent = text;
+}
+
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => {
+    if (pointerDown) return scheduleAutosave();
+    if (lastSnap !== savedSnap) saveProjectToServer(true);
+  }, 2500);
+}
+
+// ============================================================================
+// LIVE TWO-WAY SYNC (SSE in, REST out) — Claude MCP ⇄ this tab ⇄ other tabs
+// ============================================================================
+let eventSource = null;
+function connectLive() {
+  if (HEADLESS || typeof EventSource === 'undefined') return;
+  eventSource = new EventSource(`/api/live/events?clientId=${CLIENT_ID}&kind=studio`);
+  eventSource.addEventListener('hello', (e) => {
+    const d = JSON.parse(e.data);
+    setLiveStatus(true, d);
+    (d.activity || []).forEach(a => addActivity(a, false));
+    if (d.project && d.rev > liveRev) {
+      // Server already has a live project (from MCP or another tab) → adopt it
+      if (JSON.stringify(d.project) !== lastSnap) applyRemoteProject(d.project, d, false);
+      liveRev = d.rev;
+    } else if (!d.project) {
+      pushLive('Opened studio', false);
+    }
+  });
+  eventSource.addEventListener('project', (e) => {
+    const d = JSON.parse(e.data);
+    setLiveStatus(true, d);
+    liveRev = Math.max(liveRev, d.rev);
+    if (d.clientId === CLIENT_ID) { syncedSnap = JSON.stringify(d.project); return; } // our own echo
+    const snap = JSON.stringify(d.project);
+    if (snap === lastSnap) { syncedSnap = snap; return; }
+    applyRemoteProject(d.project, d, true);
+  });
+  eventSource.addEventListener('activity', (e) => addActivity(JSON.parse(e.data), true));
+  eventSource.addEventListener('presence', (e) => setLiveStatus(true, JSON.parse(e.data)));
+  eventSource.addEventListener('profile', (e) => { profile = JSON.parse(e.data); renderSavedMovesUI(); });
+  eventSource.addEventListener('projects', () => { if (document.getElementById('projectDrawer').style.display !== 'none') refreshProjectList(); });
+  eventSource.onerror = () => setLiveStatus(false);
+}
+
+function applyRemoteProject(next, meta, announce) {
+  const keepT = currentT;
+  const prevName = project.name;
+  project = structuredClone(next);
+  lastSnap = JSON.stringify(project);
+  syncedSnap = lastSnap;
+  currentT = clamp(keepT, 0, project.duration);
+  if (!project.keyframes[selectedKfIndex]) selectedKfIndex = Math.max(0, project.keyframes.length - 1);
+  if (!project.objects.some(o => o.id === selectedObjId)) selectedObjId = project.trackedSubject || project.objects[0]?.id || null;
+  timeline.resetSelection();
+  bumpVersion();
+  rebuildWorldMeshes();
+  syncOpticsUI();
+  refreshAudit();
+  if (prevName !== project.name) savedSnap = '';
+  setSaveState(lastSnap === savedSnap ? 'saved' : 'dirty', lastSnap === savedSnap ? 'Saved' : '● Unsaved');
+  if (lastSnap !== savedSnap) scheduleAutosave();
+  if (announce && meta) {
+    const who = meta.source === 'mcp' ? 'Claude MCP' : meta.source === 'ui' ? 'Other tab' : 'Studio';
+    toast(`<b>${who}:</b> ${escapeHtml(meta.label || 'Updated project')}`, meta.source === 'mcp' ? 'mcp' : '');
+    pulseBadge();
+  }
+}
+
+function scheduleSync(immediate = false) {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    if (pointerDown) return scheduleSync();   // one undo step per gesture: wait for pointer-up
+    if (lastSnap !== syncedSnap) pushLive(pendingLabel || 'Edit');
+  }, immediate ? 30 : 320);
+}
+
+async function pushLive(label, history = true) {
+  if (HEADLESS) return;
+  const snap = JSON.stringify(project);
+  pendingLabel = '';
+  try {
+    const res = await fetch('/api/live', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project: JSON.parse(snap), source: 'ui', label, clientId: CLIENT_ID, history }),
+    });
+    const d = await res.json();
+    if (d.ok) { syncedSnap = snap; liveRev = d.rev; setLiveStatus(true, d); }
+  } catch { setLiveStatus(false); }
+}
+
+async function flushSync() {
+  clearTimeout(syncTimer);
+  if (lastSnap !== syncedSnap) await pushLive(pendingLabel || 'Edit');
+}
+
+async function liveHistory(dir) {
+  if (HEADLESS) return;
+  await flushSync();
+  try {
+    const res = await fetch(`/api/live/${dir}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: 'ui', clientId: CLIENT_ID }) });
+    const d = await res.json();
+    if (!d.ok) { toast(dir === 'undo' ? 'Nothing to undo' : 'Nothing to redo'); return; }
+    if (d.project && JSON.stringify(d.project) !== lastSnap) applyRemoteProject(d.project, null, false);
+    setLiveStatus(true, d);
+    toast(`${dir === 'undo' ? 'Undo' : 'Redo'}: ${escapeHtml(d.reverted || '')}`);
+  } catch { toast('Undo needs the studio server (npm start)', 'warn'); }
+}
+
+let liveInfo = {};
+function setLiveStatus(on, info = null) {
+  liveConnected = on;
+  if (info) liveInfo = { ...liveInfo, ...info };
+  const b = document.getElementById('mcpBadge');
+  b.className = `mcp-badge ${on ? 'live' : 'off'}`;
+  b.textContent = on ? '● MCP LIVE' : '● OFFLINE';
+  b.title = on ? `Live sync connected (rev ${liveInfo.rev ?? '-'}, ${liveInfo.clients ?? 1} studio tab${(liveInfo.clients ?? 1) === 1 ? '' : 's'}). Claude's MCP edits appear here instantly. Click for the activity log.`
+    : 'Live sync disconnected — is `npm start` running? Retrying…';
+  document.getElementById('btnUndo').disabled = on && liveInfo.canUndo === false;
+  document.getElementById('btnRedo').disabled = on && liveInfo.canRedo === false;
+  if (info?.undoLabel !== undefined) document.getElementById('btnUndo').title = `Undo${info.undoLabel ? `: ${info.undoLabel}` : ''} (Ctrl+Z)`;
+}
+
+function pulseBadge() {
+  const b = document.getElementById('mcpBadge');
+  b.classList.add('pulse');
+  setTimeout(() => b.classList.remove('pulse'), 900);
+}
+
+const activityItems = [];
+function addActivity(item, live) {
+  activityItems.push(item);
+  if (activityItems.length > 120) activityItems.shift();
+  const list = document.getElementById('activityList');
+  const el = document.createElement('div');
+  el.className = 'act-item';
+  const src = item.source === 'mcp' ? 'mcp' : item.source === 'ui' ? 'ui' : 'sys';
+  el.innerHTML = `<time>${new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time><span class="src ${src}">${src === 'mcp' ? 'Claude MCP' : src === 'ui' ? 'Studio' : 'System'}</span>${escapeHtml(item.text)}`;
+  list.prepend(el);
+  while (list.children.length > 120) list.lastChild.remove();
+  if (live && item.source === 'mcp' && !/^(Objects|Camera|Optics|Applied|Camfix|Rig|Time warps|Notes|Cuts|Keyframes|New project|Loaded|Undo|Redo)/.test(item.text)) {
+    toast(`<b>Claude MCP:</b> ${escapeHtml(item.text)}`, 'mcp');
+  }
+}
+
+function toggleActivityPanel() {
+  const p = document.getElementById('activityPanel');
+  p.style.display = p.style.display === 'none' ? 'flex' : 'none';
+}
+
+function toast(html, kind = '') {
+  const wrap = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.innerHTML = html;
+  wrap.appendChild(el);
+  while (wrap.children.length > 4) wrap.firstChild.remove();
+  setTimeout(() => { el.style.transition = 'opacity 0.3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 320); }, kind === 'warn' ? 5200 : 3200);
+}
+
+function escapeHtml(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function copyText(text, msg) {
+  const done = () => toast(msg, 'ok');
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); done(); } catch { toast('Copy blocked by the browser', 'warn'); }
+  ta.remove();
+}
+
+// ============================================================================
+// PROJECT MANAGER DRAWER
+// ============================================================================
+const STARTERS = [
+  { id: 'alley_chase', name: 'Night Alley Chase', meta: '12s · 3 shots · bullet time · 16:9' },
+  { id: 'product_comp', name: 'Product Pedestal', meta: '4:5 image comp · rack focus' },
+  { id: 'dialogue_two', name: 'Dialogue Two-Shot', meta: 'OTS coverage · hard cut' },
+  { id: 'minimal_void', name: 'Minimal Void', meta: 'one hero pill, empty stage' },
+];
+
+function openProjectDrawer() {
+  document.getElementById('projectDrawer').style.display = 'block';
+  refreshProjectList();
+  const sl = document.getElementById('starterList');
+  sl.innerHTML = '';
+  for (const st of STARTERS) {
+    const c = document.createElement('div');
+    c.className = 'proj-card';
+    c.innerHTML = `<span class="pname">${st.name}</span><span class="pmeta">${st.meta}</span><span class="pact"><button class="btn btn-xs">Load</button></span>`;
+    c.addEventListener('click', () => { switchToProject(createStarterScene(st.id), `Loaded starter: ${st.name}`); closeProjectDrawer(); });
+    sl.appendChild(c);
+  }
+}
+function closeProjectDrawer() { document.getElementById('projectDrawer').style.display = 'none'; }
+
+async function refreshProjectList() {
+  const list = document.getElementById('projectList');
+  try {
+    const d = await (await fetch('/api/projects')).json();
+    list.innerHTML = '';
+    if (!d.items?.length) { list.innerHTML = '<div class="empty-hint">No saved projects yet — press Save or wait for auto-save.</div>'; return; }
+    for (const it of d.items) {
+      const c = document.createElement('div');
+      c.className = 'proj-card' + (it.name === project.name ? ' current' : '');
+      const when = new Date(it.mtime).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      c.innerHTML = `<span class="pname">${escapeHtml(it.name)}</span>
+        <span class="pmeta">${it.corrupt ? '⚠ unreadable JSON' : `${it.duration}s · ${it.aspect} · ${it.shots} shot${it.shots === 1 ? '' : 's'} · ${it.keyframes} keys · ${when}`}</span>
+        <span class="pact"><button class="btn btn-xs" data-a="open">Open</button><button class="btn btn-xs" data-a="dup" title="Duplicate">⧉</button><button class="btn btn-xs danger" data-a="del" title="Move to projects/.trash">🗑</button></span>`;
+      c.addEventListener('click', async (e) => {
+        const act = e.target.dataset.a || 'open';
+        if (act === 'open') {
+          const pj = await (await fetch(`/api/projects/${encodeURIComponent(it.name)}`)).json();
+          switchToProject(pj, `Opened project "${it.name}"`, true);
+          closeProjectDrawer();
+        } else if (act === 'dup') {
+          const r = await (await fetch(`/api/projects/${encodeURIComponent(it.name)}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+          toast(r.ok ? `Duplicated → ${r.name}` : `Duplicate failed: ${r.error}`, r.ok ? 'ok' : 'warn');
+          refreshProjectList();
+        } else if (act === 'del') {
+          if (c.dataset.armed !== '1') { c.dataset.armed = '1'; e.target.textContent = 'Sure?'; setTimeout(() => { c.dataset.armed = ''; e.target.textContent = '🗑'; }, 2500); return; }
+          const r = await (await fetch(`/api/projects/${encodeURIComponent(it.name)}`, { method: 'DELETE' })).json();
+          toast(r.ok ? `Moved "${it.name}" to projects/.trash` : `Delete failed: ${r.error}`, r.ok ? '' : 'warn');
+          refreshProjectList();
+        }
+      });
+      list.appendChild(c);
+    }
+  } catch {
+    list.innerHTML = '<div class="empty-hint">Project list needs the studio server (npm start).</div>';
+  }
+}
+
+async function switchToProject(pj, label, fromDisk = false) {
+  if (lastSnap !== savedSnap && !HEADLESS) await saveProjectToServer(true); // never lose work when switching
+  loadProject(pj);
+  if (fromDisk) { savedSnap = lastSnap; setSaveState('saved', 'Saved'); }
+  else { savedSnap = ''; setSaveState('dirty', '● Unsaved'); scheduleAutosave(); }
+  pushLive(label);
+  toast(label, 'ok');
+}
+
+async function createNewProject() {
+  const input = document.getElementById('newProjName');
+  const name = (input.value.trim() || `shot_${new Date().toISOString().slice(5, 16).replace(/[-:T]/g, '')}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const pj = createStarterScene(document.getElementById('newProjStarter').value);
+  pj.name = name;
+  input.value = '';
+  await switchToProject(pj, `New project "${name}"`);
+  await saveProjectToServer(true);
+  closeProjectDrawer();
+}
+
+// ============================================================================
+// IMAGE COMP MODE (distraction-free)
+// ============================================================================
+let layoutBeforeComp = 'studio';
+function setImageComp(on) {
+  const body = document.body;
+  if (on === body.classList.contains('image-comp')) return;
+  if (on) {
+    layoutBeforeComp = document.getElementById('viewportGrid').className.match(/layout-(\w+)/)?.[1] || 'studio';
+    isPlaying = false; updatePlayButton();
+    body.classList.add('image-comp');
+    setLayout('final');
+  } else {
+    body.classList.remove('image-comp');
+    setLayout(layoutBeforeComp);
+  }
+  syncOpticsUI();
+}
+
+// ============================================================================
+// DIRECTOR VIEW: click to select pill / prop / camera / key sphere
+// ============================================================================
+let dirDown = null;
+directorCanvas.addEventListener('pointerdown', (e) => { dirDown = { x: e.clientX, y: e.clientY, b: e.button }; });
+directorCanvas.addEventListener('pointerup', (e) => {
+  if (!dirDown || dirDown.b !== 0 || Math.hypot(e.clientX - dirDown.x, e.clientY - dirDown.y) > 4 || transformControls.dragging) { dirDown = null; return; }
+  dirDown = null;
+  const r = directorCanvas.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(ndc, directorCam);
+  // camera proxy / frustum: pick if the ray passes near the camera position
+  const camPos = new THREE.Vector3().copy(camProxy.position);
+  const camHitDist = ray.ray.distanceToPoint(camPos);
+  const keyHits = ray.intersectObjects(kfMarkersGroup.children, false);
+  const objHits = ray.intersectObjects(worldGroup.children, true).filter(h => h.object.isMesh && h.object !== groundMesh);
+  const camDist = camPos.distanceTo(ray.ray.origin);
+  if (keyHits.length && (!objHits.length || keyHits[0].distance < objHits[0].distance)) {
+    const idx = keyHits[0].object.userData.kfIndex;
+    selectedKfIndex = idx; currentT = project.keyframes[idx].t;
+    timeline.selKeys = new Set([project.keyframes[idx]]);
+    gizmoTarget = 'camera'; document.getElementById('btnGizmoCam').classList.add('active'); updateGizmoAttachment();
+    syncOpticsUI(); renderTimeline();
+    return;
+  }
+  if (camHitDist < Math.max(0.35, camDist * 0.025) && (!objHits.length || camDist < objHits[0].distance)) {
+    gizmoTarget = 'camera'; document.getElementById('btnGizmoCam').classList.add('active'); updateGizmoAttachment();
+    toast('Camera selected — W move · E rotate/roll');
+    return;
+  }
+  if (objHits.length) {
+    let o = objHits[0].object;
+    while (o && !o.userData.objId) o = o.parent;
+    if (o?.userData.objId) {
+      selectedObjId = o.userData.objId;
+      gizmoTarget = 'object';
+      document.getElementById('btnGizmoCam').classList.remove('active');
+      updateGizmoAttachment(); rebuildObjectListUI();
+      document.querySelector('.tab[data-tab="scene"]').click();
+    }
+  }
+});
+
+// ============================================================================
+// PROJECT LOAD
+// ============================================================================
+function loadProject(nextProj, { preserveTime = false } = {}) {
   project = structuredClone(nextProj);
-  currentT = 0;
+  project.cuts = project.cuts || [];
+  project.timeWarps = project.timeWarps || [];
+  project.notes = project.notes || [];
+  project.rigRegions = project.rigRegions || [];
+  project.shake = { enabled: false, intensity: 0.14, frequency: 1.4, breathing: 0.08, walkBob: 0.05, seed: 42, ...(project.shake || {}) };
+  currentT = preserveTime ? clamp(currentT, 0, project.duration) : 0;
   selectedObjId = project.trackedSubject || project.objects[0]?.id || null;
   selectedKfIndex = 0;
+  lastSnap = JSON.stringify(project);
+  timeline.resetSelection();
+  timeline.fit();
+  bumpVersion();
   rebuildWorldMeshes();
   syncOpticsUI();
   renderTimeline();
   refreshAudit();
+  planView.needsFit = true;
 }
 
 // ============================================================================
-// HEADLESS / EXTERNAL API (Used by render.mjs & future Phase 2 MCP bridge!)
+// HEADLESS / EXTERNAL API (render.mjs, tests, MCP bridge)
 // ============================================================================
 window.FRAMEZERO_API = {
   loadProject: (proj) => { loadProject(proj); renderFrame(); return true; },
   getProject: () => structuredClone(project),
   renderFrameDataURL: (t, w, h, fullMB = true) => renderOffscreenDataURL(t, w, h, null, fullMB),
+  renderDepthDataURL: (t, w, h) => renderOffscreenDataURL(t, w, h, 'depth', false, false),
+  renderSheetDataURL: () => buildFramesSheetDataURL(),
+  getState: () => ({
+    t: currentT, rev: liveRev, version: projVersion, live: liveConnected, playing: isPlaying, selectedKfIndex, selectedObjId,
+    saveState: document.getElementById('saveState').textContent, imageComp: document.body.classList.contains('image-comp'),
+    camera: evaluateCameraAt(project, currentT, false), audit: runPhysicsAudit(project),
+  }),
+  setTime: (t) => { currentT = clamp(t, 0, project.duration); syncOpticsUI(); renderFrame(); return currentT; },
+  timeline: () => timeline,
+  flushSync: () => flushSync(),
+  save: () => saveProjectToServer(false),
 };
 
 // ============================================================================
@@ -1632,15 +2168,34 @@ fetch('/api/profile')
   .catch(() => { renderSavedMovesUI(); });
 
 loadProject(project);
+lastSnap = JSON.stringify(project);
+syncedSnap = HEADLESS ? lastSnap : '';
+setSaveState('dirty', '● Unsaved');
+setLiveStatus(false);
+connectLive();
 
 function animate(now) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.1, (now - lastFrameMs) / 1000);
   lastFrameMs = now;
   if (isPlaying) {
-    currentT += dt;
-    if (currentT > project.duration) currentT = 0;
+    currentT += dt * (shuttle || 1);
+    if (currentT > project.duration) currentT = shuttle > 1 ? project.duration : 0;
+    if (currentT < 0) { currentT = 0; if (shuttle < 0) { shuttle = 0; setPlaying(false); } }
+    if (shuttle > 1 && currentT >= project.duration) { shuttle = 0; setPlaying(false); }
+    timeline.ensureVisible(currentT);
+  }
+  // Change detection: catches every mutation path (UI, gizmos, plan, timeline) in one place
+  const snap = JSON.stringify(project);
+  if (snap !== lastSnap) {
+    lastSnap = snap;
+    bumpVersion();
+    if (!HEADLESS) {
+      scheduleSync();
+      if (snap !== savedSnap) { setSaveState('dirty', '● Unsaved'); scheduleAutosave(); }
+    }
   }
   renderFrame();
+  timeline.draw();
 }
 requestAnimationFrame(animate);

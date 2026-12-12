@@ -8,6 +8,8 @@
  * Usage:
  *   node render.mjs --project projects/my_shot.json --out exports/my_shot.mp4
  *   node render.mjs --project projects/my_shot.json --out exports/still.png --mode still --width 3840 --height 2160
+ *   Modes: mp4 | still | depth (crisp B&W depth PNG) | sheet (12-panel frames sheet PNG).
+ *   Without --width/--height, stills use a 2048px long edge in the project's aspect.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -61,8 +63,14 @@ async function main() {
   const fps = project.fps || 24;
   const startS = Number(arg('--start', '0'));
   const endS = Number(arg('--end', String(project.duration || 10)));
-  const width = Number(arg('--width', mode === 'still' ? '2560' : '1280'));
-  const height = Number(arg('--height', mode === 'still' ? '1440' : '720'));
+  const ASPECT_SIZES = { '16:9': [1280, 720, 16 / 9], '9:16': [720, 1280, 9 / 16], '21:9': [1680, 720, 21 / 9],
+    '4:5': [960, 1200, 4 / 5], '3:2': [1200, 800, 3 / 2], '1:1': [1024, 1024, 1] };
+  const [aw, ah, ar] = ASPECT_SIZES[project.aspect] || ASPECT_SIZES['16:9'];
+  const isImage = mode === 'still' || mode === 'depth';
+  const defW = isImage ? (ar >= 1 ? 2048 : Math.round(2048 * ar)) : aw;
+  const defH = isImage ? (ar >= 1 ? Math.round(2048 / ar) : 2048) : ah;
+  const width = Number(arg('--width', String(defW)));
+  const height = Number(arg('--height', String(defH)));
 
   const browser = await puppeteer.default.launch({
     executablePath: findChrome(),
@@ -85,15 +93,17 @@ async function main() {
       .catch(() => { throw new Error(`Studio failed to boot in headless Chrome: ${pageErrors.join(' | ') || 'timeout'}`); });
     await page.evaluate((proj) => window.FRAMEZERO_API.loadProject(proj), project);
 
-    if (mode === 'still') {
-      const dataUrl = await page.evaluate(
-        (t, w, h) => window.FRAMEZERO_API.renderFrameDataURL(t, w, h, true),
-        startS, width, height
-      );
+    if (mode === 'still' || mode === 'depth' || mode === 'sheet') {
+      const dataUrl = await page.evaluate((m, t, w, h) => {
+        const api = window.FRAMEZERO_API;
+        if (m === 'depth') return api.renderDepthDataURL(t, w, h);
+        if (m === 'sheet') return api.renderSheetDataURL();
+        return api.renderFrameDataURL(t, w, h, true);
+      }, mode, startS, width, height);
       const b64 = dataUrl.replace(/^data:image\/png;base64,/, '');
       fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
       fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
-      console.log(`Saved still -> ${outPath}`);
+      console.log(`Saved ${mode} -> ${outPath}`);
       return;
     }
 

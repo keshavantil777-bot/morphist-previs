@@ -9,8 +9,8 @@
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/addons/"
     }
   }
   </script>
@@ -25,15 +25,14 @@
     </div>
 
     <div class="top-group">
-      <input id="projectName" class="input-title" type="text" value="alley_chase_hybrid" title="Project name" />
-      <button id="btnSaveProject" class="btn btn-sm" title="Save to projects/ folder">Save</button>
-      <select id="selStarter" class="select-sm" title="Load starter scene">
-        <option value="">Load Starter...</option>
-        <option value="alley_chase">Night Alley Chase (Bullet Time)</option>
-        <option value="product_comp">Product Pedestal (4:5 Image Comp)</option>
-        <option value="dialogue_two">Dialogue Two-Shot (Hard Cut)</option>
-        <option value="minimal_void">Minimal Void</option>
-      </select>
+      <button id="btnProjects" class="btn btn-sm" title="Project manager (P)">☰ Projects</button>
+      <input id="projectName" class="input-title" type="text" value="alley_chase_hybrid" title="Project name (rename, then Save)" />
+      <button id="btnSaveProject" class="btn btn-sm" title="Save to projects/ folder (Ctrl+S)">Save</button>
+      <span id="saveState" class="save-state" title="Project save status">—</span>
+      <div class="seg-group">
+        <button id="btnUndo" class="seg" title="Undo (Ctrl+Z) — covers your edits AND Claude's MCP edits">↶</button>
+        <button id="btnRedo" class="seg" title="Redo (Ctrl+Shift+Z)">↷</button>
+      </div>
     </div>
 
     <div class="top-group">
@@ -42,7 +41,9 @@
         <button class="seg" data-layout="split" title="Final + 3D Split (2)">Split</button>
         <button class="seg" data-layout="final" title="Full Final Shot / Image Comp (3)">Final</button>
       </div>
+      <button id="btnImageComp" class="btn btn-sm" title="Distraction-free Image Comp mode (I)">◳ Image Comp</button>
       <div id="auditBadge" class="audit-badge pass" title="Live 6-gate camera physics audit">PHYSICS PASS</div>
+      <button id="mcpBadge" class="mcp-badge off" title="Live sync with the Claude MCP server — click for the activity log">● OFFLINE</button>
       <button id="btnOpenPrompt" class="btn btn-accent">Prompt Compiler</button>
       <button id="btnQuickStill" class="btn btn-primary" title="Export 2K Still PNG (with DOF & Motion Blur)">2K Still PNG</button>
     </div>
@@ -197,14 +198,30 @@
           <span class="vp-title">FINAL SHOT <span class="badge" id="badgeLook">HYBRID DEPTH</span></span>
           <div class="vp-actions">
             <button id="btnPickFocus" class="btn btn-xs" title="Click anywhere in Final Shot to focus lens">Pick Focus</button>
-            <button id="btnLookAt" class="btn btn-xs" title="Aim camera at tracked subject (L)">Look At (L)</button>
+            <button id="btnLookAt" class="btn btn-xs" title="Aim camera at tracked subject (T)">Look At (T)</button>
             <button id="btnLevelRoll" class="btn btn-xs" title="Reset camera roll to 0°">Level</button>
           </div>
         </div>
         <div class="vp-body" id="finalWrap">
           <canvas id="finalCanvas"></canvas>
           <div class="hud-telemetry" id="hudTelemetry">35mm · f/2.8 · 180° · Focus 4.0m</div>
-          <div class="hud-hint">Drag: Pan/Tilt · Scroll: Dolly · Shift+Scroll: Zoom · Alt+Click: Focus</div>
+          <div class="hud-hint">Drag: Pan/Tilt · Right-drag: Truck · Scroll: Dolly · Shift+Scroll: Zoom · Alt+Click: Focus</div>
+          <div class="hud-dyn" id="hudDynamics"></div>
+          <div class="comp-bar" id="compBar">
+            <div class="seg-group" id="compAspects">
+              <button class="seg" data-asp="16:9">16:9</button><button class="seg" data-asp="9:16">9:16</button>
+              <button class="seg" data-asp="4:5">4:5</button><button class="seg" data-asp="3:2">3:2</button>
+              <button class="seg" data-asp="21:9">21:9</button><button class="seg" data-asp="1:1">1:1</button>
+            </div>
+            <select id="compOverlay" class="select-sm" title="Composition overlay">
+              <option value="thirds">Thirds</option><option value="golden">Golden</option><option value="cross">Center</option><option value="safe">Safe</option><option value="none">None</option>
+            </select>
+            <button id="compStill2K" class="btn btn-primary btn-xs">2K PNG</button>
+            <button id="compStill4K" class="btn btn-xs">4K PNG</button>
+            <button id="compDepth" class="btn btn-xs">Pure Depth</button>
+            <button id="compPrompt" class="btn btn-accent btn-xs" title="Copy the Image Comp prompt to the clipboard">Copy Image Prompt</button>
+            <button id="compExit" class="btn btn-xs" title="Exit Image Comp (I / Esc)">✕</button>
+          </div>
         </div>
       </section>
 
@@ -220,7 +237,7 @@
         </div>
         <div class="vp-body" id="directorWrap">
           <canvas id="directorCanvas"></canvas>
-          <div class="hud-hint">Orbit: Left Drag · Pan: Right Drag · W/E: Camera Gizmo</div>
+          <div class="hud-hint">Click pill/camera to select · Orbit: Left Drag · Pan: Right Drag · W/E: Gizmo</div>
         </div>
       </section>
 
@@ -229,7 +246,8 @@
         <div class="vp-header">
           <span class="vp-title">TOP-DOWN FLOOR PLAN</span>
           <div class="vp-actions">
-            <span class="tiny">Drag yellow keys to reshape camera path</span>
+            <span class="tiny">Drag keys/pills · Wheel zoom · Right-drag pan</span>
+            <button id="btnPlanFit" class="btn btn-xs" title="Frame camera path + scene">Fit</button>
           </div>
         </div>
         <div class="vp-body" id="planWrap">
@@ -400,51 +418,77 @@
   <footer class="timeline-dock">
     <div class="tl-toolbar">
       <div class="tl-group">
-        <button id="btnPlay" class="btn btn-primary btn-sm" title="Play / Pause (Space)">Play</button>
-        <button id="btnPrevF" class="btn btn-xs" title="Previous frame">&lt;</button>
-        <button id="btnNextF" class="btn btn-xs" title="Next frame">&gt;</button>
+        <button id="btnPlay" class="btn btn-primary btn-sm" title="Play / Pause (Space) · J/L shuttle">Play</button>
+        <button id="btnPrevF" class="btn btn-xs" title="Previous frame (←)">&lt;</button>
+        <button id="btnNextF" class="btn btn-xs" title="Next frame (→)">&gt;</button>
         <span id="timecode" class="timecode">00:00.00 / 00:12.00 · f001</span>
       </div>
 
       <div class="tl-group">
-        <label class="check" title="Auto-save keyframes whenever you move the camera"><input id="chkAutoKey" type="checkbox" checked /> Auto-Key</label>
+        <label class="check" title="Auto-key: camera edits create keys at the playhead"><input id="chkAutoKey" type="checkbox" checked /> Auto-Key</label>
         <button id="btnAddKey" class="btn btn-sm" title="Set camera keyframe at playhead (K)">+ Key (K)</button>
-        <button id="btnDelKey" class="btn btn-xs danger" title="Delete selected keyframe">Del Key</button>
-        <button id="btnAddCut" class="btn btn-sm" title="Insert hard cut at playhead (C)">Cut (C)</button>
-        <button id="btnClearCuts" class="btn btn-xs" title="Remove cut near playhead">Del Cut</button>
+        <button id="btnDelKey" class="btn btn-xs danger" title="Delete selected keyframes (Del)">Del Key</button>
+        <button id="btnAddCut" class="btn btn-sm" title="Split shot with a hard cut at playhead (C)">Cut (C)</button>
+        <button id="btnClearCuts" class="btn btn-xs" title="Remove cut nearest the playhead">Del Cut</button>
       </div>
 
       <div class="tl-group">
-        <button id="btnAddBullet" class="btn btn-xs" title="Add 2.5s Bullet Time speed warp at playhead">+ Bullet Time</button>
-        <button id="btnAddSlowMo" class="btn btn-xs" title="Add 2s Slow-Mo 0.25x warp at playhead">+ Slow-Mo</button>
+        <button id="btnAddBullet" class="btn btn-xs" title="Add 2.5s Bullet Time at playhead">+ Bullet Time</button>
+        <button id="btnAddSlowMo" class="btn btn-xs" title="Add 2s Slow-Mo at playhead">+ Slow-Mo</button>
         <button id="btnAddHoldCam" class="btn btn-xs" title="Freeze camera while action continues">+ Hold Cam</button>
-        <select id="selDuration" class="select-sm" title="Timeline duration ceiling">
+        <select id="selDuration" class="select-sm" title="Timeline duration">
           <option value="8">8s</option>
           <option value="12" selected>12s</option>
           <option value="15">15s</option>
+          <option value="20">20s</option>
           <option value="30">30s (Seedance)</option>
           <option value="45">45s (HappyWan)</option>
         </select>
       </div>
-    </div>
 
-    <div class="tl-tracks" id="tlTracks">
-      <div class="tl-ruler" id="tlRuler"></div>
-      <div class="tl-row">
-        <div class="tl-label">CAMERA KEYS</div>
-        <div class="tl-lane" id="laneKeys"></div>
+      <div class="tl-group">
+        <span class="tiny">Zoom</span>
+        <input id="tlZoom" type="range" min="0" max="100" step="1" value="0" style="width:90px;" title="Timeline zoom (Ctrl+Scroll)" />
+        <button id="btnTlFit" class="btn btn-xs" title="Fit whole timeline (F)">Fit</button>
+        <label class="check" title="Snap to frames, cuts, keys and edges"><input id="chkSnap" type="checkbox" checked /> Snap</label>
       </div>
-      <div class="tl-row">
-        <div class="tl-label">3-CLOCK SPEED</div>
-        <div class="tl-lane" id="laneWarps"></div>
-      </div>
-      <div class="tl-row">
-        <div class="tl-label">SHOT BEATS</div>
-        <div class="tl-lane" id="laneNotes"></div>
-      </div>
-      <div class="tl-playhead" id="tlPlayhead"></div>
     </div>
+    <div class="tl-canvas-wrap"><canvas id="tlCanvas"></canvas></div>
   </footer>
+
+  <!-- PROJECT MANAGER DRAWER -->
+  <div class="drawer-backdrop" id="projectDrawer" style="display:none;">
+    <aside class="drawer">
+      <div class="drawer-header">
+        <span>Projects</span>
+        <button id="btnCloseDrawer" class="btn btn-xs">✕</button>
+      </div>
+      <div class="drawer-new">
+        <input id="newProjName" type="text" placeholder="new_project_name" />
+        <select id="newProjStarter" class="select-sm">
+          <option value="minimal_void">Minimal Void</option>
+          <option value="alley_chase">Night Alley Chase</option>
+          <option value="product_comp">Product Pedestal 4:5</option>
+          <option value="dialogue_two">Dialogue Two-Shot</option>
+        </select>
+        <button id="btnNewProject" class="btn btn-primary btn-sm">+ New</button>
+      </div>
+      <div class="drawer-section-title">Saved in projects/</div>
+      <div id="projectList" class="project-list"></div>
+      <div class="drawer-section-title">Starter templates</div>
+      <div id="starterList" class="project-list starters"></div>
+    </aside>
+  </div>
+
+  <!-- LIVE MCP ACTIVITY PANEL -->
+  <div class="activity-panel" id="activityPanel" style="display:none;">
+    <div class="activity-header">
+      <span>Live Sync · Agent Activity</span>
+      <button id="btnCloseActivity" class="btn btn-xs">✕</button>
+    </div>
+    <div id="activityList" class="activity-list"></div>
+  </div>
+  <div class="toasts" id="toasts"></div>
 
   <!-- PROMPT COMPILER MODAL -->
   <div class="modal-backdrop" id="promptModal" style="display:none;">
