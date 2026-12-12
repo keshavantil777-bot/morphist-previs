@@ -1465,6 +1465,7 @@ function initStaticUI() {
   document.getElementById('btnLookAt').addEventListener('click', lookAtTrackedSubject);
   document.getElementById('btnLevelRoll').addEventListener('click', () => { upsertCameraAtPlayhead({ roll: 0 }); syncOpticsUI(); });
   document.getElementById('btnGizmoMove').addEventListener('click', () => setGizmoMode('translate'));
+  document.getElementById('btnFrameSel').addEventListener('click', () => frameDirectorOn(gizmoTarget === 'camera' ? 'camera' : selectedObjId));
   document.getElementById('btnGizmoRot').addEventListener('click', () => setGizmoMode('rotate'));
   document.getElementById('btnGizmoCam').addEventListener('click', () => {
     gizmoTarget = 'camera';
@@ -1601,6 +1602,7 @@ function initStaticUI() {
     else if (k === 'i') setImageComp(!document.body.classList.contains('image-comp'));
     else if (k === 'p') openProjectDrawer();
     else if (k === 'f') { timeline.fit(); document.getElementById('tlZoom').value = '0'; }
+    else if (e.key === '.') frameDirectorOn(gizmoTarget === 'camera' ? 'camera' : selectedObjId);
     else if (k === 'escape') { if (document.body.classList.contains('image-comp')) setImageComp(false); closeProjectDrawer(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); timeline.deleteSelectedKeys(); }
     else if (e.key === 'Home') { currentT = 0; syncOpticsUI(); }
@@ -2156,6 +2158,48 @@ window.FRAMEZERO_API = {
   timeline: () => timeline,
   flushSync: () => flushSync(),
   save: () => saveProjectToServer(false),
+};
+
+// Test / automation helpers (screen-space positions of 3D things)
+/** Director view: orbit to frame an object (or the camera) from a clear high three-quarter angle. */
+function frameDirectorOn(id) {
+  const target = new THREE.Vector3();
+  let size = 2;
+  if (id === 'camera' || !id) { target.copy(camProxy.position); size = 3; }
+  else {
+    const g = meshMap.get(id), o = project.objects.find(x => x.id === id);
+    if (!g || !o) return;
+    target.copy(g.position); target.y += (o.size?.[1] || 1) * 0.5;
+    size = Math.max(1.5, ...(o.size || [1, 1, 1]));
+  }
+  const dir = new THREE.Vector3().subVectors(directorCam.position, orbitControls.target);
+  dir.y = 0; if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+  dir.normalize();
+  const dist = size * 3.2 + 3;
+  directorCam.position.copy(target).addScaledVector(dir, dist * 0.55).add(new THREE.Vector3(0, dist * 0.85, 0));
+  orbitControls.target.copy(target);
+  orbitControls.update();
+}
+
+window.FRAMEZERO_DEBUG = {
+  frameDirectorOn,
+  directorScreenOf(kind, id) {
+    const v = new THREE.Vector3();
+    if (kind === 'camera') v.copy(camProxy.position);
+    else {
+      const g = meshMap.get(id); const o = project.objects.find(x => x.id === id);
+      v.copy(g.position); v.y += (o?.size?.[1] || 1) * 0.5;
+    }
+    v.project(directorCam);
+    const r = directorCanvas.getBoundingClientRect();
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+  },
+  planScreenOfKey(i) {
+    const k = project.keyframes[i];
+    const [sx, sy] = planToScreen(k.pos[0], k.pos[2]);
+    const r = planCanvas.getBoundingClientRect();
+    return { x: r.left + sx * r.width / planCanvas.width, y: r.top + sy * r.height / planCanvas.height };
+  },
 };
 
 // ============================================================================

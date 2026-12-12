@@ -475,10 +475,13 @@ export class Timeline {
 
   // ---------------------------------------------------------------- hit test
   hitAt(x, y) {
-    let best = null;
+    // Highest z wins; among equal z, the target whose centre is nearest the pointer (overlapping keys at cuts)
+    let best = null, bestD = Infinity;
     for (const h of this.hits) {
       if (x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1) {
-        if (!best || (h.z || 0) >= (best.z || 0)) best = h;
+        const z = h.z || 0, bz = best ? (best.z || 0) : -1;
+        const d = Math.abs((h.x0 + h.x1) / 2 - x) + Math.abs((h.y0 + h.y1) / 2 - y) * 0.25;
+        if (z > bz || (z === bz && d <= bestD)) { best = h; bestD = d; }
       }
     }
     return best;
@@ -831,7 +834,10 @@ export class Timeline {
     showMenu(items, cx, cy);
   }
 
-  editKey(k, cx, cy) {
+  editKey(k0, cx, cy) {
+    const t0 = k0.t;
+    const fresh = () => this.project.keyframes.find(x => Math.abs(x.t - t0) < 1e-4) || (this.project.keyframes.includes(k0) ? k0 : null);
+    const k = k0;
     showForm(`Camera key @ ${k.t.toFixed(3)}s`, [
       { id: 't', label: 'Time (s)', value: k.t, step: 1 / this.fps() },
       { id: 'pos', label: 'Position X Y Z', value: k.pos, vec: true },
@@ -842,6 +848,8 @@ export class Timeline {
       { id: 'roll', label: 'Roll (°)', value: k.roll || 0, step: 1 },
       { id: 'easing', label: 'Easing → next key', value: k.easing || 'catmull', options: EASING_LABELS },
     ], (v) => {
+      const k = fresh();
+      if (!k) return this.host.toast?.('That key no longer exists');
       Object.assign(k, {
         t: r3(clamp(v.t, 0, this.project.duration)), pos: v.pos, aim: v.aim, lens: clamp(v.lens, 8, 300),
         aperture: clamp(v.aperture, 1.2, 22), focusDist: v.focusDist === '' || v.focusDist == null ? null : Math.max(0.15, v.focusDist),
@@ -861,6 +869,7 @@ export class Timeline {
       { id: 'camScale', label: 'Camera clock ×', value: w.camScale, step: 0.01 },
       { id: 'blend', label: 'Ease in/out (s)', value: w.blend ?? 0.25, step: 0.05 },
     ], (v) => {
+      w = this.project.timeWarps.find(x => x.id === w.id) || w;
       Object.assign(w, { name: v.name || w.name, t0: r3(clamp(v.t0, 0, this.project.duration)), t1: r3(clamp(Math.max(v.t1, v.t0 + 0.1), 0, this.project.duration)),
         storyScale: clamp(v.storyScale, 0, 8), camScale: clamp(v.camScale, 0, 8), blend: clamp(v.blend, 0, 2) });
       this.host.commit(`Edited ${w.name}`);
@@ -873,6 +882,8 @@ export class Timeline {
       { id: 't0', label: 'Start (s)', value: n.t0, step: 0.05 },
       { id: 't1', label: 'End (s)', value: n.t1, step: 0.05 },
     ], (v) => {
+      const ni = this.project.notes.findIndex(x => x.t0 === n.t0 && x.text === n.text);
+      if (ni >= 0) n = this.project.notes[ni];
       Object.assign(n, { text: v.text, t0: r3(clamp(v.t0, 0, this.project.duration)), t1: r3(clamp(Math.max(v.t1, v.t0 + 0.1), 0, this.project.duration)) });
       this.project.notes.sort((a, b) => a.t0 - b.t0);
       this.host.commit('Edited beat');
@@ -883,7 +894,7 @@ export class Timeline {
     showForm(`VFX cue: ${o.name}`, [
       { id: 'cueStart', label: 'Visible from (s)', value: o.cueStart ?? 0, step: 1 / this.fps() },
       { id: 'cueEnd', label: 'Visible until (s)', value: o.cueEnd ?? 0.3, step: 1 / this.fps() },
-    ], (v) => { o.cueStart = r3(v.cueStart); o.cueEnd = r3(Math.max(v.cueEnd, v.cueStart + 1 / this.fps())); this.host.commit('Retimed VFX cue'); }, cx, cy);
+    ], (v) => { o = this.project.objects.find(x => x.id === o.id) || o; o.cueStart = r3(v.cueStart); o.cueEnd = r3(Math.max(v.cueEnd, v.cueStart + 1 / this.fps())); this.host.commit('Retimed VFX cue'); }, cx, cy);
   }
 
   // ---------------------------------------------------------------- key ops
@@ -964,6 +975,7 @@ export function showForm(title, fields, onApply, cx, cy) {
   closeFloating();
   const f = document.createElement('form');
   f.className = 'fz-form';
+  f.noValidate = true;   // step attrs are nudge hints only — never block Apply on 'step mismatch'
   f.innerHTML = `<div class="fz-form-title">${title}</div>`;
   const inputs = {};
   for (const fd of fields) {

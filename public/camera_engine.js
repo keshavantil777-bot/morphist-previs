@@ -186,8 +186,11 @@ function evaluateShake(shake, t) {
 // ============================================================================
 export function evaluateCameraAt(project, t, includeShake = true) {
   const clocks = evaluateClocks(project, clamp(t, 0, project.duration));
-  const tEval = clamp(clocks.camT, 0, project.duration);
   const seg = getShotSegment(project, t);
+  // The camera clock re-syncs at every hard cut: a warp's camera lag never leaks into later shots, so a
+  // key placed at playback time T in a new shot is reached at T. (Story time still carries across cuts.)
+  const camAtShotStart = seg.start > 0 ? evaluateClocks(project, seg.start).camT : 0;
+  const tEval = clamp(seg.start + (clocks.camT - camAtShotStart), 0, project.duration);
 
   const allKfs = [...(project.keyframes || [])].sort((a, b) => a.t - b.t);
   if (!allKfs.length) {

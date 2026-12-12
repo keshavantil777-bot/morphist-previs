@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+// npm test → runs both suites sequentially (each boots its own isolated server + headless Chrome).
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const dir = path.dirname(fileURLToPath(import.meta.url));
+let ok = true;
+for (const f of ['test_studio.mjs', 'test_mcp.mjs']) {
+  console.log(`\n━━━ ${f} ━━━`);
+  const r = spawnSync(process.execPath, [path.join(dir, f)], { stdio: 'inherit', env: process.env });
+  if (r.status !== 0) ok = false;
+}
+console.log(ok ? '\nALL SUITES PASSED' : '\nSOME SUITES FAILED');
+process.exit(ok ? 0 : 1);
