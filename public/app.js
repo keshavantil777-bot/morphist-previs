@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 import { SENSORS, ASPECTS, BASIC_PALETTE, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene } from './presets.js';
-import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, clamp, len3, sub3 } from './camera_engine.js';
+import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, trackedIdAt, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
@@ -498,7 +498,14 @@ function renderFrame() {
 }
 
 let hudSig = '';
+let lastRigNote = '';
+function updateRigNote() {
+  const r = rigRegionAt(project, currentT);
+  const txt = r ? `· playhead in ${RIGS[r.rig]?.name || r.rig} region` : '';
+  if (txt !== lastRigNote) { lastRigNote = txt; const el = document.getElementById('rigRegionNote'); if (el) el.textContent = txt; }
+}
 function updateHud(st) {
+  updateRigNote();
   const sig = `${projVersion}|${currentT.toFixed(4)}`;
   if (sig === hudSig) return;
   hudSig = sig;
@@ -516,7 +523,7 @@ function updateHud(st) {
   const vel = len3(sub3(b.pos, a.pos)) / span;
   const fa = new THREE.Vector3(...sub3(a.aim, a.pos)).normalize(), fb = new THREE.Vector3(...sub3(b.aim, b.pos)).normalize();
   const rot = THREE.MathUtils.radToDeg(fa.angleTo(fb)) / span;
-  const hero = project.objects.find(o => o.id === project.trackedSubject) || project.objects.find(o => o.kind === 'pill');
+  const hero = project.objects.find(o => o.id === trackedIdAt(project, currentT)) || project.objects.find(o => o.kind === 'pill');
   let dHero = null;
   if (hero) { const hp = evaluateObjectPos(hero, st.clocks.storyT, project.duration); dHero = len3(sub3(st.pos, [hp[0], hp[1] + (hero.size?.[1] || 1.8) * 0.5, hp[2]])); }
   const rig = RIGS[st.rig] || RIGS.gimbal;
@@ -1697,31 +1704,11 @@ function applyBuiltInMove(moveDef) {
   for (let i = 0; i < cuts.length - 1; i++) {
     if (currentT >= cuts[i] - 1e-3 && currentT <= cuts[i + 1] + 1e-3) { t0 = cuts[i]; t1 = cuts[i + 1]; break; }
   }
-  const hero = project.objects.find(o => o.id === project.trackedSubject) || project.objects.find(o => o.kind === 'pill');
-  const getTarget = (tt) => {
-    if (!hero) return [0, 0, 0];
-    const st = evaluateCameraAt(project, tt, false);
-    return evaluateObjectPos(hero, st.clocks.storyT, project.duration);
-  };
-  const { keyframes, warp } = buildMoveKeyframes(moveDef.id, t0, t1 - 0.02, getTarget, Number(document.getElementById('sldLens').value || 35), Number(document.getElementById('sldAperture').value || 2.8));
-  // Replace keyframes inside [t0, t1]
-  project.keyframes = project.keyframes.filter(k => k.t < t0 - 1e-3 || (t1 < project.duration - 1e-3 && k.t >= t1 - 1e-3));
-  project.keyframes.push(...keyframes);
-  project.keyframes.sort((a, b) => a.t - b.t);
-  if (warp) {
-    project.timeWarps = (project.timeWarps || []).filter(w => w.t1 < t0 || w.t0 > t1);
-    project.timeWarps.push(warp);
-  }
-  if ((project.cuts || []).length) {
-    // Multi-shot timeline: the move's rig applies to this shot only
-    project.rigRegions = (project.rigRegions || []).filter(r => r.t1 <= t0 + 1e-3 || r.t0 >= t1 - 1e-3);
-    project.rigRegions.push({ id: 'rig_' + Math.round(t0 * 1000), t0: +t0.toFixed(3), t1: +t1.toFixed(3), rig: moveDef.rig });
-    project.rigRegions.sort((a, b) => a.t0 - b.t0);
-  } else {
-    project.rig = moveDef.rig;
-    const r = RIGS[moveDef.rig];
-    if (r) { project.shake = { ...project.shake, ...r.shake }; project.fpvBank = r.fpvBank; }
-  }
+  const r = applyBuiltInMoveTo(project, moveDef.id, t0, t1, {
+    lens: Number(document.getElementById('sldLens').value || 35),
+    aperture: Number(document.getElementById('sldAperture').value || 2.8),
+  });
+  if (r.fit < 0.98) toast(`${moveDef.name} scaled to ${Math.round(r.fit * 100)}% travel to stay within ${RIGS[moveDef.rig]?.name} limits`);
   noteAction(`Applied move: ${moveDef.name}`);
   syncOpticsUI(); renderTimeline(); refreshAudit();
 }

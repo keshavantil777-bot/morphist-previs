@@ -378,3 +378,14 @@ body.image-comp #btnImageComp { border-color: var(--accent); color: var(--accent
   .input-title { width: 130px; }
   .toasts { right: 270px; }
 }
+
+/* Cycle 2 polish: hints move to the bottom-right so they never collide with HUD chips; undo/redo legible */
+.hud-hint { top: auto; bottom: 6px; right: 8px; max-width: 60%; text-align: right; }
+.view-canvas-wrap:hover .hud-hint { opacity: 1; }
+#btnUndo, #btnRedo { font-size: 15px; min-width: 30px; color: var(--text); }
+#btnUndo:disabled, #btnRedo:disabled { color: var(--muted); opacity: 0.45; }
+@media (max-width: 1500px) {
+  .hud-hint { display: none; }
+  .hud-dyn { max-width: 96%; font-size: 9px; }
+}
+.rig-note { font-style: normal; color: var(--accent); font-size: 9px; text-transform: none; letter-spacing: 0; }

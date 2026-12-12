@@ -74,7 +74,7 @@ export const RIGS = {
   robo_arm: {
     name: 'Robotic Arm (Bolt)',
     note: 'Snappy high-speed motion-control whips that slam in & stop dead.',
-    maxDegPerS: 160, minDist: 0.5, maxSpeed: 8.0,
+    maxDegPerS: 300, minDist: 0.5, maxSpeed: 8.0,   // MRMC Bolt spec: pan 350°/s, camera 7 m/s arc · 12 m/s on track
     shake: { enabled: false, intensity: 0.0, frequency: 0.5, breathing: 0.0, walkBob: 0.0 },
     defaultEasing: 'robo_snap', fpvBank: 0.0,
   },
@@ -378,7 +378,7 @@ export function createStarterScene(id = 'alley_chase') {
     { id: 'BLDG_L2', name: 'Alley Wall L2', kind: 'box', color: '#888888', size: [4, 16, 18], posStart: [-5.5, 0, -14], posEnd: [-5.5, 0, -14], rotY: 0 },
     { id: 'BLDG_R1', name: 'Alley Wall R1', kind: 'box', color: '#888888', size: [4, 13, 16], posStart: [5.5, 0, 4], posEnd: [5.5, 0, 4], rotY: 0 },
     { id: 'BLDG_R2', name: 'Alley Wall R2', kind: 'box', color: '#888888', size: [4, 15, 18], posStart: [5.5, 0, -14], posEnd: [5.5, 0, -14], rotY: 0 },
-    { id: 'CAR_1',   name: 'Parked Car',    kind: 'vehicle', color: '#888888', size: [1.85, 1.45, 4.3], posStart: [2.4, 0, -2.5], posEnd: [2.4, 0, -2.5], rotY: 0 },
+    { id: 'CAR_1',   name: 'Parked Car',    kind: 'vehicle', color: '#888888', size: [1.85, 1.45, 4.3], posStart: [2.5, 0, 3.5], posEnd: [2.5, 0, 3.5], rotY: 0 },
     { id: 'TREE_1',  name: 'Pine Tree L',   kind: 'cone', color: '#888888', size: [1.8, 5.2, 1.8], posStart: [-2.8, 0, -18], posEnd: [-2.8, 0, -18], rotY: 0 },
     { id: 'TREE_2',  name: 'Pine Tree R',   kind: 'cone', color: '#888888', size: [2.0, 5.8, 2.0], posStart: [2.9, 0, -20], posEnd: [2.9, 0, -20], rotY: 0 },
     { id: 'FLASH_1', name: 'Portal Flash Cue', kind: 'cue', color: '#f5a623', size: [0.7, 0.7, 0.7], posStart: [0, 1.6, -4.5], posEnd: [0, 1.6, -4.5], rotY: 0, cueStart: 5.2, cueEnd: 5.5 },

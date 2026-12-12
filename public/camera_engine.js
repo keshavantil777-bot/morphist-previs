@@ -1,6 +1,6 @@
 // FrameZero Studio — Pure Camera, 3-Clock Time Warp, Shake & 6-Gate Physics Engine
 
-import { RIGS, SENSORS, ASPECTS } from './presets.js';
+import { RIGS, SENSORS, ASPECTS, CAMERA_MOVES, buildMoveKeyframes } from './presets.js';
 
 export const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 export const smootherstep = (x) => {
@@ -145,6 +145,14 @@ export function rigRegionAt(project, t) {
   return null;
 }
 
+/** Subject tracked at playback time t: a shot's rig region may override the global trackedSubject
+ *  (region.track = object id, or null for free aim). Lets every shot follow its own subject. */
+export function trackedIdAt(project, t) {
+  const reg = rigRegionAt(project, t);
+  if (reg && Object.prototype.hasOwnProperty.call(reg, 'track')) return reg.track || null;
+  return project.trackedSubject || null;
+}
+
 export function rigAt(project, t) {
   const reg = rigRegionAt(project, t);
   const rigId = reg?.rig || project.rig || 'gimbal';
@@ -204,8 +212,9 @@ export function evaluateCameraAt(project, t, includeShake = true) {
 
   // Subject tracking override (keeps tracked pill centered smoothly)
   let trackedObj = null;
-  if (project.trackedSubject) {
-    trackedObj = (project.objects || []).find(o => o.id === project.trackedSubject);
+  const trackId = trackedIdAt(project, t);
+  if (trackId) {
+    trackedObj = (project.objects || []).find(o => o.id === trackId);
     if (trackedObj) {
       const sp = evaluateObjectPos(trackedObj, clocks.storyT, project.duration);
       const h = (trackedObj.size?.[1] || 1.8) * 0.68;
@@ -318,6 +327,48 @@ function evaluateBase(project, allKfs, seg, tEval) {
   return { pos, aim, lens, roll, aperture, focusDist };
 }
 
+// ---------------------------------------------------------------------------
+// Line-of-sight helpers (object local space: base at y=0, yaw rotY, extents = size)
+// ---------------------------------------------------------------------------
+function toLocal(obj, storyT, dur, p) {
+  const o = evaluateObjectPos(obj, storyT, dur);
+  const dx = p[0] - o[0], dy = p[1] - o[1], dz = p[2] - o[2];
+  const c = Math.cos(-(obj.rotY || 0)), s = Math.sin(-(obj.rotY || 0));
+  return [dx * c + dz * s, dy, -dx * s + dz * c];
+}
+const SOLID_KINDS = new Set(['box', 'pillar', 'vehicle', 'cone', 'pill']);
+/** Is world point p inside obj's bounds (shrunk slightly so grazing a surface is not "inside")? */
+export function pointInsideObject(obj, storyT, dur, p, shrink = 0.04) {
+  if (!SOLID_KINDS.has(obj.kind)) return false;
+  const [w, h, d] = obj.size || [1, 1, 1];
+  const l = toLocal(obj, storyT, dur, p);
+  if (l[1] < shrink || l[1] > h - shrink) return false;
+  if (obj.kind === 'pillar' || obj.kind === 'cone' || obj.kind === 'pill') {
+    const r = (obj.kind === 'cone' ? (w * 0.5) * (1 - l[1] / h) : Math.min(w, d) * 0.5) - shrink;
+    return Math.hypot(l[0], l[2]) < r;
+  }
+  return Math.abs(l[0]) < w / 2 - shrink && Math.abs(l[2]) < d / 2 - shrink;
+}
+/** Does the segment a→b pass through obj's bounding box (slab test in local space)? */
+function segmentHitsObject(obj, storyT, dur, a, b) {
+  if (!SOLID_KINDS.has(obj.kind)) return false;
+  const [w, h, d] = obj.size || [1, 1, 1];
+  const la = toLocal(obj, storyT, dur, a), lb = toLocal(obj, storyT, dur, b);
+  // round shapes: use 80% of the box footprint so a glancing edge is not counted
+  const k = obj.kind === 'box' || obj.kind === 'vehicle' ? 1 : 0.8;
+  const mn = [-w / 2 * k, 0, -d / 2 * k], mx = [w / 2 * k, h * (obj.kind === 'cone' ? 0.85 : 1), d / 2 * k];
+  let t0 = 0, t1 = 1;
+  for (let i = 0; i < 3; i++) {
+    const dir = lb[i] - la[i];
+    if (Math.abs(dir) < 1e-9) { if (la[i] < mn[i] || la[i] > mx[i]) return false; continue; }
+    let u0 = (mn[i] - la[i]) / dir, u1 = (mx[i] - la[i]) / dir;
+    if (u0 > u1) [u0, u1] = [u1, u0];
+    t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
+    if (t0 > t1) return false;
+  }
+  return t1 > 0.02 && t0 < 0.98;
+}
+
 // ============================================================================
 // Live 6-Gate Physics & Pacing Audit (Runs in <5ms inside the browser!)
 // ============================================================================
@@ -343,6 +394,8 @@ export function runPhysicsAudit(project) {
     const step = 1 / 12;
     let prevPos = null, prevFwd = null;
     let shotMaxRot = 0, shotMaxSpeed = 0;
+    let samples = 0;
+    const insideBy = new Map(), blockedBy = new Map();
     for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
       const st = evaluateCameraAt(project, t, false);
       const fwd = norm3(sub3(st.aim, st.pos));
@@ -360,14 +413,29 @@ export function runPhysicsAudit(project) {
       }
       // Proximity gate measures the subject actually being filmed: the tracked subject, otherwise the
       // pill nearest the aim point (so an intentional OTS foreground shoulder is not flagged).
-      let subj = hero;
-      if (!project.trackedSubject) {
+      const tid = trackedIdAt(project, t);
+      let subj = tid ? ((project.objects || []).find(o => o.id === tid) || hero) : hero;
+      if (!tid) {
         let bestD = Infinity;
         for (const o of project.objects || []) {
           if (o.kind !== 'pill') continue;
           const op = evaluateObjectPos(o, st.clocks.storyT, dur);
           const d = len3(sub3(st.aim, [op[0], op[1] + (o.size?.[1] || 1.8) * 0.6, op[2]]));
           if (d < bestD) { bestD = d; subj = o; }
+        }
+      }
+      samples++;
+      for (const o of project.objects || []) {
+        if (o === subj) continue;
+        if (pointInsideObject(o, st.clocks.storyT, dur, st.pos)) insideBy.set(o.name || o.id, (insideBy.get(o.name || o.id) || 0) + 1);
+      }
+      if (subj) {
+        const sp = evaluateObjectPos(subj, st.clocks.storyT, dur);
+        const sc = [sp[0], sp[1] + (subj.size?.[1] || 1.8) * 0.62, sp[2]];
+        for (const o of project.objects || []) {
+          if (o === subj || o.kind === 'cue') continue;
+          if (pointInsideObject(o, st.clocks.storyT, dur, st.pos)) continue;   // already reported as "inside"
+          if (segmentHitsObject(o, st.clocks.storyT, dur, st.pos, sc)) { blockedBy.set(o.name || o.id, (blockedBy.get(o.name || o.id) || 0) + 1); break; }
         }
       }
       if (subj) {
@@ -383,7 +451,18 @@ export function runPhysicsAudit(project) {
       }
       prevPos = st.pos; prevFwd = fwd;
     }
-    shots.push({ index: s + 1, t0: +t0.toFixed(3), t1: +t1.toFixed(3), duration: +shotDur.toFixed(3),
+    const occlusion = [];
+    for (const [name, n] of insideBy) {
+      const secs = n * step;
+      if (secs >= 0.15) issues.push(`Shot ${s + 1}: camera is inside "${name}" for ${secs.toFixed(1)}s`);
+      occlusion.push({ type: 'inside', object: name, seconds: +secs.toFixed(2) });
+    }
+    for (const [name, n] of blockedBy) {
+      const frac = n / Math.max(1, samples);
+      if (frac >= 0.3) issues.push(`Shot ${s + 1}: subject hidden behind "${name}" for ${Math.round(frac * 100)}% of the shot`);
+      occlusion.push({ type: 'blocked', object: name, fraction: +frac.toFixed(2) });
+    }
+    shots.push({ index: s + 1, t0: +t0.toFixed(3), t1: +t1.toFixed(3), duration: +shotDur.toFixed(3), occlusion,
       rig: rigAt(project, t0 + 0.01).rigId, maxRot: +shotMaxRot.toFixed(1), maxSpeed: +shotMaxSpeed.toFixed(2) });
   }
 
@@ -411,4 +490,139 @@ export function runPhysicsAudit(project) {
     shots,
     issues,
   };
+}
+
+// ============================================================================
+// Built-in move application (shared by the UI and the MCP server)
+// ============================================================================
+function subjectCenterAt(project, obj, t) {
+  const st = evaluateCameraAt(project, t, false);
+  const sp = evaluateObjectPos(obj, st.clocks.storyT, project.duration);
+  return [sp[0], sp[1] + (obj.size?.[1] || 1.8) * 0.5, sp[2]];
+}
+
+/** Measures the camera inside [t0, t1] exactly like the audit (12 Hz samples). */
+function measureWindow(project, t0, t1, subject) {
+  const step = 1 / 12;
+  let prevPos = null, prevFwd = null, spd = 0, rot = 0, dist = Infinity, inside = 0, blocked = 0, n = 0;
+  for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
+    const st = evaluateCameraAt(project, t, false);
+    const fwd = norm3(sub3(st.aim, st.pos));
+    if (prevPos) {
+      spd = Math.max(spd, len3(sub3(st.pos, prevPos)) / step);
+      rot = Math.max(rot, Math.acos(clamp(dot3(fwd, prevFwd), -1, 1)) * 180 / Math.PI / step);
+    }
+    n++;
+    for (const o of project.objects || []) {
+      if (o === subject) continue;
+      if (pointInsideObject(o, st.clocks.storyT, project.duration, st.pos)) { inside++; break; }
+    }
+    if (subject) {
+      const hp = evaluateObjectPos(subject, st.clocks.storyT, project.duration);
+      const sc = [hp[0], hp[1] + (subject.size?.[1] || 1.8) * 0.62, hp[2]];
+      for (const o of project.objects || []) {
+        if (o === subject || o.kind === 'cue') continue;
+        if (segmentHitsObject(o, st.clocks.storyT, project.duration, st.pos, sc)) { blocked++; break; }
+      }
+    }
+    if (subject) {
+      const hp = evaluateObjectPos(subject, st.clocks.storyT, project.duration);
+      const hc = [hp[0], hp[1] + (subject.size?.[1] || 1.8) * 0.5, hp[2]];
+      dist = Math.min(dist, Math.max(0, len3(sub3(st.pos, hc)) - Math.max(subject.size?.[0] || 0.5, subject.size?.[2] || 0.5) * 0.5));
+    }
+    prevPos = st.pos; prevFwd = fwd;
+  }
+  return { spd, rot, dist, inside, blocked: blocked / Math.max(1, n) };
+}
+
+/**
+ * Applies a built-in move to [t0, t1] of `project` IN PLACE and makes it physically plausible for its rig:
+ *  - keys are built against the subject's real (warped) story clock, so a bullet-time orbit stays centred;
+ *  - the camera's travel *relative to the subject* is scaled down until speed / rotation sit inside the
+ *    rig's limits, and pushed out if it gets closer than the rig's minimum distance (landing framing kept).
+ * Returns { name, rig, keys, fit } where fit = 1 means untouched.
+ */
+export function applyBuiltInMoveTo(project, moveId, t0, t1, { subjectId = null, lens = 35, aperture = 2.8, scope = null, track } = {}) {
+  const move = CAMERA_MOVES.find(m => m.id === moveId);
+  if (!move) throw new Error(`Unknown move ${moveId}`);
+  const dur = project.duration;
+  const atEnd = t1 >= dur - 1e-3;
+  const endT = atEnd ? t1 : t1 - 0.02;
+  const subject = (project.objects || []).find(o => o.id === subjectId) ||
+    (project.objects || []).find(o => o.id === trackedIdAt(project, (t0 + t1) / 2)) ||
+    (project.objects || []).find(o => o.kind === 'pill') || null;
+  const rigDef = RIGS[move.rig] || RIGS.gimbal;
+  scope = scope || ((project.cuts || []).length ? 'shot' : 'global');
+
+  // 1) rig / tracking for the window
+  if (scope === 'global') {
+    project.rig = move.rig;
+    project.shake = { ...project.shake, ...rigDef.shake };
+    project.fpvBank = rigDef.fpvBank;
+    if (subject && track !== false) project.trackedSubject = subject.id;
+  } else {
+    const prev = rigRegionAt(project, (t0 + t1) / 2);
+    project.rigRegions = (project.rigRegions || []).filter(r => r.t1 <= t0 + 1e-3 || r.t0 >= t1 - 1e-3);
+    const reg = { id: 'rig_' + Math.round(t0 * 1000), t0: +t0.toFixed(3), t1: +t1.toFixed(3), rig: move.rig };
+    if (subject && track !== false) reg.track = subject.id;
+    else if (prev && Object.prototype.hasOwnProperty.call(prev, 'track')) reg.track = prev.track;
+    project.rigRegions.push(reg);
+    project.rigRegions.sort((a, b) => a.t0 - b.t0);
+  }
+  // 2) clear the window's keys, then build (twice when the move adds a warp, so targets see the warp)
+  project.keyframes = (project.keyframes || []).filter(k => k.t < t0 - 1e-3 || (!atEnd && k.t >= t1 - 1e-3));
+  const target = (tt) => (subject ? evaluateObjectPos(subject, evaluateCameraAt(project, tt, false).clocks.storyT, dur) : [0, 0, 0]);
+  let built = buildMoveKeyframes(move.id, t0, endT, target, lens, aperture);
+  if (built.warp) {
+    project.timeWarps = (project.timeWarps || []).filter(w => w.t1 < t0 || w.t0 > t1);
+    project.timeWarps.push(built.warp);
+    const warp = built.warp;
+    built = buildMoveKeyframes(move.id, t0, endT, target, lens, aperture);
+    built.warp = warp;
+  }
+  const base = project.keyframes;
+  let keys = built.keyframes;
+  // 3) fit to the rig AND the set: try the move as designed, mirrored, and tighter, then scale its
+  //    travel until speed / rotation / distance fit the rig, the camera stays out of walls and the subject
+  //    stays in clear line of sight. The first clean candidate wins; otherwise the least-bad one.
+  let fit = 1, variant = 'as designed';
+  if (subject) {
+    const merged = (ks) => ({ ...project, keyframes: base.concat(ks).sort((x, y) => x.t - y.t) });
+    const centres = keys.map(k => subjectCenterAt(merged(keys), subject, k.t));
+    const offs0 = keys.map((k, i) => sub3(k.pos, centres[i]));
+    const yFloor = 0.25;
+    let best = null;
+    const candidates = [];
+    for (const radial of [1, 0.85, 0.7, 0.58, 0.46, 0.36]) for (const mir of ['none', 'x', 'z', 'xz']) candidates.push({ radial, mir });
+    for (const c of candidates) {
+      const offs = offs0.map(o => [o[0] * (c.mir.includes('x') ? -1 : 1), o[1], o[2] * (c.mir.includes('z') ? -1 : 1)]);
+      const ref = offs[offs.length - 1];
+      let motion = 1, push = c.radial, m = null, trial = null;
+      const make = () => keys.map((k, i) => {
+        const o = offs[i].map((v, j) => (ref[j] + (v - ref[j]) * motion) * (j === 1 ? 1 : push));
+        const p = [0, 1, 2].map(j => +(centres[i][j] + o[j]).toFixed(3));
+        p[1] = Math.max(yFloor, p[1]);
+        return { ...k, pos: p };
+      });
+      for (let iter = 0; iter < 10; iter++) {
+        trial = make();
+        m = measureWindow(merged(trial), t0, t1, subject);
+        const tooFast = m.spd > rigDef.maxSpeed * 0.95 || m.rot > rigDef.maxDegPerS * 0.95;
+        const tooClose = m.dist < rigDef.minDist * 1.03;
+        if (!tooFast && !tooClose) break;
+        if (tooClose) push *= 1.12;
+        if (tooFast) motion *= Math.max(0.5, Math.min(0.9, 0.95 * Math.min(rigDef.maxSpeed / Math.max(m.spd, 1e-6), rigDef.maxDegPerS / Math.max(m.rot, 1e-6))));
+      }
+      const score = m.inside * 10 + (m.blocked >= 0.08 ? m.blocked * 40 : 0)
+        + (m.spd > rigDef.maxSpeed ? 5 : 0) + (m.rot > rigDef.maxDegPerS ? 5 : 0) + (m.dist < rigDef.minDist ? 5 : 0)
+        + (1 - motion) * 0.5 + (1 - c.radial) * 0.6 + (c.mir === 'none' ? 0 : 0.2);   // prefer the move as designed
+      if (!best || score < best.score) best = { score, trial, motion, c };
+      if (m.inside === 0 && m.blocked < 0.08 && score < 1) break;
+    }
+    keys = best.trial;
+    fit = +best.motion.toFixed(2);
+    variant = [best.c.mir !== 'none' ? `mirrored ${best.c.mir}` : '', best.c.radial < 1 ? `${Math.round(best.c.radial * 100)}% radius` : ''].filter(Boolean).join(', ') || 'as designed';
+  }
+  project.keyframes = base.concat(keys).sort((a, b) => a.t - b.t);
+  return { name: move.name, rig: move.rig, keys: keys.length, fit, variant };
 }

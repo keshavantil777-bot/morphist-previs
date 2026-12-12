@@ -369,11 +369,17 @@ export class Timeline {
     (p.rigRegions || []).forEach((r, idx) => {
       const x0 = this.tToX(r.t0), x1 = this.tToX(r.t1);
       const col = RIG_COLORS[r.rig] || '#777';
+      ctx.fillStyle = '#15171d';   // opaque base so the GLOBAL label never bleeds through
+      roundRect(ctx, x0 + 1, y + 3, Math.max(3, x1 - x0 - 2), h - 6, 3); ctx.fill();
       ctx.fillStyle = col + 'cc';
       roundRect(ctx, x0 + 1, y + 3, Math.max(3, x1 - x0 - 2), h - 6, 3); ctx.fill();
       const sh = r.shake?.enabled ?? RIGS[r.rig]?.shake?.enabled;
       ctx.fillStyle = '#fff';
-      if (x1 - x0 > 40) ctx.fillText(`${RIGS[r.rig]?.name || r.rig}${sh ? ' ≈' : ''}`, x0 + 6, y + h / 2);
+      if (x1 - x0 > 40) {
+        ctx.save(); ctx.beginPath(); ctx.rect(x0 + 2, y, x1 - x0 - 6, h); ctx.clip();
+        ctx.fillText(`${RIGS[r.rig]?.name || r.rig}${r.track ? ` → ${p.objects.find(o => o.id === r.track)?.name || r.track}` : ''}${sh ? ` ≈ ${Math.round((r.shake?.intensity ?? RIGS[r.rig]?.shake?.intensity ?? 0) * 100)}%` : ''}`, x0 + 6, y + h / 2);
+        ctx.restore();
+      }
       this.hits.push({ type: 'rigRegion', idx, ref: r, x0, x1, y0: y, y1: y + h, z: 2 });
       this.hits.push({ type: 'rigEdgeL', idx, ref: r, x0: x0 - 4, x1: x0 + 4, y0: y, y1: y + h, z: 3 });
       this.hits.push({ type: 'rigEdgeR', idx, ref: r, x0: x1 - 4, x1: x1 + 4, y0: y, y1: y + h, z: 3 });
@@ -829,6 +835,13 @@ export class Timeline {
     items.push({ sep: true });
     items.push({ label: sh ? 'Disable shake in region' : 'Enable shake in region', action: () => { reg.shake = { ...(reg.shake || {}), enabled: !sh, intensity: reg.shake?.intensity ?? Math.max(0.12, RIGS[reg.rig]?.shake?.intensity || 0.2) }; this.host.commit(`Shake ${!sh ? 'on' : 'off'} in region`); } });
     for (const v of [0.1, 0.25, 0.45]) items.push({ label: `   Shake intensity ${Math.round(v * 100)}%`, action: () => { reg.shake = { ...(reg.shake || {}), enabled: true, intensity: v }; this.host.commit(`Region shake ${Math.round(v * 100)}%`); } });
+    items.push({ sep: true });
+    const curTrack = Object.prototype.hasOwnProperty.call(reg, 'track') ? reg.track : undefined;
+    items.push({ label: `${curTrack === undefined ? '✓ ' : '   '}Track: global setting`, action: () => { delete reg.track; this.host.commit('Region tracking → global'); } });
+    items.push({ label: `${curTrack === null ? '✓ ' : '   '}Track: free aim (keys)`, action: () => { reg.track = null; this.host.commit('Region free aim'); } });
+    for (const o of p.objects.filter(x => x.kind === 'pill')) {
+      items.push({ label: `${curTrack === o.id ? '✓ ' : '   '}Track: ${o.name}`, action: () => { reg.track = o.id; this.host.commit(`Region tracks ${o.name}`); } });
+    }
     items.push({ sep: true });
     items.push({ label: 'Remove rig region (use global rig)', danger: true, action: () => { p.rigRegions.splice(p.rigRegions.indexOf(reg), 1); this.host.commit('Removed rig region'); } });
     showMenu(items, cx, cy);
