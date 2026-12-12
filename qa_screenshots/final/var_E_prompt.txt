@@ -1,0 +1,37 @@
+[HAPPYWAN 4.0 / PRIME — 3D OPTICAL PREVIS BRIEF (45s, 16:9)]
+
+1. REFERENCE AUTHORITY
+@Video1 is a hybrid depth-mask composition (black-and-white depth map environment where near is white and far is black, with solid basic-colored placeholder pills marking the hero subjects, including optical depth of field and shutter motion blur). Follow @Video1 camera trajectory, hard cuts, lens focal length, bokeh depth of field, shutter motion blur (180°), speed ramps, and exact timing 1:1 frame-aligned. If text and @Video1 ever disagree, @Video1 wins. Do NOT inherit the B&W depth look or capsule geometry.
+Photo references (@Image1, @Image2...) define appearance/identity ONLY — never camera angle, framing, or studio backdrop.
+
+2. SUBJECT & SET TRANSLATION
+- The muted terracotta (#c96a5b) basic-colored capsule ("Hero Runner", white dot = face/front direction) is @Image1 — one complete, real subject. No capsule/pill ever appears in the final output.
+- The slate blue (#5d7ea3) basic-colored capsule ("Pursuer", white dot = face/front direction) is @Image2 — one complete, real subject. No capsule/pill ever appears in the final output.
+- All pointed cone shapes in the background are real pine trees (never rocks, spikes, or crystals).
+- Upright vertical pillars/posts are real architectural bollards/lamp posts (never people).
+- Boxy vehicle shapes are realistic parked/moving cars with natural reflections.
+- Brief glowing sphere "Portal Flash Cue" (31s–31.4s) is a practical light flash / transition pulse illuminating nearby surfaces — never a floating orb.
+
+3. CAMERA RIG & OPTICAL PROFILE
+- Rig Feel per shot: Handheld (Doc / Raw) (shot 1) → Gimbal (shot 2) → Robotic Arm (Bolt) (shot 3) → Cinema Dolly (shot 4) → FPV Cinewhoop / Drone (shot 5) → Robotic Arm (Bolt) (shot 6) → Technocrane / Jib (shot 7) — each shot must keep its own rig's motion character.
+- Sensor & Shutter: Full Frame (36×24mm), 180° shutter, 24fps natural cinema motion blur
+- Film Aesthetic: Naturalistic 35mm cinematography, authentic skin texture, grounded practical lighting, zero synthetic gloss.
+
+4. TIMELINE BEATS & CAMERA MATH
+[0:00–0:06] Shot 1 (6.0s) — CAMERA: travels 5.8m with Hero Runner, dollies in 1.4m toward Hero Runner. Rig: Handheld (Doc / Raw) + handheld shake 28%, framing locked on Hero Runner.
+  OPTICS: 24mm→28mm wide (74° H-FOV), f/2.4→f/2.0, focus 4.07m→2.73m (follow focus on subject), low-angle (camera height 0.55m, pitch 10°, roll -4°), ~4.1m from subject.
+  FRAMING: opens on full shot of Hero Runner, dead center → ends on medium shot of Hero Runner, dead center.
+  ACTION: Low chase behind Hero through the wet alley.
+[0:06–0:12] Shot 2 (6.0s) — CAMERA: orbits 179° clockwise around Hero Runner — slow, deliberate. Rig: Gimbal, framing locked on Hero Runner.
+  OPTICS: 35mm standard (54° H-FOV), f/1.8, focus 3.40m, eye-level (camera height 1.45m, pitch -4°), ~3.4m from subject.
+  FRAMING: opens on medium shot of Hero Runner, dead center; Pursuer left of center (full shot) → ends on medium shot of Hero Runner, dead center.
+  ACTION: Orbit reveals the Pursuer gaining.
+[0:12–0:18] Shot 3 (6.0s) — CAMERA: zooms in 25→94mm, travels 4.7m with Hero Runner. Rig: Robotic Arm (Bolt), framing locked on Hero Runner.
+  OPTICS: 25mm→94mm wide (72° H-FOV), f/4.0→f/1.8, focus 5.41m, eye-level (camera height 1.50m, pitch -3°), ~5.4m from subject.
+  FRAMING: opens on full shot of Hero Runner, dead center → ends on close-up of Hero Runner, dead center.
+  ACTION: Crash zoom on Hero: "Not today."
+[0:18–0:24] Shot 4 (6.0s) — CAMERA: dollies in 2.7m toward Hero Runner, travels 7.2m with Hero Runner, zooms in 24→38mm. Rig: Cinema Dolly, framing locked on Hero Runner.
+  OPTICS: 24mm→38mm wide (74° H-FOV), f/5.6→f/2.2, focus 5.41m→2.71m (follow focus on subject), eye-level (camera height 1.52m, pitch -3°), ~5.4m from subject.
+  FRAMING: opens on full shot of Hero Runner, dead center → ends on medium close-up of Hero Runner, dead center.
+  ACTION: Push in as Hero vaults the car.
+[0:24–0:30] Sh

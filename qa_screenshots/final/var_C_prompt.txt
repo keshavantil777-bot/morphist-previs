@@ -1,0 +1,36 @@
+[SEEDANCE 2.5 — COARSE-BLOCKOUT OPTICAL BRIEF (9s, 16:9)]
+
+1. REFERENCE AUTHORITY
+@Video1 is a hybrid depth-mask composition (black-and-white depth map environment where near is white and far is black, with solid basic-colored placeholder pills marking the hero subjects, including optical depth of field and shutter motion blur). Follow @Video1 camera trajectory, hard cuts, lens focal length, bokeh depth of field, shutter motion blur (180°), speed ramps, and exact timing 1:1 frame-aligned. If text and @Video1 ever disagree, @Video1 wins. Do NOT inherit the B&W depth look or capsule geometry.
+Photo references (@Image1, @Image2...) define appearance/identity ONLY — never camera angle, framing, or studio backdrop.
+
+2. SUBJECT & SET TRANSLATION
+- The muted terracotta (#c96a5b) basic-colored capsule ("Hero Subject", white dot = face/front direction) is @Image1 — one complete, real subject. No capsule/pill ever appears in the final output.
+- The slate blue (#5d7ea3) basic-colored capsule ("Rival", white dot = face/front direction) is @Image2 — one complete, real subject. No capsule/pill ever appears in the final output.
+- Upright vertical pillars/posts are real architectural bollards/lamp posts (never people).
+- Brief glowing sphere "Impact Flash" (2.4s–2.9s) is a practical light flash / transition pulse illuminating nearby surfaces — never a floating orb.
+
+3. CAMERA RIG & OPTICAL PROFILE
+- Rig Feel per shot: Robotic Arm (Bolt) (shot 1) → Cinema Dolly (shot 2) — each shot must keep its own rig's motion character.
+- Sensor & Shutter: Full Frame (36×24mm), 180° shutter, 24fps natural cinema motion blur
+- Film Aesthetic: Naturalistic 35mm cinematography, authentic skin texture, grounded practical lighting, zero synthetic gloss.
+
+4. TIMELINE BEATS & CAMERA MATH
+[0:00–0:05] Shot 1 (5.0s) — CAMERA: orbits 179° counter-clockwise around Hero Subject. Rig: Robotic Arm (Bolt), framing locked on Hero Subject.
+  OPTICS: 32mm standard (59° H-FOV), f/2.8, focus 4.01m, eye-level (camera height 1.45m, pitch -3°), ~4.0m from subject | SPEED RAMP [0:00.2–0:04.8]: Bullet Time (subjects 0.06x, camera 1x).
+  FRAMING: opens on medium-full shot of Hero Subject, dead center; Rival right of center (wide shot) → ends on medium-full shot of Hero Subject, dead center.
+  ACTION: Bullet time: the two runners collide mid-air, impact flash freezes.
+[0:05–0:09] Shot 2 (4.0s) — CAMERA: zooms in 24→75mm (dolly-zoom / vertigo), dollies out 1.6m from Rival, travels 4.7m with Rival. Rig: Cinema Dolly, framing locked on Rival.
+  OPTICS: 24mm→75mm wide (74° H-FOV), f/2.8, focus 6.39m→8.02m (follow focus on subject), eye-level (camera height 1.45m, pitch -2°), ~6.4m from subject.
+  FRAMING: opens on full shot of Rival, dead center → ends on medium shot of Rival, dead center.
+  ACTION: Vertigo on Rival as the world stretches.
+
+5. SOUND
+- Natural diegetic location ambience; footsteps and movement synced to the subjects on screen.
+- [0:02.4] Impact Flash: sharp transient hit / whoosh synced exactly to the light flash.
+- [0:00.2–0:04.8] Bullet Time: audio slows and stretches into a low, muffled drone; snaps back to real time at 0:04.8.
+- Hard cuts are clean picture cuts; ambience carries continuously across them.
+
+6. HARD CONTINUITY & NEGATIVE LOCK
+- Maintain exact subject count (2), wardrobe, hand/prop persistence, and screen direction across every cut.
+- No CGI, no 3D render, no depth map, no wireframe, no sketch, no cartoon, no plastic skin, no video game.

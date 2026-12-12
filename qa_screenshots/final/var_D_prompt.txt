@@ -1,0 +1,22 @@
+[IMAGE REFERENCE LOCK]
+Use the attached reference frame as a hybrid depth-mask composition (black-and-white depth map environment where near is white and far is black, with solid basic-colored placeholder pills marking the hero subjects, including optical depth of field and shutter motion blur). Lock the exact camera framing, horizon, lens perspective, depth-of-field blur falloff, and subject scale/placement 1:1. Do NOT inherit the black-and-white depth look, flat shading, or capsule shapes.
+
+[CAMERA & OPTICS — MEASURED FROM FRAMEZERO]
+- Aspect Ratio: 4:5 | Sensor: Full Frame (36×24mm)
+- Lens: 65mm portrait medium-telephoto (17° H-FOV × 21° V-FOV)
+- Aperture & Focus: f/1.6, focused at 3.37m (matching exact shallow bokeh falloff in reference)
+- Shutter / Motion Blur: 180° shutter angle
+- Framing: medium shot of Foreground Bottle, left third; Hero Product dead center (medium-full shot)
+- Camera Angle: eye-level (height 1.75m, pitch -9°)
+
+[SUBJECT & GEOMETRY MAPPING]
+- The muted terracotta (#c96a5b) basic-colored capsule ("Hero Product") is @Image1 — one complete, real subject. No capsule/pill ever appears in the final output.
+- The #c9a25b basic-colored capsule ("Foreground Bottle") is @Image2 — one complete, real subject. No capsule/pill ever appears in the final output.
+- Upright vertical pillars/posts are real architectural bollards/lamp posts (never people).
+
+[SCENE DIRECTION & LIGHTING]
+Photorealistic cinematic film still.
+Natural cinematic lighting, rich micro-textures, authentic film grain, realistic skin pores and fabric physics.
+
+[NEGATIVE LOCK]
+No CGI, no 3D render, no depth map, no wireframe, no sketch, no cartoon, no plastic skin, no video game.
