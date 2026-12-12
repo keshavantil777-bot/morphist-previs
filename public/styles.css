@@ -389,3 +389,8 @@ body.image-comp #btnImageComp { border-color: var(--accent); color: var(--accent
   .hud-dyn { max-width: 96%; font-size: 9px; }
 }
 .rig-note { font-style: normal; color: var(--accent); font-size: 9px; text-transform: none; letter-spacing: 0; }
+.export-status { word-break: break-all; }
+@media (max-width: 1500px) {
+  .plan-hint { display: none; }
+  .btn { padding-left: 8px; padding-right: 8px; }
+}

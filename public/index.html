@@ -167,7 +167,7 @@
           <div class="btn-stack">
             <button id="btnExpSheet" class="btn btn-accent">Export 12-Panel Frames Sheet PNG</button>
             <button id="btnExpWebM" class="btn">Record Video (In-Browser WebM)</button>
-            <button id="btnExpOfflineMP4" class="btn">Render Flipbook MP4 (Headless + FFmpeg)</button>
+            <button id="btnExpOfflineMP4" class="btn" title="Headless Chrome flipbook + FFmpeg H.264, full 9-sample motion blur">Render MP4 (Headless + FFmpeg)</button>
           </div>
           <div class="field-row" style="margin-top:8px;">
             <label class="tiny">Window (s):</label>
@@ -217,7 +217,7 @@
             <select id="compOverlay" class="select-sm" title="Composition overlay">
               <option value="thirds">Thirds</option><option value="golden">Golden</option><option value="cross">Center</option><option value="safe">Safe</option><option value="none">None</option>
             </select>
-            <button id="compStill2K" class="btn btn-primary btn-xs">2K PNG</button>
+            <button id="compStill2K" class="btn btn-primary btn-xs" title="Export 2K PNG + copy the image prompt">2K PNG</button>
             <button id="compStill4K" class="btn btn-xs">4K PNG</button>
             <button id="compDepth" class="btn btn-xs">Pure Depth</button>
             <button id="compPrompt" class="btn btn-accent btn-xs" title="Copy the Image Comp prompt to the clipboard">Copy Image Prompt</button>
@@ -248,7 +248,7 @@
         <div class="vp-header">
           <span class="vp-title">TOP-DOWN FLOOR PLAN</span>
           <div class="vp-actions">
-            <span class="tiny">Drag keys/pills · Wheel zoom · Right-drag pan</span>
+            <span class="tiny plan-hint">Drag keys/pills · Wheel zoom · Right-drag pan</span>
             <button id="btnPlanFit" class="btn btn-xs" title="Frame camera path + scene">Fit</button>
           </div>
         </div>

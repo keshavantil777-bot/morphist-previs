@@ -1278,7 +1278,18 @@ function updateGizmoAttachment() {
   }
 }
 
+function syncCompBar() {
+  document.querySelectorAll('#compAspects .seg').forEach(b => b.classList.toggle('active', b.dataset.asp === project.aspect));
+  const ov = document.getElementById('compOverlay'); if (ov && ov.value !== (project.overlay || 'none')) ov.value = project.overlay || 'none';
+}
+/** Image Comp exports also put the matching zero-drift image prompt on the clipboard (one click → PNG + prompt). */
+function compExport(scale, look) {
+  // copy first, inside the click gesture (clipboard needs user activation), then render
+  copyText(compilePrompt(project, currentT, 'image', profile), `Image prompt copied · rendering ${look === 'depth' ? 'Pure Depth' : scale === 4 ? '4K' : '2K'} PNG…`);
+  exportStill(scale, look);
+}
 function syncOpticsUI() {
+  syncCompBar();
   const st = evaluateCameraAt(project, currentT, false);
   document.getElementById('projectName').value = project.name || 'untitled';
   document.getElementById('selAspect').value = project.aspect;
@@ -1581,9 +1592,9 @@ function initStaticUI() {
   document.getElementById('chkSnap').addEventListener('change', (e) => { timeline.snap = e.target.checked; timeline.dirty = true; });
   document.querySelectorAll('#compAspects .seg').forEach(b => b.addEventListener('click', () => { noteAction(`Aspect ${b.dataset.asp}`); project.aspect = b.dataset.asp; syncOpticsUI(); }));
   document.getElementById('compOverlay').addEventListener('change', (e) => { project.overlay = e.target.value; syncOpticsUI(); });
-  document.getElementById('compStill2K').addEventListener('click', () => exportStill(2, null));
-  document.getElementById('compStill4K').addEventListener('click', () => exportStill(4, null));
-  document.getElementById('compDepth').addEventListener('click', () => exportStill(2, 'depth'));
+  document.getElementById('compStill2K').addEventListener('click', () => compExport(2, null));
+  document.getElementById('compStill4K').addEventListener('click', () => compExport(4, null));
+  document.getElementById('compDepth').addEventListener('click', () => compExport(2, 'depth'));
   document.getElementById('compPrompt').addEventListener('click', () => copyText(compilePrompt(project, currentT, 'image', profile), 'Image prompt copied'));
   document.getElementById('compExit').addEventListener('click', () => setImageComp(false));
   document.getElementById('btnQuickStill').addEventListener('click', () => exportStill(2, null));

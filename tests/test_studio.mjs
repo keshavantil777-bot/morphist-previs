@@ -480,6 +480,11 @@ try {
     assert((await proj()).aspect === '4:5', 'comp aspect');
     await page.click('#compPrompt');
     await waitFor(() => page.$eval('#toasts', el => /prompt copied/i.test(el.textContent)), { label: 'copy toast' });
+    assert(await page.$eval('#compAspects .seg[data-asp="4:5"]', el => el.classList.contains('active')), 'active aspect not highlighted');
+    const n0 = fs.readdirSync(path.join(srv.dataDir, 'exports')).length;
+    await page.click('#compStill2K');
+    await waitFor(() => fs.readdirSync(path.join(srv.dataDir, 'exports')).length > n0, { timeout: 15000, label: 'comp 2K export' });
+    await waitFor(() => page.$eval('#toasts', el => /rendering 2K/i.test(el.textContent)), { label: 'comp export toast' });
     await sleep(150);
     await shot(page, 'ui_image_comp_4x5');
     await key('Escape');
