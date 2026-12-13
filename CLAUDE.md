@@ -34,7 +34,8 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   profile, projects, ping). REST: `/api/health`, `/api/live` GET/POST, `/api/live/undo|redo`,
   `/api/live/activity`, `/api/profile`, `/api/projects[/:name]` (atomic write; DELETE → `projects/.trash/`),
   `/api/projects/:name/duplicate`, `/api/export-file`, `/api/render-offline` (mp4|still|depth|sheet), `/api/exports`.
-- `mcp.mjs` — MCP stdio server (official SDK; logs to stderr only). 29 tools (`studio_*`, strict shapes in `lib/mcp_shapes.mjs`) + resources
+- `mcp.mjs` — small relay Claude starts; restarts `mcp_server.mjs` when the code changes (keep it small: only it needs a Claude restart).
+- `mcp_server.mjs` — MCP stdio server (official SDK; logs to stderr only). 29 tools (`studio_*`, strict shapes in `lib/mcp_shapes.mjs`) + resources
   `framezero://profile`, `framezero://project/live`. Reads live state, mutates via `lib/studio_ops.mjs`,
   POSTs back with `source:'mcp'`; the browser applies it within ~30 ms and shows a toast + activity entry.
 - `app/` — `FrameZero.cs` (windowless starter exe) → `launch.mjs` (server up? outdated? connect Claude, open window), `install.mjs`.

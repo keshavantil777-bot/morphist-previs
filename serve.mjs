@@ -427,6 +427,10 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/live' && req.method === 'GET') {
       return sendJSON(res, 200, { project: live.project, ...liveSummary() });
     }
+    // Tools from before the update know none of today's fields: they would answer "ok" and drop them. Say what to do instead.
+    if (req.headers['x-framezero-client'] === 'mcp' && !req.headers['x-framezero-tools'] && req.method === 'POST' && p.startsWith('/api/live') && p !== '/api/live/activity') {
+      return sendJSON(res, 409, { ok: false, error: 'Nothing was changed: FrameZero was updated, but this Claude app still runs the old FrameZero tools it loaded when it was opened. The files and settings are fine. Ask the user to quit the Claude app completely (right-click the Claude icon near the clock, Quit; closing the window is not enough), open it again and start a new chat. The new version has the tool studio_set_object_keys.' });
+    }
     if (p === '/api/live' && req.method === 'POST') {
       const body = await readJSON(req);
       if (!body.project || typeof body.project !== 'object') return sendJSON(res, 400, { ok: false, error: 'Missing project' });

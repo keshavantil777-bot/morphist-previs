@@ -102,6 +102,19 @@ try {
     const r = await raw('studio_set_optics', { aperture: 4, blurr: 2 }).catch(e => ({ isError: true, content: [{ text: e.message }] }));
     assert(r.isError && r.content[0].text.includes('blurr'), JSON.stringify(r.content)); return 'blurr';
   });
+  await rep.step('MCP: after an update the tools swap themselves, without restarting Claude', async () => {
+    const { utimesSync } = await import('node:fs'), { ToolListChangedNotificationSchema } = await import('@modelcontextprotocol/sdk/types.js');
+    let told = false; client.setNotificationHandler(ToolListChangedNotificationSchema, () => { told = true; });
+    const now = new Date(); utimesSync(`${ROOT}/mcp_server.mjs`, now, now);
+    const d = (await call('studio_get_state', {})).d;   // the next call already runs on the new code
+    await sleep(100);
+    assert(told && d.name && (await client.listTools()).tools.length === 29, `told: ${told}`);
+  });
+  await rep.step('Tools from before an update get an error that says what to do, never a silent ok', async () => {
+    const before = JSON.stringify(await live());
+    const r = await fetch(`${srv.base}/api/live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FrameZero-Client': 'mcp' }, body: JSON.stringify({ source: 'mcp', project: { name: 'x' } }) });
+    assert(r.status === 409 && /quit the Claude app/.test((await r.json()).error) && JSON.stringify(await live()) === before, String(r.status));
+  });
   await rep.step('MCP: OBJ file → 3D model in the scene', async () => {
     const { writeFileSync } = await import('node:fs'); const f = `${srv.dataDir}/wedge.obj`;
     writeFileSync(f, 'v 0 0 0\nv 2 0 0\nv 0 1 0\nv 0 0 1\nv 2 0 1\nv 0 1 1\nf 1 3 2\nf 4 5 6\nf 1 2 5 4\nf 2 3 6 5\nf 1 4 6 3\n');

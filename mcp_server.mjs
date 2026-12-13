@@ -1,0 +1,533 @@
+#!/usr/bin/env node
+/**
+ * FrameZero Studio — Claude MCP server (stdio).
+ *
+ * Claude starts mcp.mjs, a small relay that runs this file and swaps it for the new one after an update.
+ *
+ * Every tool edits the ONE live project held by serve.mjs (auto-started on 127.0.0.1:5811 if needed).
+ * serve.mjs fans each change out to every open studio tab over SSE, so the Chrome viewport updates
+ * within milliseconds, and manual UI edits flow back so studio_get_state always sees them.
+ * Undo history is shared between Claude and the UI (studio_undo / Ctrl+Z).
+ *
+ * stdout is reserved for JSON-RPC — log only to stderr.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import * as ops from './lib/studio_ops.mjs';
+import { CLOCKS, rangeShape, vec3, objectsShape, objectKeysShape, cameraKeyShape, keyframesShape, opticsShape, rigShape, warpsShape, noteShape, markerShape, sceneShape } from './lib/mcp_shapes.mjs';
+import { requestAppWindow, codeStamp } from './lib/app_window.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.FRAMEZERO_PORT || process.env.PORT || 5811);
+const BASE = `http://127.0.0.1:${PORT}`;
+const VERSION = '3.0.0', BUILD = codeStamp();
+const log = (...a) => console.error('[framezero-mcp]', ...a);
+
+// ---------------------------------------------------------------------------
+// Studio server connection
+// ---------------------------------------------------------------------------
+async function api(pathname, { method = 'GET', body, timeoutMs = 15000 } = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetch(BASE + pathname, {
+      method, signal: ctl.signal,
+      headers: { 'X-FrameZero-Client': 'mcp', 'X-FrameZero-Tools': '3', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const txt = await res.text();
+    let data; try { data = JSON.parse(txt); } catch { data = { raw: txt }; }
+    if (!res.ok && data && data.ok !== false) data.ok = false;
+    return { status: res.status, data };
+  } finally { clearTimeout(timer); }
+}
+
+async function isUp() {
+  try {
+    const r = await api('/api/health', { timeoutMs: 1500 });
+    if (r.status !== 200 || r.data.studio !== 'FrameZero') return false;
+    if (r.data.build !== BUILD && path.resolve(r.data.dataDir) === __dirname) {   // the studio still runs the version from before an update
+      log('studio is outdated, restarting it');
+      await api('/api/shutdown', { method: 'POST' }).catch(() => {});
+      await new Promise(done => setTimeout(done, 500));
+      return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+let startedChild = false;
+async function ensureServer() {
+  if (await isUp()) return { started: false };
+  log(`studio not running — starting serve.mjs on ${BASE}`);
+  const child = spawn(process.execPath, [path.join(__dirname, 'serve.mjs')], {
+    cwd: __dirname, detached: true, stdio: 'ignore', env: { ...process.env, PORT: String(PORT), FRAMEZERO_IDLE_MIN: process.env.FRAMEZERO_IDLE_MIN || '15' }, windowsHide: true,
+  });
+  child.unref();
+  startedChild = true;
+  for (let i = 0; i < 60; i++) {
+    await new Promise(r => setTimeout(r, 150));
+    if (await isUp()) return { started: true };
+  }
+  throw new Error(`Could not start FrameZero studio server on ${BASE}`);
+}
+
+async function getLive() {
+  await ensureServer();
+  const { data } = await api('/api/live');
+  if (data.project) return { project: ops.normalizeProject(data.project), summary: data };
+  // No studio tab has published a project yet → seed with the default starter
+  const p = ops.normalizeProject(ops.createStarterScene('alley_chase'));
+  await api('/api/live', { method: 'POST', body: { project: p, source: 'mcp', label: 'Loaded starter: alley_chase', history: false } });
+  return { project: p, summary: data };
+}
+
+let windowAsked = false;
+/** The user should see Claude's edits: open the studio window if none is open (once per session, so closing it is respected). */
+async function showStudio(force = false) {
+  const open = (await api('/api/health')).data.clients > 0;
+  if (open && !force) return { open };
+  if (windowAsked && !force) return { open };
+  windowAsked = true;
+  const asked = await requestAppWindow(`${BASE}/`);
+  for (let i = 0; asked && !open && i < 40; i++) {
+    await new Promise(r => setTimeout(r, 250));
+    if ((await api('/api/health')).data.clients > 0) return { open: true };
+  }
+  return { open };
+}
+
+async function pushLive(project, label) {
+  const { data } = await api('/api/live', { method: 'POST', body: { project, source: 'mcp', label, clientId: 'mcp' } });
+  if (!data.ok) throw new Error(data.error || 'Live sync failed');
+  if (!data.clients) showStudio().catch(err => log('open window:', err.message));   // not awaited: edits never wait for a window
+  return data;
+}
+
+/** A project name no saved file uses yet (so nothing is ever overwritten). */
+async function freeName(name) { return (await api(`/api/free-name?name=${encodeURIComponent(name)}`)).data.name; }
+
+async function getProfile() {
+  await ensureServer();
+  return (await api('/api/profile')).data || {};
+}
+
+// ---------------------------------------------------------------------------
+// Tool helpers
+// ---------------------------------------------------------------------------
+/** A handler may return `_image` (base64 JPEG): it is sent as a picture next to the text. */
+const ok = (obj) => {
+  if (typeof obj === 'string') return { content: [{ type: 'text', text: obj }] };
+  const { _image, ...rest } = obj;
+  return { content: [{ type: 'text', text: JSON.stringify(rest, null, 2) }, ...(_image ? [{ type: 'image', data: _image, mimeType: 'image/jpeg' }] : [])] };
+};
+const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: ${err?.message || err}` }] });
+
+function tool(server, name, description, shape, handler) {
+  // strict: a misspelt or unknown field is an error that names the field, never silently dropped
+  server.registerTool(name, { description, inputSchema: z.object(shape).strict() }, async (args, extra) => {
+    try { return ok(await handler(args || {}, extra)); } catch (e) { log(name, 'failed:', e.message); return fail(e); }
+  });
+}
+
+/**
+ * Progress notifications while fn(renderId) runs. Many MCP clients give up on a call after 60 s unless progress arrives,
+ * and a clip with heavy blur takes longer than that. Frame counts come from the server's SSE `render` events; a heartbeat
+ * fills the gaps (start-up, FFmpeg). No-op when the client did not ask for progress.
+ */
+async function withRenderProgress(extra, fn) {
+  const progressToken = extra?._meta?.progressToken;
+  if (progressToken === undefined) return fn(undefined);
+  const renderId = `mcp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const ctl = new AbortController();
+  let done = 0, total, sent = 0;
+  const send = () => {
+    sent = Math.max(sent + 0.001, done);   // must always increase
+    extra.sendNotification({ method: 'notifications/progress', params: { progressToken, progress: sent, ...(total ? { total, message: `frame ${done} / ${total}` } : { message: 'Rendering…' }) } }).catch(() => {});
+  };
+  const beat = setInterval(send, 5000);
+  (async () => {
+    const res = await fetch(`${BASE}/api/live/events?kind=mcp`, { signal: ctl.signal });
+    const dec = new TextDecoder();
+    let buf = '';
+    for await (const chunk of res.body) {
+      buf += dec.decode(chunk, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop();
+      for (const p of parts) {
+        const m = /^event: render\ndata: (.*)$/m.exec(p);
+        if (!m) continue;
+        const d = JSON.parse(m[1]);
+        if (d.id === renderId) { done = d.done; total = d.total; send(); }
+      }
+    }
+  })().catch(() => {});   // progress is a courtesy: never fail a render over it
+  try { return await fn(renderId); } finally { clearInterval(beat); ctl.abort(); }
+}
+
+/** Standard mutate → push → compact report. */
+async function mutate(label, fn) {
+  const { project } = await getLive();
+  const result = await fn(project);
+  const next = result.project;
+  const live = await pushLive(next, typeof label === 'function' ? label(result) : label);
+  const audit = ops.runPhysicsAudit(next);
+  const { project: _drop, ...rest } = result;
+  return { ok: true, label: typeof label === 'function' ? label(result) : label, rev: live.rev, liveClients: live.clients,
+    ...rest, audit: { pass: audit.pass, issues: audit.issues, ...(audit.details.length ? { details: audit.details.map(({ message: _m, ...d }) => d) } : {}) } };
+}
+
+/** A picture of a project: file in exports/ (not for previews) plus a small copy to look at. */
+async function picture(payload, inline = true) {
+  const r = await api('/api/render-offline', { method: 'POST', body: { source: 'mcp', ...payload, ...(inline ? { inlineWidth: payload.mode === 'sheet' ? 1280 : 960 } : {}) }, timeoutMs: 10 * 60 * 1000 });
+  if (!r.data.ok) throw new Error(r.data.error || 'Render failed');
+  return r.data;
+}
+
+
+// ---------------------------------------------------------------------------
+// Server definition
+// ---------------------------------------------------------------------------
+export function buildServer() {
+  const server = new McpServer(
+    { name: 'framezero-studio', version: VERSION },
+    { instructions:
+      'FrameZero Studio is a local 3D camera/optical previs studio (Hybrid Depth environment + basic-colour pill subjects + real lens DOF & shutter motion blur) for AI image comps and HappyWan 4.0 (≤45s) / Seedance 2.5 (≤30s) video previs. ' +
+      'Use these tools whenever the user talks about their scene, shot, camera or FrameZero, even in casual words ("make the camera circle the person"). ' +
+      'All tools edit ONE live project that is mirrored instantly into the studio window on the user\'s screen. The user is usually not a 3D expert: describe results in plain words, not coordinates. ' +
+      'Start with studio_open + studio_get_state. Units: metres, degrees, seconds. Axes: +Y up, -Z is "into the scene", an object faces local +Z (its white dot). A position is the middle of an object\'s underside (its base), so y = 0 stands on the ground. ' + CLOCKS + ' ' +
+      'To build or rebuild a scene use ONE studio_apply_scene call: it returns the camera check and a storyboard picture. For products start from the starter product_tabletop. Look at your work with studio_preview; fix "too fast" with studio_fit_to_rig. ' +
+      'Prefer studio_camfix / studio_apply_move for camera changes, check studio_audit, then studio_compile_prompt and studio_render. studio_undo reverts the last change (yours or the user\'s).' },
+  );
+
+  // 1. open ------------------------------------------------------------------
+  tool(server, 'studio_open', 'Start FrameZero Studio if needed and show its window on the user\'s screen (opens it, or brings it to the front). Use it when the user asks to see or open the studio; the first edit of a session also opens the window by itself. Returns the URL and how many studio windows are connected.', {
+    openBrowser: z.boolean().optional().describe('Show the window on screen (default true); false only checks the connection'),
+  }, async ({ openBrowser = true }) => {
+    const s = await ensureServer();
+    let health = (await api('/api/health')).data;
+    let opened = false;
+    if (openBrowser) { opened = (await showStudio(true)).open; health = (await api('/api/health')).data; }
+    return { url: `${BASE}/`, serverStarted: s.started, browserOpened: opened, liveClients: health.clients, rev: health.rev, dataDir: health.dataDir,
+      ...(health.clients ? {} : { hint: 'No studio window is open. Ask the user to open "FrameZero Studio" from the desktop.' }) };
+  });
+
+  // 2. profile ---------------------------------------------------------------
+  tool(server, 'studio_get_profile', 'Read studio.profile.json (personal defaults, saved signature moves, prompt rules).', {}, async () => getProfile());
+
+  tool(server, 'studio_update_profile', 'Deep-merge changes into studio.profile.json (defaults, promptRules) and/or save the live camera keys as a named signature move.', {
+    patch: z.record(z.any()).optional().describe('Object deep-merged into the profile, e.g. {"defaults":{"focalLength":40}}'),
+    saveMoveName: z.string().optional().describe('Save the live project keyframes + warps as a reusable signature move with this name'),
+    saveMoveShot: z.number().int().min(1).optional().describe('With saveMoveName: save only this shot (recommended when the project has hard cuts)'),
+    removeMoveName: z.string().optional(),
+  }, async ({ patch, saveMoveName, saveMoveShot, removeMoveName }) => {
+    const prof = await getProfile();
+    const merge = (a, b) => { for (const [k, v] of Object.entries(b || {})) { if (v && typeof v === 'object' && !Array.isArray(v)) a[k] = merge(a[k] && typeof a[k] === 'object' ? a[k] : {}, v); else a[k] = v; } return a; };
+    if (patch) merge(prof, patch);
+    prof.savedMoves = prof.savedMoves || [];
+    if (saveMoveName) {
+      const { project } = await getLive();
+      prof.savedMoves = prof.savedMoves.filter(m => m.name !== saveMoveName);
+      prof.savedMoves.push(ops.captureMove(project, saveMoveName, saveMoveShot));
+    }
+    if (removeMoveName) prof.savedMoves = prof.savedMoves.filter(m => m.name !== removeMoveName);
+    const r = await api('/api/profile', { method: 'POST', body: prof });
+    if (!r.data.ok) throw new Error('Profile write failed');
+    await api('/api/live/activity', { method: 'POST', body: { source: 'mcp', text: saveMoveName ? `Saved signature move "${saveMoveName}"` : 'Updated studio profile' } });
+    return { ok: true, savedMoves: prof.savedMoves.map(m => m.name), defaults: prof.defaults };
+  });
+
+  // 3. projects --------------------------------------------------------------
+  tool(server, 'studio_list_projects', 'List saved projects in projects/ (newest first) plus built-in starter scenes.', {}, async () => {
+    await ensureServer();
+    const { data } = await api('/api/projects');
+    return { saved: data.items, starters: ops.STARTERS };
+  });
+
+  tool(server, 'studio_new_project', 'Create a new live project (optionally from a starter scene) and show it in the studio. Never overwrites a saved project: if the name is taken it becomes name_2, name_3… (see `name` in the result).', {
+    name: z.string().describe('Project name (letters, digits, _ and -)'),
+    starter: z.enum(ops.STARTERS).optional().describe('product_tabletop = 30 cm product on a plinth with backdrop and light markers, tabletop scale. Default minimal_void (human scale)'),
+    duration: z.number().min(1).max(120).optional(),
+    loop: z.boolean().optional().describe('Seamless loop: the last camera key becomes a copy of the first'),
+    aspect: z.enum(['16:9', '9:16', '21:9', '4:5', '3:2', '1:1']).optional(),
+    save: z.boolean().optional().describe('Also write projects/<name>.json now (default true)'),
+  }, async ({ name: wanted, starter = 'minimal_void', duration, aspect, loop, save = true }) => {
+    await ensureServer();
+    const name = await freeName(wanted);
+    let p = ops.normalizeProject({ ...ops.createStarterScene(starter), name, ...(aspect ? { aspect } : {}) });
+    if (duration) {
+      ops.setDuration(p, duration);   // subjects keep their speed
+      p.keyframes = p.keyframes.filter(k => k.t <= duration);
+      p.cuts = p.cuts.filter(c => c < duration - 0.05);
+    }
+    if (!p.keyframes.length) p.keyframes = ops.createStarterScene('minimal_void').keyframes.slice(0, 1);
+    if (loop) p = ops.setOptics(p, { loop: true }).project;
+    const live = await pushLive(p, `New project "${name}" (${starter})`);
+    let file = null;
+    if (save) file = (await api(`/api/projects/${encodeURIComponent(name)}`, { method: 'POST', body: p })).data.file;
+    return { ok: true, name: p.name, file, rev: live.rev, shots: ops.shotList(p), objects: p.objects.map(o => ({ id: o.id, kind: o.kind, size: o.size, pos: o.posStart })), ...(p.trackedSubject ? { trackedSubject: p.trackedSubject } : {}) };
+  });
+
+  tool(server, 'studio_load_project', 'Load projects/<name>.json into the live studio.', {
+    name: z.string(),
+  }, async ({ name }) => {
+    await ensureServer();
+    const r = await api(`/api/projects/${encodeURIComponent(name)}`);
+    if (r.status !== 200) throw new Error(`Project "${name}" not found`);
+    const p = ops.normalizeProject(r.data);
+    if (ops.safeName(p.name) !== ops.safeName(name)) p.name = name;   // file copied by hand: save back to the file that was loaded
+    const live = await pushLive(p, `Loaded project "${name}"`);
+    return { ok: true, name: p.name, rev: live.rev, shots: ops.shotList(p), objects: p.objects.length, keyframes: p.keyframes.length };
+  });
+
+  tool(server, 'studio_save_project', 'Save the live project to projects/<name>.json (defaults to its own name). Saving under a name that belongs to another project picks the next free one (name_2) instead of overwriting it.', {
+    name: z.string().optional(),
+  }, async ({ name: wanted }) => {
+    const { project } = await getLive();
+    const own = !wanted || ops.safeName(wanted).toLowerCase() === ops.safeName(project.name).toLowerCase();
+    const name = own ? wanted : await freeName(wanted);
+    const nm = name || project.name;
+    if (name && name !== project.name) { project.name = name; await pushLive(project, `Renamed project to "${name}"`); }
+    const r = await api(`/api/projects/${encodeURIComponent(nm)}`, { method: 'POST', body: project });
+    if (!r.data.ok) throw new Error(r.data.error || 'Save failed');
+    await api('/api/live/activity', { method: 'POST', body: { source: 'mcp', text: `Project saved → ${r.data.file}` } });
+    return { ok: true, name: nm, file: r.data.file };
+  });
+
+  // 4. state -----------------------------------------------------------------
+  tool(server, 'studio_get_state', 'Return the live project (including the user\'s latest manual edits), per-shot list, evaluated camera telemetry (position, aim, lens, f-stop, focus, FOV, velocity m/s, rotation °/s, distance to the tracked subject, position and speed of every moving object, the three clocks) and the camera check. Short by default; ask for more with include.', {
+    include: z.array(z.enum(ops.STATE_PARTS)).optional().describe('Parts to return in full (default ["telemetry","audit"]); the others come back as a count'),
+    times: z.array(z.number()).optional().describe('Playback times to evaluate telemetry at (default: start + middle of every shot + end)'),
+    full: z.boolean().optional().describe('Return the complete raw project JSON too (default false)'),
+  }, async ({ times, full, include }) => {
+    const { project, summary } = await getLive();
+    const out = { rev: summary.rev, lastChange: { source: summary.source, label: summary.label }, liveClients: summary.clients, canUndo: summary.canUndo, ...ops.stateSummary(project, times, include) };
+    if (full) out.project = project;
+    return out;
+  });
+
+  // 5. objects ---------------------------------------------------------------
+  tool(server, 'studio_set_objects', 'Add, update or remove scene objects: hero pills (people), boxes, pillars, cones, vehicles, cylinders, spheres, planes, studio coves, imported models, light markers and glowing effects (cues). Also sets the tracked subject. Every position is the middle of the underside. A field that does nothing for that kind is refused by name.', {
+    ...objectsShape,
+  }, async (a) => mutate(
+    (r) => `Objects: ${r.touched.length ? 'set ' + r.touched.join(', ') : ''}${r.removed.length ? ' removed ' + r.removed.join(', ') : ''}${a.trackedSubject !== undefined ? ` · tracking ${a.trackedSubject || 'off'}` : ''}`.trim(),
+    (p) => ops.setObjects(p, a)));
+
+  tool(server, 'studio_set_object_keys', 'Animate one object with keyframes: lift, float, turn, slam, grow, appear, disappear; effects also fade. Example, a shoe that rests, lifts and slams: [{t:0,pos:[0,0.35,0],easing:"hold"},{t:1.55,pos:[0,0.35,0],easing:"ease"},{t:2.2,pos:[0,0.62,0],rot:[0,25,8],easing:"catmull"},{t:4.55,pos:[0,0.66,0],rot:[0,40,0],easing:"slam"},{t:4.85,pos:[0,0.35,0],rot:[0,0,0],easing:"hold"}]. Times are STORY seconds. removeTimes happen first; a key within half a frame of an existing one updates it. Returns all keys and the peak speed.', {
+    ...objectKeysShape,
+  }, async (a) => mutate((r) => `Animated ${a.id} (${r.keyframes.length} keys)`, (p) => ops.setObjectKeys(p, a)));
+
+  tool(server, 'studio_import_model', 'Import a .glb, .gltf or .obj file from this computer as a plain untextured stand-in shape (kind mesh): fitted to the given size, standing on the ground, shown in one colour. Only use a file the user named.', {
+    file: z.string().describe('Full path of the model file'),
+    id: z.string().optional().describe('Object id (default from the file name); an existing object with this id takes the new shape and keeps its animation'),
+    longestSide: z.number().positive().optional().describe('Real length of the longest side in metres (default 0.3 in tabletop scenes, else 1)'),
+    upAxis: z.enum(['y', 'z']).optional().describe('z when the model lies on its back'),
+    pos: vec3.optional().describe('Where it stands (middle of the underside)'), rotY: z.number().optional().describe('Yaw in radians'), color: z.string().optional(),
+    track: z.boolean().optional().describe('Make it the tracked subject'),
+  }, async ({ file, id, longestSide, upAxis, pos, rotY, color, track }) => {
+    if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`);
+    if (fs.statSync(file).size > 120 * 1024 * 1024) throw new Error('The file is larger than 120 MB. Export a lighter version.');
+    await ensureServer();
+    const r = (await api('/api/models', { method: 'POST', body: { filename: path.basename(file), data: fs.readFileSync(file).toString('base64'), upAxis }, timeoutMs: 120000 })).data;
+    if (!r.ok) throw new Error(r.error);
+    return mutate(`Imported ${path.basename(file)}`, (p) => ({ ...ops.placeModel(p, r, { id, longestSide, pos, rotY, color, track, name: path.parse(file).name }), triangles: r.triangles }));
+  });
+
+  // 6. camera / keyframes / cuts / optics -------------------------------------
+  tool(server, 'studio_set_camera', 'Set (or create) one camera keyframe at time t (CAMERA-clock seconds). Unspecified fields keep the value the camera currently has at t. A key within half a frame in the same shot is updated instead of doubled.', {
+    ...cameraKeyShape,
+  }, async (a) => mutate(`Camera key @ ${a.t.toFixed(2)}s${a.lens ? ` · ${a.lens}mm` : ''}${a.aperture ? ` f/${a.aperture}` : ''}`,
+    (p) => ops.setKeyframes(p, { keyframes: [a] })));
+
+  tool(server, 'studio_set_keyframes', 'Bulk edit camera keyframes. Order: clearRange and removeTimes first, then the upserts. Times are CAMERA-clock seconds and match existing keys of the same shot within half a frame. In a loop the last key always equals the first.', {
+    ...keyframesShape,
+  }, async (a) => mutate((r) => `Keyframes ${a.mode === 'replace' ? 'replaced' : 'edited'} (${r.count} total)`, (p) => ops.setKeyframes(p, a)));
+
+  tool(server, 'studio_set_cuts', 'Set / add / remove hard cuts (PLAYBACK seconds). Each new shot automatically gets its own starting key so cuts never interpolate.', {
+    cuts: z.array(z.number()).optional().describe('Full replacement list'),
+    add: z.array(z.number()).optional(), remove: z.array(z.number()).optional(),
+  }, async (a) => mutate((r) => `Cuts: ${r.cuts.map(c => c.toFixed(2) + 's').join(', ') || 'none'} (${r.shots.length} shots)`, (p) => ops.setCuts(p, a)));
+
+  tool(server, 'studio_set_optics', 'Set framing & optics. Global: aspect, sensor, look (hybrid|depth|greybox|sketch), shutterAngle, dofEnabled, autoFocus, overlay, duration (subjects keep their speed: posEnd moves along), fps, sceneScale, loop, depth range. Per-key over a shot/range (or whole timeline): lens mm, aperture f-stop, focusDist (m, null = auto), roll; their t0 / t1 are CAMERA-clock seconds.', {
+    ...opticsShape,
+  }, async (a) => mutate(() => {
+    const parts = Object.entries(a).filter(([k, v]) => v !== undefined && !['t0', 't1'].includes(k)).map(([k, v]) => k === 'lens' ? `${v}mm` : k === 'aperture' ? `f/${v}` : `${k}=${v}`);
+    return `Optics: ${parts.join(' · ')}`;
+  }, (p) => ops.setOptics(p, a)));
+
+  // 7. moves -----------------------------------------------------------------
+  tool(server, 'studio_apply_move', `Apply a built-in or saved signature camera move to a shot or time window (replaces keys in that window, sets the rig for that shot; times are PLAYBACK seconds; sizes follow the subject in tabletop scenes). Built-ins: ${ops.CAMERA_MOVES.map(m => `${m.id} (${m.desc})`).join('; ')}.`, {
+    move: z.string().describe('Built-in move id or saved move name'),
+    ...rangeShape,
+    subject: z.string().optional().describe('Object id the move is built around (default tracked subject / first pill)'),
+    lens: z.number().optional(), aperture: z.number().optional(),
+  }, async (a) => mutate((r) => `Applied ${r.applied} ${r.range[0].toFixed(2)}–${r.range[1].toFixed(2)}s`, async (p) => ops.applyMove(p, a, await getProfile())));
+
+  // 8. camfix ----------------------------------------------------------------
+  tool(server, 'studio_camfix', 'Deterministic camera fix over a shot / range / single time, with an undo snapshot. ops: closer (m toward aim), dolly (m along view axis, camera+aim), truck (m sideways), rise (m up), pan (deg yaw), tilt (deg pitch), roll (deg), lens (set mm via value), zoom (multiply focal length by amount), look_at (objectId or point). Keys are created at the range ends if missing. look_at with track:true keeps following the object through the whole range (easing in and out), not just at the keys. Times are CAMERA-clock seconds.', {
+    op: z.enum(['closer', 'dolly', 'truck', 'rise', 'pan', 'tilt', 'roll', 'lens', 'zoom', 'look_at']),
+    ...rangeShape,
+    t: z.number().optional().describe('Single time instead of a range'),
+    amount: z.number().optional(), value: z.number().optional(),
+    objectId: z.string().optional(), point: vec3.optional(), track: z.boolean().optional().describe('look_at only: keep following objectId in this range'),
+  }, async (a) => mutate((r) => `Camfix ${a.op}${a.amount != null ? ' ' + a.amount : ''}${a.value != null ? ' ' + a.value : ''}${a.objectId ? ' → ' + a.objectId : ''} on ${r.range[0].toFixed(2)}–${r.range[1].toFixed(2)}s (${r.changed.length} keys)`,
+    (p) => ops.camfix(p, a)));
+
+  // 9. rig & shake -----------------------------------------------------------
+  tool(server, 'studio_set_rig_and_shake', `Set the camera rig (${Object.keys(ops.RIGS).join(', ')}), handheld shake (enabled, intensity 0–1, frequency Hz, breathing, walkBob, seed) and FPV turn banking (0–1). With shot/t0-t1 (PLAYBACK seconds) it creates a per-shot rig region; otherwise it sets the global rig. limits overrides what the check allows in this project.`, {
+    ...rigShape,
+  }, async (a) => mutate(`Rig ${a.rig || ''}${a.shot ? ` on shot ${a.shot}` : ''}${a.shake ? ' · shake ' + JSON.stringify(a.shake) : ''}${a.fpvBank != null ? ` · FPV bank ${a.fpvBank}` : ''}`.trim(),
+    (p) => ops.setRigAndShake(p, a)));
+
+  // 10. time warps -----------------------------------------------------------
+  tool(server, 'studio_set_time_warp', '3-clock speed ramps: add / update / remove Bullet Time, Slow-Mo, Hang Time, Speed Burst, Hold Camera blocks (storyScale = subjects, camScale = camera). t0 / t1 are PLAYBACK seconds. After a warp, object keys (STORY clock) and camera keys (CAMERA clock) happen later in the video than their number says; telemetry shows all three clocks. If the motion is already keyed slow and only the prompt should say so, use slowMoIntent instead.', {
+    ...warpsShape,
+  }, async (a) => mutate((r) => `Time warps: ${r.timeWarps.map(w => `${w.name} ${w.t0}–${w.t1}s`).join(', ') || 'none'}`, (p) => ops.setTimeWarp(p, a)));
+
+  // 11. notes ----------------------------------------------------------------
+  tool(server, 'studio_set_notes', 'Timestamped action beats / dialogue notes in PLAYBACK seconds (quoted text counts as dialogue; only those notes get a pacing check at ~2.5 words/sec).', {
+    notes: z.array(noteShape).optional().describe('Full replacement list'),
+    add: z.array(noteShape).optional(),
+    removeAt: z.array(z.number()).optional(),
+  }, async (a) => mutate((r) => `Notes: ${r.notes.length} beats`, (p) => ops.setNotes(p, a)));
+
+  tool(server, 'studio_set_markers', 'Timeline markers / bookmarks in PLAYBACK seconds: named moments (e.g. "impact", "logo reveal") shown as flags on the ruler; the user jumps between them with [ and ].', {
+    markers: z.array(markerShape).optional().describe('Full replacement list'),
+    add: z.array(markerShape).optional(),
+    removeAt: z.array(z.number()).optional(),
+  }, async (a) => mutate((r) => `Markers: ${r.markers.length}`, (p) => ops.setMarkers(p, a)));
+
+  // everything in one call -----------------------------------------------------
+  tool(server, 'studio_apply_scene', 'Build or change a whole scene in ONE step, all or nothing: settings, objects, their animation, camera keys, rig, notes and markers. Parts you leave out stay as they are. Returns the camera check and a storyboard picture (at the markers if there are any). An error names the part and the field, and nothing is changed. Positions are the middle of an object\'s underside, in metres. ' + CLOCKS, {
+    ...sceneShape,
+    preview: z.boolean().optional().describe('false = no storyboard picture'),
+    label: z.string().optional().describe('Name of this step in the undo history'),
+  }, async ({ preview = true, label, ...spec }) => {
+    let next;
+    const out = await mutate((r) => label || `Scene: ${r.applied.join(', ') || 'no change'}`, (p) => { const r = ops.applyScene(p, spec); next = r.project; return r; });
+    const { objects, loop } = ops.runPhysicsAudit(next);
+    Object.assign(out, { objectPeaks: objects, ...(loop ? { loop } : {}) });
+    if (!preview) return out;
+    try {
+      const d = await picture({ project: next, mode: 'sheet', times: next.markers.length ? next.markers.slice(0, 24).map(m => m.t) : undefined });
+      return { ...out, sheet: d.path, panels: d.panels, _image: d.image };
+    } catch (e) { return { ...out, sheet: `No picture: ${e.message}` }; }   // the scene itself is in place
+  });
+
+  tool(server, 'studio_fit_to_rig', 'Makes a too-fast camera possible in one call: keeps every camera position and aim, softens robo_snap where that is enough, and otherwise moves keys in time (fast stretches borrow time from slow ones; the first and last key of each shot stay). Cuts, notes, markers and objects do not move. Returns every change and whatever still does not fit.', {
+    ...rangeShape,
+    method: z.enum(['auto', 'ease', 'retime']).optional().describe('ease = only soften; retime = only move keys; auto (default) = both'),
+    pin: z.array(z.number()).optional().describe('Key times that must not move, e.g. a top-down that has to land on an impact'),
+  }, async (a) => mutate((r) => `Fitted the camera to the rig (${r.changes.length} keys)`, (p) => ops.fitRig(p, a)));
+
+  // 12. audit ----------------------------------------------------------------
+  tool(server, 'studio_audit', 'Run the full check: rig rotation/speed limits, picture spin when passing over the subject, subject proximity, shot pacing (<0.7s / <2.0s), dialogue pace, loop seam and model duration ceilings. details[] gives every issue with t (PLAYBACK seconds), segment [tA, tB] (times of the camera keys around it), value and limit; objects[] gives the peak speed of everything that moves.', {}, async () => {
+    const { project } = await getLive();
+    const a = ops.runPhysicsAudit(project);
+    const model = [];
+    if (project.duration > 30) model.push(`Timeline ${project.duration}s exceeds Seedance 2.5 max (30s)`);
+    if (project.duration > 45) model.push(`Timeline ${project.duration}s exceeds HappyWan 4.0 max (45s)`);
+    return { ...a, modelLimits: model, pass: a.pass && !model.some(m => m.includes('HappyWan')) };
+  });
+
+  // 13. render ---------------------------------------------------------------
+  tool(server, 'studio_preview', 'Look at one moment right now: a small picture of the live project at playback time t, usually in well under a second. No file is written. Use it after every visual change.', {
+    t: z.number().min(0).describe('PLAYBACK seconds'), width: z.number().int().min(160).max(1280).optional().describe('Pixels (default 640)'),
+    look: z.enum(['hybrid', 'depth', 'greybox', 'sketch']).optional().describe('Only for this picture'),
+  }, async ({ t, width = 640, look }) => {
+    const { project } = await getLive(), r = await picture({ project: look ? { ...project, look } : project, mode: 'preview', t: Math.min(t, project.duration), width });
+    return { ok: true, t, width: r.width, height: r.height, now: ops.activeObjects(project, t), _image: r.image };
+  });
+
+  tool(server, 'studio_render', 'Render the live project. The picture comes back inline and as a file in exports/. modes: still (2K PNG, DOF + adaptive 9–64-sample motion blur), still4k, depth (crisp B&W depth PNG), sheet (storyboard: 12 even steps, or times[], or useMarkers; each panel shows its time, what the objects are doing, and a red border when the camera breaks a rig limit), mp4 (full take or start/end slice; the inline picture is 6 frames from the finished file). Times are PLAYBACK seconds.', {
+    mode: z.enum(['still', 'still4k', 'depth', 'sheet', 'mp4']),
+    t: z.number().optional().describe('Time for still/depth (default 0)'),
+    start: z.number().optional(), end: z.number().optional(),
+    times: z.array(z.number().min(0)).min(1).max(24).optional().describe('sheet only: one panel per time'),
+    useMarkers: z.boolean().optional().describe('sheet only: one panel per timeline marker'),
+    inline: z.boolean().optional().describe('false = only the file path, no picture'),
+    width: z.number().int().optional(), height: z.number().int().optional(),
+  }, async ({ mode, t = 0, start, end, width, height, times, useMarkers, inline = true }, extra) => {
+    if (mode !== 'sheet' && (times || useMarkers)) throw new Error(`times and useMarkers only work with mode sheet (got ${mode})`);
+    if (mode === 'sheet' && (width || height)) throw new Error('width and height have no effect on a sheet');
+    const { project } = await getLive();
+    const ar = ({ '16:9': 16 / 9, '9:16': 9 / 16, '21:9': 21 / 9, '4:5': 4 / 5, '3:2': 3 / 2, '1:1': 1 })[project.aspect] || 16 / 9;
+    let w = width, h = height;
+    if (mode === 'still4k' && !w) { w = ar >= 1 ? 3840 : Math.round(3840 * ar); h = ar >= 1 ? Math.round(3840 / ar) : 3840; }
+    const payload = { project, source: 'mcp', mode: mode === 'still4k' ? 'still' : mode, width: w, height: h,
+      start: mode === 'mp4' ? (start ?? 0) : t, end: mode === 'mp4' ? (end ?? project.duration) : undefined, tag: mode === 'still4k' ? '4k' : undefined };
+    await api('/api/live/activity', { method: 'POST', body: { source: 'mcp', text: `Rendering ${mode.toUpperCase()}…` } });
+    if (mode !== 'mp4') {
+      if (useMarkers && !project.markers.length) throw new Error('useMarkers: the project has no markers (add them with studio_set_markers)');
+      const d = await withRenderProgress(extra, () => picture({ ...payload, times: useMarkers ? project.markers.slice(0, 24).map(m => m.t) : times }, inline));
+      return { ok: true, mode, file: d.path, relative: d.output, bytes: d.bytes, width: d.width, height: d.height, ...(d.panels ? { panels: d.panels } : {}), _image: d.image };
+    }
+    const r = await withRenderProgress(extra, (renderId) => api('/api/render-offline', { method: 'POST', body: { ...payload, renderId, strip: inline }, timeoutMs: 30 * 60 * 1000 }));
+    if (!r.data.ok) throw new Error(r.data.error || 'Render failed');
+    return { ok: true, mode, file: r.data.path, relative: r.data.output, bytes: r.data.bytes, ...(r.data.stripFrames ? { pictureShowsTimes: r.data.stripFrames.map(n => +((payload.start || 0) + n / (project.fps || 24)).toFixed(2)) } : {}), _image: r.data.image };
+  });
+
+  // 14. prompt ---------------------------------------------------------------
+  tool(server, 'studio_compile_prompt', 'Compile the zero-drift prompt from the exact live camera: image (Nano Banana / Seedream / Flux comp at time t), happywan (HappyWan 4.0 ≤45s), or seedance (Seedance 2.5 ≤30s).', {
+    mode: z.enum(['image', 'happywan', 'seedance']),
+    t: z.number().optional(),
+  }, async ({ mode, t = 0 }) => {
+    const { project } = await getLive();
+    const prof = await getProfile();
+    return ops.compilePrompt(project, t, mode, prof);
+  });
+
+  // 15. undo / redo ----------------------------------------------------------
+  tool(server, 'studio_undo', 'Undo the last change to the live project (Claude\'s or the user\'s). steps > 1 undoes several; toRev goes back to exactly how the project was after the call that returned that rev.', {
+    steps: z.number().int().min(1).max(50).optional(),
+    toRev: z.number().int().optional().describe('The rev number an earlier tool call returned'),
+  }, async ({ steps = 1, toRev }) => {
+    await ensureServer();
+    if (toRev !== undefined) {
+      const d = (await api('/api/live/undo', { method: 'POST', body: { source: 'mcp', toRev } })).data;
+      if (!d.ok) throw new Error(d.error);
+      return { ok: true, reverted: d.reverted, rev: d.rev, canUndo: d.canUndo, canRedo: d.canRedo };
+    }
+    const reverted = [];
+    let last = null;
+    for (let i = 0; i < steps; i++) {
+      last = (await api('/api/live/undo', { method: 'POST', body: { source: 'mcp' } })).data;
+      if (!last.ok) break;
+      reverted.push(last.reverted);
+    }
+    return { ok: reverted.length > 0, reverted, rev: last?.rev, canUndo: last?.canUndo, canRedo: last?.canRedo };
+  });
+
+  tool(server, 'studio_redo', 'Redo the last undone change.', {}, async () => {
+    await ensureServer();
+    const r = (await api('/api/live/redo', { method: 'POST', body: { source: 'mcp' } })).data;
+    return { ok: r.ok, restored: r.reverted, rev: r.rev };
+  });
+
+  // Resources ---------------------------------------------------------------
+  server.registerResource('studio-profile', 'framezero://profile', {
+    title: 'FrameZero studio profile', description: 'studio.profile.json — personal defaults, saved moves, prompt rules', mimeType: 'application/json',
+  }, async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await getProfile(), null, 2) }] }));
+
+  server.registerResource('live-project', 'framezero://project/live', {
+    title: 'Live FrameZero project', description: 'The project currently open in the studio (includes manual UI edits)', mimeType: 'application/json',
+  }, async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify((await getLive()).project, null, 2) }] }));
+
+  return server;
+}
+
+// ---------------------------------------------------------------------------
+async function main() {
+  const server = buildServer();
+  await server.connect(new StdioServerTransport());
+  log(`ready (studio ${BASE})`);
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) main().catch((e) => { log('fatal', e); process.exit(1); });
+void fs; void startedChild;
