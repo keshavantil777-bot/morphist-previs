@@ -356,7 +356,7 @@ export class CinemaOpticalPipeline {
    * Renders one optical frame (with optional multi-sample shutter motion blur)
    * into the current WebGL default framebuffer at viewport (0, 0, w, h) — bottom-left origin.
    */
-  renderOpticalFrame(scene, camera, optics, sampleCount, setSceneAtSubTime, tCenter, dtFrame, shutterAngle) {
+  renderOpticalFrame(scene, camera, optics, sampleCount, setSceneAtSubTime, tCenter, dtFrame, shutterAngle, shutterWindow = null) {
     const w = optics.width, h = optics.height;
     this.ensureSize(w, h);
     const r = this.renderer;
@@ -383,7 +383,8 @@ export class CinemaOpticalPipeline {
       this._renderScenePlusDof(scene, camera, this.copyRT);
       finalTex = this.copyRT.texture;
     } else {
-      // Multi-sample physical shutter accumulation across [t - 0.5*shutter, t + 0.5*shutter]
+      // Multi-sample shutter accumulation across the open-shutter interval (default: centred on t). The caller
+      // supplies an interval that stays inside the current shot, so a cut frame is never a double exposure.
       r.setRenderTarget(this.accumRT);
       const prevClear = r.getClearColor(new THREE.Color());
       const prevAlpha = r.getClearAlpha();
@@ -392,11 +393,11 @@ export class CinemaOpticalPipeline {
       r.setClearColor(prevClear, prevAlpha);
 
       const span = dtFrame * shutterFrac;
+      const [wa, wb] = shutterWindow ? shutterWindow(span) : [Math.max(0, tCenter - span / 2), tCenter + span / 2];
       this.accumMat.uniforms.uWeight.value = 1.0 / nSamples;
 
       for (let s = 0; s < nSamples; s++) {
-        const frac = s / (nSamples - 1) - 0.5;
-        setSceneAtSubTime(Math.max(0, tCenter + frac * span));
+        setSceneAtSubTime(wa + (wb - wa) * (s / (nSamples - 1)));
         this._renderScenePlusDof(scene, camera, this.copyRT);
 
         this.accumMat.uniforms.tSrc.value = this.copyRT.texture;

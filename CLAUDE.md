@@ -83,6 +83,9 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   Known gather limitation: a blurred foreground edge stays hard over an in-focus subject.
 - **Silhouette pixels:** MSAA edges mix colours but resolve to one depth. The DOF gather classifies taps by
   `frontRT` (3×3 nearest depth), never raw depth, or subject colour leaks into the blurred background.
+- **Shutter never crosses a cut:** sub-frame times come from `shutterWindow()` (camera_engine.js), which slides the
+  open interval inside the current shot. `/api/render-offline` trickles whitespace after 20 s (then always HTTP 200;
+  check `ok`), because Node fetch drops responses that stay silent for ~5 min.
 - **Focus distances are view-space Z** (along lens axis), not ray length.
 - **Blitting:** the GL canvas only grows; each view renders at viewport (0,0,w,h) bottom-left and is
   copied with source y = `glCanvas.height - h`. Offscreen exports resize the canvas and must read

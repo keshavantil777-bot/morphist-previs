@@ -5,7 +5,7 @@
 > missed the defects listed under "Cycle 5" below. Work also stopped at 04:55 instead of running to 10:00.
 
 ## TL;DR
-- **All tests pass:** `npm test` → test_studio **37/37**, test_mcp **33/33** (real stdio MCP client, real
+- **All tests pass:** `npm test` → test_studio **38/38**, test_mcp **33/33** (real stdio MCP client, real
   headless Chrome, zero console errors).
 - **Live two-way MCP is built.** 24 `studio_*` tools. Claude's edits land in the open browser in ~35 ms
   (median), with an **MCP LIVE** badge, a toast and an activity log. Browser edits flow back to Claude.
@@ -70,6 +70,13 @@ Per-cycle details, bugs and evidence are in `OVERNIGHT_LOG.md`.
    clicks or cancel a pending delete confirmation. This made the suite fail intermittently. After the fix,
    test_studio passed 8 runs in a row.
 6. "Auto-saved" status text was clipped in the top bar.
+
+## Cycle 7 — first full-length (45 s) video export
+1. **Cut frames were double exposures.** Motion blur sampled across hard cuts, so the first frame after a cut mixed
+   both shots. The shutter interval now stays inside its own shot (pixel test added, fails on the old code).
+2. **MCP renders over ~5 minutes would have failed:** Node's fetch dropped a silent response at 306 s. The server now
+   sends a keep-alive; a 45 s 1080p render took 382 s and returned normally (1080 frames, all 6 cuts clean).
+   The in-app MP4 button uses the same endpoint but was not itself tested on a render that long.
 
 ## Cycle 6 — the two open issues, plus what inspecting the UI turned up
 1. **"Dark fringe" on in-focus pills** was pill colour leaking into the blurred background through anti-aliased edge

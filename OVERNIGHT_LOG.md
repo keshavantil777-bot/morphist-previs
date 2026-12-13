@@ -149,3 +149,15 @@ Variations A–E: audit PASS, all sheets inspected.
 | Stability | Timeline | Director UX | MCP | Optics | Physics |
 |---|---|---|---|---|---|
 | 9.2 | 9.3 | 9.1 | 9.4 | 9.3 | 9.2 |
+
+---
+## Cycle 7 — full-length export
+Rendered a 7-shot 45 s take through MCP at 720p (151 s) and 1080p (382 s): 1080 frames each.
+Found + fixed: motion blur sampled across hard cuts (double-exposed cut frames); responses silent for > ~5 min were
+dropped by Node fetch (measured 306 s), so long MCP renders would have failed.
+Tests: test_studio 38/38, test_mcp 33/33. Variations A–E re-rendered, audit PASS, all sheets inspected.
+Not tested: the in-app MP4 button on a render longer than 5 min.
+
+| Stability | Timeline | Director UX | MCP | Optics | Physics |
+|---|---|---|---|---|---|
+| 9.3 | 9.3 | 9.1 | 9.5 | 9.4 | 9.2 |

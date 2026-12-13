@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene } from './presets.js';
-import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, trackedIdAt, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
+import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
@@ -489,7 +489,8 @@ function renderFrame() {
     (tSub) => setSceneAtTime(tSub, true),
     currentT,
     1 / (project.fps || 24),
-    project.shutterAngle
+    project.shutterAngle,
+    (span) => shutterWindow(project, currentT, span)
   );
 
   // Blit WebGL bottom-left (0..rw, 0..rh) into Final 2D canvas with clean black letterbox
@@ -1012,7 +1013,8 @@ function renderOffscreen(t, width, height, opts, consume) {
       (tSub) => setSceneAtTime(tSub, true),
       t,
       1 / (project.fps || 24),
-      project.shutterAngle
+      project.shutterAngle,
+      (span) => shutterWindow(project, t, span)
     );
     return consume(glRenderer.domElement);
   } finally {
@@ -1051,7 +1053,8 @@ function shutterSamplesFor(t, width, height) {
       return inFront && Math.abs(n.x) < 1.3 && Math.abs(n.y) < 1.3 ? [n.x * width / 2, n.y * height / 2] : null;
     });
   };
-  const a = project2D(t - half), m = project2D(t), b = project2D(t + half);
+  const [wa, wb] = shutterWindow(project, t, half * 2);
+  const a = project2D(wa), m = project2D((wa + wb) / 2), b = project2D(wb);
   setSceneAtTime(t, true);
   let px = 0;
   for (let i = 0; i < a.length; i++) if (a[i] && m[i] && b[i]) px = Math.max(px, Math.hypot(m[i][0] - a[i][0], m[i][1] - a[i][1]) + Math.hypot(b[i][0] - m[i][0], b[i][1] - m[i][1]));

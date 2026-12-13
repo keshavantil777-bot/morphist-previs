@@ -374,8 +374,16 @@ const server = http.createServer(async (req, res) => {
     // --- Offline headless render (mp4 | still | depth | sheet) ---
     if (p === '/api/render-offline' && req.method === 'POST') {
       const payload = await readJSON(req);
-      const out = await runRender(payload);
+      // Long takes render for many minutes, but HTTP clients (Node fetch, so MCP: measured 306 s) drop a response that stays silent
+      // for ~5 min. After 20 s, commit to 200 and trickle whitespace (valid before JSON); callers check `ok`.
+      const beat = setInterval(() => {
+        if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.write(' ');
+      }, 20000);
+      let out;
+      try { out = await runRender(payload); } finally { clearInterval(beat); }
       if (out.ok) logActivity(payload.source || 'ui', `Rendered ${out.mode.toUpperCase()} → ${out.output}`);
+      if (res.headersSent) return res.end(JSON.stringify(out));
       return sendJSON(res, out.ok ? 200 : 500, out);
     }
 

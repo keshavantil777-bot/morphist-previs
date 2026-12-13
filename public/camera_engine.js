@@ -136,6 +136,16 @@ function getShotSegment(project, t) {
 // Per-shot rig regions: optional project.rigRegions[{t0,t1,rig,shake?,fpvBank?}] override the global
 // rig / shake / FPV banking inside their window (playback time). Backward compatible: none → global.
 // ============================================================================
+/** Open-shutter interval [a, b] for the frame at t. A frame belongs to ONE shot: near a cut (or the start / end of
+ *  the take) the whole interval slides inside that shot, keeping its length, so blur never mixes two shots. */
+export function shutterWindow(project, t, span) {
+  const cuts = (project.cuts || []).filter(c => c > 0 && c < project.duration);
+  const lo = Math.max(0, ...cuts.filter(c => c <= t + 1e-4));
+  const hi = Math.min(project.duration, ...cuts.filter(c => c > t + 1e-4)) - 2e-4;
+  const a = Math.max(lo, Math.min(t - span / 2, hi - span));
+  return [a, Math.min(a + span, Math.max(hi, a))];
+}
+
 export function rigRegionAt(project, t) {
   const regs = project.rigRegions || [];
   // Regions are half-open [t0, t1), but the take's last instant (and blur sub-frames just past it) still

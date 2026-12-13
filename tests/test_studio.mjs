@@ -123,6 +123,31 @@ try {
     return `leak ${r.leak}/255 over ${r.rows} rows`;
   });
 
+  await rep.step('Optics: motion blur never samples across a hard cut (no double exposure on cut frames)', async () => {
+    const r = await api(async () => {
+      const A = window.FRAMEZERO_API, p = A.getProject();
+      const k = (t, aim, easing = 'hold') => ({ t, pos: [0, 1.5, 6], aim, lens: 50, roll: 0, aperture: 8, focusDist: null, easing });
+      const reds = async (cut, shutterAngle, t) => {
+        // shot 1 looks at a red pill, shot 2 looks the other way: any red in shot 2 (or loss in shot 1) is a leak
+        A.loadProject({ ...p, aspect: '16:9', look: 'hybrid', duration: 4, cuts: [cut], dofEnabled: false, shutterAngle, timeWarps: [], trackedSubject: null, shake: { ...p.shake, enabled: false }, rigRegions: [],
+          objects: [{ id: 'P', kind: 'pill', color: '#c96a5b', size: [2, 4, 2], posStart: [0, 0, 0], posEnd: [0, 0, 0], facingDot: false, rotY: 0 }],
+          keyframes: [k(0, [0, 1.5, 0]), k(cut, [0, 1.5, 12])] });
+        const img = new Image(); img.src = A.renderFrameDataURL(t, 96, 54, true); await img.decode();
+        const c = document.createElement('canvas'); c.width = 96; c.height = 54; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+        const d = x.getImageData(48, 27, 1, 1).data; return d[0] - d[2];
+      };
+      const out = {};
+      for (const sh of [180, 360]) out[sh] = [await reds(2, sh, 47 / 24), await reds(2, sh, 2), await reds(2, sh, 49 / 24), await reds(2.005, sh, 2)];
+      A.loadProject(p);
+      return out;
+    });
+    for (const [sh, [before, at, after, offGrid]] of Object.entries(r)) {
+      assert(at <= 2 && after <= 2, `${sh}°: previous shot ghosts into the first frame(s) of the next (${at}, ${after})`);
+      assert(before > 105 && offGrid > 105, `${sh}°: next shot bleeds into the last frame (${before}, ${offGrid})`);
+    }
+    return JSON.stringify(r);
+  });
+
   await rep.step('All 4 looks render distinct images (hybrid / depth / greybox / sketch)', async () => {
     const stats = {};
     for (const look of ['hybrid', 'depth', 'greybox', 'sketch']) {
