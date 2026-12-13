@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
-import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene, safeName, repairProject, captureMoveFrom, applySavedMoveTo } from './presets.js';
+import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene, safeName, repairProject, captureMoveFrom, applySavedMoveTo, activeCuts, setDuration } from './presets.js';
 import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
@@ -912,7 +912,7 @@ function upsertCameraAtPlayhead(patch = {}, forceNewKey = false) {
       pos: patch.pos || st.pos.map(v => +v.toFixed(3)),
       aim: patch.aim || st.aim.map(v => +v.toFixed(3)),
       lens: patch.lens ?? +st.lens.toFixed(1),
-      roll: patch.roll ?? +st.roll.toFixed(1),
+      roll: patch.roll ?? +st.keyRoll.toFixed(1),
       aperture: patch.aperture ?? +st.aperture.toFixed(1),
       focusDist: patch.focusDist !== undefined ? patch.focusDist : (project.autoFocus ? null : +st.focusDist.toFixed(2)),
       easing: document.getElementById('selEasing').value || 'catmull',
@@ -928,7 +928,7 @@ function upsertCameraAtPlayhead(patch = {}, forceNewKey = false) {
 }
 
 function shotBounds(t) {
-  const cuts = [...(project.cuts || [])].sort((a, b) => a - b);
+  const cuts = activeCuts(project);
   let start = 0, end = project.duration;
   for (const c of cuts) { if (t >= c - 1e-4) start = c; else { end = c; break; } }
   return { start, end };
@@ -1377,7 +1377,14 @@ function syncOpticsUI() {
   document.getElementById('selOverlay').value = project.overlay || 'thirds';
   document.getElementById('selSensor').value = project.sensor || 'full_frame';
   document.getElementById('selRig').value = project.rig || 'gimbal';
-  document.getElementById('selDuration').value = String(project.duration);
+  const durEl = document.getElementById('selDuration'), dur = String(project.duration);
+  if (durEl.value !== dur) {
+    if (![...durEl.options].some(o => o.value === dur)) {   // lengths set by Claude or a file are not all in the list
+      durEl.querySelector('[data-custom]')?.remove();
+      const o = new Option(`${dur}s`, dur); o.dataset.custom = '1'; durEl.prepend(o);
+    }
+    durEl.value = dur;
+  }
   document.getElementById('expEnd').value = String(project.duration);
 
   document.getElementById('sldLens').value = Math.round(st.lens);
@@ -1386,8 +1393,8 @@ function syncOpticsUI() {
   document.getElementById('valAperture').textContent = `f/${st.aperture.toFixed(1)}`;
   document.getElementById('sldFocusDist').value = st.focusDist.toFixed(1);
   document.getElementById('valFocusDist').textContent = `${st.focusDist.toFixed(2)}m`;
-  document.getElementById('sldRoll').value = Math.round(st.roll);
-  document.getElementById('valRoll').textContent = `${Math.round(st.roll)}°`;
+  document.getElementById('sldRoll').value = Math.round(st.keyRoll ?? st.roll);
+  document.getElementById('valRoll').textContent = `${Math.round(st.keyRoll ?? st.roll)}°`;
   document.getElementById('sldFpvBank').value = project.fpvBank || 0;
   document.getElementById('valFpvBank').textContent = `${Math.round((project.fpvBank || 0) * 100)}%`;
 
@@ -1637,10 +1644,10 @@ function initStaticUI() {
   document.getElementById('btnDelKey').addEventListener('click', () => timeline.deleteSelectedKeys());
   document.getElementById('btnAddCut').addEventListener('click', addHardCutAtPlayhead);
   document.getElementById('btnClearCuts').addEventListener('click', () => {
-    const cuts = project.cuts || [];
+    const cuts = activeCuts(project);
     if (!cuts.length) return;
     const nearest = cuts.reduce((b, c) => Math.abs(c - currentT) < Math.abs(b - currentT) ? c : b, cuts[0]);
-    project.cuts = cuts.filter(c => c !== nearest);
+    project.cuts = project.cuts.filter(c => c !== nearest);
     noteAction(`Removed cut @ ${nearest.toFixed(2)}s`);
     renderTimeline(); refreshAudit();
   });
@@ -1649,7 +1656,7 @@ function initStaticUI() {
   document.getElementById('btnAddHoldCam').addEventListener('click', () => addTimeWarp('Hold Camera', 1.0, 0.0, 2.0));
   document.getElementById('selDuration').addEventListener('change', (e) => {
     noteAction(`Timeline duration ${e.target.value}s`);
-    project.duration = +e.target.value;
+    setDuration(project, +e.target.value);
     timeline.fit();
     currentT = clamp(currentT, 0, project.duration);
     document.getElementById('expEnd').value = String(project.duration);
@@ -1868,7 +1875,7 @@ function addTimeWarp(name, storyScale, camScale, len) {
 
 /** [t0, t1] of the shot under the playhead. A playhead exactly on a cut belongs to the NEW shot (that is what it shows). */
 function shotAtPlayhead() {
-  const cuts = [0, ...(project.cuts || []).slice().sort((a, b) => a - b), project.duration];
+  const cuts = [0, ...activeCuts(project), project.duration];
   let i = cuts.length - 2;
   while (i > 0 && currentT < cuts[i] - 1e-3) i--;
   return [cuts[i], cuts[i + 1]];
@@ -1913,7 +1920,7 @@ function renderSavedMovesUI() {
       const [t0, t1] = shotAtPlayhead();
       try { applySavedMoveTo(project, m, t0, t1); } catch (err) { toast(escapeHtml(err.message), 'warn'); return; }
       if (RIGS[m.rig]) {
-        if (!project.cuts.length) project.rig = m.rig;
+        if (!activeCuts(project).length) project.rig = m.rig;
         else project.rigRegions = (project.rigRegions || []).filter(r => r.t1 <= t0 + 1e-3 || r.t0 >= t1 - 1e-3)
           .concat({ id: `rig_${Math.round(t0 * 1000)}`, t0, t1, rig: m.rig }).sort((a, b) => a.t0 - b.t0);
       }
@@ -2185,7 +2192,7 @@ function openProjectDrawer() {
     const c = document.createElement('div');
     c.className = 'proj-card';
     c.innerHTML = `<span class="pname">${st.name}</span><span class="pmeta">${st.meta}</span><span class="pact"><button class="btn btn-xs">Load</button></span>`;
-    c.addEventListener('click', () => { switchToProject(createStarterScene(st.id), `Loaded starter: ${st.name}`); closeProjectDrawer(); });
+    c.addEventListener('click', () => { switchToProject(createStarterScene(st.id), `Loaded starter: ${st.name}`, 'untouched'); closeProjectDrawer(); });
     sl.appendChild(c);
   }
 }
@@ -2217,7 +2224,7 @@ async function refreshProjectList() {
           try { pj = repairProject(await (await fetch(`/api/projects/${encodeURIComponent(it.name)}`)).json()); }
           catch { toast(`Could not open "${escapeHtml(it.name)}": the file is damaged. It was left as it is.`, 'warn'); return; }
           if (safeName(pj.name) !== it.name) pj.name = it.name;   // file copied or renamed by hand: save back to the file that was opened
-          switchToProject(pj, `Opened project "${it.name}"`, true);
+          switchToProject(pj, `Opened project "${it.name}"`, 'disk');
           closeProjectDrawer();
         } else if (act === 'dup') {
           const r = await (await fetch(`/api/projects/${encodeURIComponent(it.name)}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
@@ -2239,14 +2246,15 @@ async function refreshProjectList() {
   }
 }
 
-async function switchToProject(pj, label, fromDisk = false) {
+/** from: 'new' saves by itself soon · 'disk' is already saved · 'untouched' (starter) becomes a file at the first edit or Save */
+async function switchToProject(pj, label, from = 'new') {
   if (!HEADLESS && JSON.stringify(project) !== savedSnap && !(await saveProjectToServer(true))) {   // never lose work when switching
     toast(`"${escapeHtml(project.name)}" could not be saved, so it stays open`, 'warn');
     return;
   }
-  if (!fromDisk) pj.name = await freeName(pj.name);
+  if (from !== 'disk') pj.name = await freeName(pj.name);
   loadProject(pj);
-  if (fromDisk) { savedSnap = lastSnap; setSaveState('saved', 'Saved'); }
+  if (from !== 'new') { savedSnap = lastSnap; setSaveState('saved', from === 'disk' ? 'Saved' : 'Not edited yet'); }
   else { savedSnap = ''; setSaveState('dirty', '● Unsaved'); scheduleAutosave(); }
   pushLive(label);
   toast(escapeHtml(label), 'ok');

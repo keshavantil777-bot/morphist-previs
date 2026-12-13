@@ -121,6 +121,9 @@ never leaks into later shots); story time carries across cuts.
   backward compatible (render.mjs, tests and the MCP bridge depend on it). Servers bind to `127.0.0.1` only.
 - Edit large files with uniqueness-checked replacements (a splice once silently deleted a block of app.js).
 - Keep project JSON schema backward compatible; new fields must be optional with defaults.
+- Change take length only through `setDuration()` (keeps subject speed); read cuts through `activeCuts()` (cuts past a
+  shortened take stay in the JSON). New keys store `keyRoll`, never `roll` (which includes automatic FPV banking).
+- Audit speed / rotation come from `peakMotion()` (48 Hz); `evaluateClocks` caches its integrals per warp set.
 - **Never overwrite a saved project:** starters, new, import, rename and MCP save-as take their name from `/api/free-name`.
   Saves are queued (`saveQueue`). `safeName()` / `repairProject()` in presets.js are the only name and validation rules
   (shared by browser, server, render.mjs, MCP); `repairProject` must leave sound projects unchanged.

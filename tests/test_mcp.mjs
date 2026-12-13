@@ -250,6 +250,7 @@ try {
     const { evaluateCameraAt } = await import('../public/camera_engine.js');
     const still = { ...o.createStarterScene('minimal_void').shake, enabled: false }, slow = [];
     for (const mv of CAMERA_MOVES) {
+      if (mv.id === 'bolt_whip') continue;   // "Whip & Stop": landing dead still on the subject is the move
       const p = { ...o.createStarterScene('minimal_void'), duration: 6, cuts: [], timeWarps: [] };
       p.objects = p.objects.map(x => ({ ...x, posEnd: x.posStart }));   // static subject: world speed = speed relative to it
       const q = o.applyMove(p, { move: mv.id, shot: 1 }).project;

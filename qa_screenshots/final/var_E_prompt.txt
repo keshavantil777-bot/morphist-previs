@@ -26,8 +26,8 @@ Photo references (@Image1, @Image2...) define appearance/identity ONLY — never
   OPTICS: 35mm standard (54° H-FOV), f/1.8, focus 3.40m, eye-level (camera height 1.45m, pitch -4°), ~3.4m from subject.
   FRAMING: opens on medium shot of Hero Runner, dead center; Pursuer left of center (full shot) → ends on medium shot of Hero Runner, dead center.
   ACTION: Orbit reveals the Pursuer gaining.
-[0:12–0:18] Shot 3 (6.0s) — CAMERA: zooms in 25→94mm, travels 4.7m with Hero Runner. Rig: Robotic Arm (Bolt), framing locked on Hero Runner.
-  OPTICS: 25mm→94mm wide (72° H-FOV), f/4.0→f/1.8, focus 5.41m, eye-level (camera height 1.50m, pitch -3°), ~5.4m from subject.
+[0:12–0:18] Shot 3 (6.0s) — CAMERA: zooms in 24→95mm, travels 4.8m with Hero Runner. Rig: Robotic Arm (Bolt), framing locked on Hero Runner.
+  OPTICS: 24mm→95mm wide (74° H-FOV), f/4.0→f/1.8, focus 5.44m, eye-level (camera height 1.50m, pitch -3°), ~5.4m from subject.
   FRAMING: opens on full shot of Hero Runner, dead center → ends on close-up of Hero Runner, dead center.
   ACTION: Crash zoom on Hero: "Not today."
 [0:18–0:24] Shot 4 (6.0s) — CAMERA: dollies in 3.7m toward Hero Runner, travels 8.1m with Hero Runner, zooms in 24→38mm. Rig: Cinema Dolly, framing locked on Hero Runner.

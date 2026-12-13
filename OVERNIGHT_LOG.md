@@ -186,3 +186,17 @@ pixel-identical to cycle 8.
 | Stability | Timeline | Director UX | MCP | Optics | Physics |
 |---|---|---|---|---|---|
 | 9.5 | 9.3 | 9.4 | 9.6 | 9.6 | 9.2 |
+
+---
+## Cycle 10 — physics accuracy, take length, speed
+Earlier physics grades were too generous: the audit under-read short peaks, so "audit PASS" for fast moves was not proof.
+Fixed: 48 Hz peak sampling (audit + move fitter); snap-curve jump; FPV roll pop and double bank; take length keeping
+speeds, cuts and rigs; cached clock solver (camera evaluation 0.42 → 0.02 ms with 4 warps); starter file clutter.
+Variation B failed the stricter audit (9.5 > 8 m/s) and was retimed. The bolt_whip stall check was dropped: it had only
+passed because of the curve jump, and stopping dead is that move's purpose.
+Tests: test_robust 20/20, test_studio 41/41, test_mcp 35/35. Variations A–E: audit PASS; A, B, C, E sheets inspected,
+D pixel-identical to cycle 9.
+
+| Stability | Timeline | Director UX | MCP | Optics | Physics |
+|---|---|---|---|---|---|
+| 9.5 | 9.4 | 9.4 | 9.6 | 9.6 | 9.5 |

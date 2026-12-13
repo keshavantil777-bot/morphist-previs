@@ -4,7 +4,7 @@
 //         SUBJECTS / VFX · BEATS / NOTES
 // Zoom: Ctrl+wheel (or slider) around cursor · Pan: wheel / Shift+wheel / middle-drag · Snap to frames,
 // cuts, keys and edges (toggle). Every mutation goes through host.commit(label) → undo + live sync.
-import { RIGS } from './presets.js';
+import { RIGS, activeCuts } from './presets.js';
 
 const LABEL_W = 118;
 const RULER_H = 22;
@@ -177,7 +177,7 @@ export class Timeline {
     });
 
     // Shot shading
-    const cuts = [0, ...(p.cuts || []).slice().sort((a, b) => a - b), p.duration];
+    const cuts = [0, ...activeCuts(p), p.duration];
     for (let i = 0; i < cuts.length - 1; i++) {
       if (i % 2 === 1) {
         ctx.fillStyle = 'rgba(255,255,255,0.018)';
@@ -197,7 +197,7 @@ export class Timeline {
     this.drawNotes(ctx);
 
     // Cut lines through all tracks
-    for (const c of p.cuts || []) {
+    for (const c of activeCuts(p)) {
       const x = Math.round(this.tToX(c)) + 0.5;
       ctx.strokeStyle = 'rgba(224,82,82,0.55)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, RULER_H); ctx.lineTo(x, y); ctx.stroke();
@@ -315,6 +315,7 @@ export class Timeline {
       this.hits.push({ type: 'shot', idx: i, x0, x1, y0: y, y1: y + h });
     }
     (this.project.cuts || []).forEach((c, idx) => {
+      if (c >= this.project.duration - 0.05) return;   // past a shortened take
       const x = this.tToX(c);
       ctx.fillStyle = this.hover?.type === 'cut' && this.hover.idx === idx ? '#ff8080' : '#e05252';
       roundRect(ctx, x - 3, y + 1, 6, h - 2, 2); ctx.fill();
@@ -720,7 +721,7 @@ export class Timeline {
     }
     if (d.type === 'cut') {
       const cuts = p.cuts.slice().sort((a, b) => a - b);
-      const prevC = d.idx > 0 ? cuts[d.idx - 1] : 0, nextC = d.idx < cuts.length - 1 ? cuts[d.idx + 1] : p.duration;
+      const prevC = d.idx > 0 ? cuts[d.idx - 1] : 0, nextC = Math.min(p.duration, d.idx < cuts.length - 1 ? cuts[d.idx + 1] : p.duration);
       const nt = clamp(this.snapT(t, d.key), prevC + 0.1, nextC - 0.1);
       p.cuts[d.idx] = r3(nt);
       if (d.key) d.key.t = r3(nt);
@@ -880,7 +881,7 @@ export class Timeline {
       return showMenu([
         { label: `Shot ${i + 1}: ${start.toFixed(2)}–${end.toFixed(2)}s`, disabled: true },
         { label: 'Split shot at playhead (C)', action: () => this.host.addCut?.() },
-        ...(i < (p.cuts || []).length ? [{ label: 'Merge with next shot', action: () => { p.cuts.sort((a, b) => a - b).splice(i, 1); this.host.commit('Merged shots'); } }] : []),
+        ...(i < activeCuts(p).length ? [{ label: 'Merge with next shot', action: () => { p.cuts.sort((a, b) => a - b).splice(i, 1); this.host.commit('Merged shots'); } }] : []),
         { label: 'Select all keys in shot', action: () => { this.selKeys = new Set(p.keyframes.filter(k => k.t >= start - 1e-3 && k.t < end - 1e-3 || (end >= p.duration - 1e-3 && k.t >= start - 1e-3))); this.dirty = true; } },
         { label: 'Play shot from start', action: () => { this.host.seek(start); this.host.play?.(); } },
       ], e.clientX, e.clientY);

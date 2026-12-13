@@ -65,7 +65,7 @@ const VARIATIONS = {
   },
   B: {
     title: 'Bolt whip 18mm → 85mm f/1.4',
-    still: 1.3, mp4: [0.6, 2.6],
+    still: 1.45, mp4: [0.6, 2.6],
     async build() {
       await call('studio_new_project', { name: 'qa_B_bolt_whip', starter: 'dialogue_two', duration: 4, aspect: '21:9' });
       await call('studio_set_cuts', { cuts: [] });
@@ -73,14 +73,14 @@ const VARIATIONS = {
         mode: 'replace', keyframes: [
           { t: 0.0, pos: [0.4, 1.6, 4.8], aim: [2.6, 1.45, -1.2], lens: 18, aperture: 5.6, focusDist: null, easing: 'hold' },
           { t: 0.9, pos: [0.4, 1.6, 4.8], aim: [2.6, 1.45, -1.2], lens: 18, aperture: 5.6, focusDist: null, easing: 'robo_snap' },
-          { t: 1.8, pos: [1.9, 1.55, 3.3], aim: [-1.1, 1.52, 0], lens: 85, aperture: 1.4, focusDist: null, easing: 'hold' },
+          { t: 2.1, pos: [1.9, 1.55, 3.3], aim: [-1.1, 1.52, 0], lens: 85, aperture: 1.4, focusDist: null, easing: 'hold' },
           { t: 4.0, pos: [1.9, 1.55, 3.3], aim: [-1.1, 1.52, 0], lens: 85, aperture: 1.4, focusDist: null, easing: 'hold' },
         ],
       });
       await call('studio_set_objects', { trackedSubject: null });
       await call('studio_set_rig_and_shake', { rig: 'robo_arm', shake: { enabled: false } });
       await call('studio_set_optics', { shutterAngle: 180, autoFocus: true });
-      await call('studio_set_notes', { notes: [{ t0: 0, t1: 0.9, text: 'Wide 18mm establishing; beat of stillness.' }, { t0: 0.9, t1: 1.8, text: 'Bolt whip — dead stop on A at 85mm f/1.4.' }, { t0: 1.8, t1: 4, text: 'A: "You came back."' }] });
+      await call('studio_set_notes', { notes: [{ t0: 0, t1: 0.9, text: 'Wide 18mm establishing; beat of stillness.' }, { t0: 0.9, t1: 2.1, text: 'Bolt whip — dead stop on A at 85mm f/1.4.' }, { t0: 2.1, t1: 4, text: 'A: "You came back."' }] });
     },
   },
   C: {

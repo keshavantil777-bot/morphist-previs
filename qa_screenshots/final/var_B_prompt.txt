@@ -18,7 +18,7 @@ Photo references (@Image1, @Image2...) define appearance/identity ONLY — never
 [0:00–0:04] Shot 1 (4.0s) — CAMERA: whip-pans left 62°, zooms in 18→85mm, dollies in 1.8m, trucks right 0.9m. Rig: Robotic Arm (Bolt).
   OPTICS: 18mm→85mm ultra-wide (90° H-FOV), f/5.6→f/1.4, focus 6.39m→4.46m (follow focus on subject), eye-level (camera height 1.60m, pitch -1°), ~6.4m from subject.
   FRAMING: opens on full shot of Character A, left third; Character B left of center (full shot) → ends on close-up of Character A, dead center.
-  ACTION: [0:00–0:00.9] Wide 18mm establishing; beat of stillness. [0:00.9–0:01.8] Bolt whip — dead stop on A at 85mm f/1.4. [0:01.8–0:04] A: "You came back."
+  ACTION: [0:00–0:00.9] Wide 18mm establishing; beat of stillness. [0:00.9–0:02.1] Bolt whip — dead stop on A at 85mm f/1.4. [0:02.1–0:04] A: "You came back."
 
 5. SOUND
 - Natural diegetic location ambience; footsteps and movement synced to the subjects on screen.

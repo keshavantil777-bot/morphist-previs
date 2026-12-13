@@ -1,6 +1,6 @@
 // FrameZero Studio — Pure Camera, 3-Clock Time Warp, Shake & 6-Gate Physics Engine
 
-import { RIGS, SENSORS, ASPECTS, CAMERA_MOVES, buildMoveKeyframes } from './presets.js';
+import { RIGS, SENSORS, ASPECTS, CAMERA_MOVES, buildMoveKeyframes, activeCuts } from './presets.js';
 
 export const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 export const smootherstep = (x) => {
@@ -11,7 +11,8 @@ export const roboSnap = (x) => {
   // Exponential snappy robotic arm curve: whips fast, lands with zero overshoot
   const u = clamp(x, 0, 1);
   if (u === 0 || u === 1) return u;
-  return u < 0.5 ? Math.pow(2, 12 * u - 6) / 2 : (2 - Math.pow(2, -12 * u + 6)) / 2;
+  const v = u < 0.5 ? Math.pow(2, 12 * u - 6) / 2 : (2 - Math.pow(2, -12 * u + 6)) / 2;
+  return (v - 1 / 128) / (1 - 1 / 64);   // the raw curve runs 1/128 → 127/128: without this it jumps 0.8% at both ends
 };
 
 export function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
@@ -37,11 +38,33 @@ export function sensorGate(project) {
 // ============================================================================
 // 3-Clock Time Warp Engine (Playback -> Story Clock & Camera Clock)
 // ============================================================================
+const CLOCK_STEP = 1 / 96;
+let clockCache = { key: '', scaleAt: null, story: [0], cam: [0] };   // running integrals on a fixed grid, extended on demand
+
 export function evaluateClocks(project, t) {
   const warps = project.timeWarps || [];
   if (!warps.length || t <= 0) return { playbackT: Math.max(0, t), storyT: Math.max(0, t), camT: Math.max(0, t), storyScale: 1, camScale: 1 };
 
-  const scaleAt = (tt, key) => {
+  let key = '';
+  for (const w of warps) key += `${w.t0},${w.t1},${w.blend},${w.storyScale},${w.camScale};`;
+  if (key !== clockCache.key) clockCache = { key, scaleAt: makeScaleAt(warps.map(w => ({ ...w }))), story: [0], cam: [0] };
+  const { scaleAt, story, cam } = clockCache;
+  const i = Math.floor(t / CLOCK_STEP), area = (a, b, k) => 0.5 * (scaleAt(a, k) + scaleAt(b, k)) * (b - a);
+  for (let n = story.length; n <= i; n++) {
+    story.push(story[n - 1] + area((n - 1) * CLOCK_STEP, n * CLOCK_STEP, 'storyScale'));
+    cam.push(cam[n - 1] + area((n - 1) * CLOCK_STEP, n * CLOCK_STEP, 'camScale'));
+  }
+  return {
+    playbackT: t,
+    storyT: story[i] + area(i * CLOCK_STEP, t, 'storyScale'),
+    camT: cam[i] + area(i * CLOCK_STEP, t, 'camScale'),
+    storyScale: scaleAt(t, 'storyScale'),
+    camScale: scaleAt(t, 'camScale'),
+  };
+}
+
+function makeScaleAt(warps) {
+  return (tt, key) => {
     let s = 1.0;
     for (const w of warps) {
       const bl = w.blend ?? 0.25;
@@ -59,22 +82,6 @@ export function evaluateClocks(project, t) {
       }
     }
     return Math.max(s, 0.0);
-  };
-
-  const steps = Math.max(12, Math.ceil(t * 48));
-  const dt = t / steps;
-  let storyT = 0, camT = 0;
-  for (let i = 0; i < steps; i++) {
-    const t0 = i * dt, t1 = (i + 1) * dt;
-    storyT += 0.5 * (scaleAt(t0, 'storyScale') + scaleAt(t1, 'storyScale')) * dt;
-    camT   += 0.5 * (scaleAt(t0, 'camScale')   + scaleAt(t1, 'camScale'))   * dt;
-  }
-  return {
-    playbackT: t,
-    storyT,
-    camT,
-    storyScale: scaleAt(t, 'storyScale'),
-    camScale: scaleAt(t, 'camScale'),
   };
 }
 
@@ -119,17 +126,18 @@ function catmullHermite(segKfs, idx, t, getter, dim) {
 
 function getShotSegment(project, t) {
   const cuts = [...(project.cuts || [])].sort((a, b) => a - b);
-  let start = 0, end = project.duration, shotIndex = 0;
+  let start = 0, end = project.duration, shotIndex = 0, last = true;
   for (let i = 0; i < cuts.length; i++) {
     if (t >= cuts[i] - 1e-4) {
       start = cuts[i];
       shotIndex = i + 1;
     } else {
-      end = cuts[i];
+      end = cuts[i];   // may lie past a shortened take: the shot's path then simply stops early
+      last = false;
       break;
     }
   }
-  return { start, end, shotIndex };
+  return { start, end, shotIndex, last };
 }
 
 // ============================================================================
@@ -217,7 +225,7 @@ export function evaluateCameraAt(project, t, includeShake = true) {
   if (!allKfs.length) {
     return {
       pos: [0, 1.5, 5], aim: [0, 1.2, 0], lens: 35, roll: 0, aperture: 2.8,
-      focusDist: 5.0, distToAim: 5.0, shotIndex: 0, clocks, fovV: 37.8, fovH: 54.4, pitchDeg: 0, gateHeight: 20.25,
+      focusDist: 5.0, distToAim: 5.0, shotIndex: 0, clocks, fovV: 37.8, fovH: 54.4, pitchDeg: 0, gateHeight: 20.25, keyRoll: 0,
     };
   }
 
@@ -238,14 +246,22 @@ export function evaluateCameraAt(project, t, includeShake = true) {
   const rigNow = rigAt(project, t);
 
   // FPV automatic turn banking (adds physical banking roll from lateral acceleration)
-  if ((rigNow.fpvBank || 0) > 0.01 && t > 0.05 && t < project.duration - 0.05) {
-    const dt = 0.04;
-    const pPrev = evaluateBase(project, allKfs, seg, tEval - dt).pos;
-    const pNext = evaluateBase(project, allKfs, seg, tEval + dt).pos;
-    const vx0 = (pos[0] - pPrev[0]) / dt, vz0 = (pos[2] - pPrev[2]) / dt;
-    const vx1 = (pNext[0] - pos[0]) / dt, vz1 = (pNext[2] - pos[2]) / dt;
-    const crossY = vx0 * vz1 - vz0 * vx1;
-    roll += clamp(crossY * 2.2 * rigNow.fpvBank, -38, 38);
+  let bank = 0;
+  if ((rigNow.fpvBank || 0) > 0.01) {
+    // Turn rate over a short window that stays inside the keyed path: at the first / last frame of a shot a centred
+    // window would see a camera that "has not moved yet", and the bank would pop in one frame later.
+    const dt = 0.12;
+    const ks = shotKeys(project, allKfs, seg), k0 = ks[0].t, k1 = ks[ks.length - 1].t;
+    if (k1 - k0 > 2 * dt) {
+      const tc = clamp(tEval, k0 + dt, k1 - dt);
+      const at = (tt) => evaluateBase(project, allKfs, seg, tt).pos;
+      const a = at(tc - dt), b = at(tc), c = at(tc + dt);
+      const vx0 = (b[0] - a[0]) / dt, vz0 = (b[2] - a[2]) / dt;
+      const vx1 = (c[0] - b[0]) / dt, vz1 = (c[2] - b[2]) / dt;
+      const crossY = (vx0 * vz1 - vz0 * vx1) * (0.04 / dt);
+      bank = clamp(crossY * 2.2 * rigNow.fpvBank, -38, 38);
+      roll += bank;
+    }
   }
 
   // Non-destructive handheld / camera shake overlay
@@ -270,6 +286,7 @@ export function evaluateCameraAt(project, t, includeShake = true) {
 
   return {
     pos, aim, lens, roll, aperture,
+    keyRoll: roll - bank,   // what a key should store: banking is added on top at evaluation
     focusDist: resolvedFocusDist,
     distToAim,
     fovV, fovH, pitchDeg,
@@ -282,17 +299,16 @@ export function evaluateCameraAt(project, t, includeShake = true) {
 
 // Base keyframed camera (no tracking / banking / shake) at CAMERA-clock time tEval, strictly
 // within one shot segment (hard cuts never interpolate).
+/** Keys of the current shot only. The last shot also takes keys at / past the end of the take. */
+function shotKeys(project, allKfs, seg) {
+  const ks = allKfs.filter(k => k.t >= seg.start - 1e-4 && (seg.last || k.t < seg.end - 1e-4));
+  if (ks.length) return ks;
+  const prev = allKfs.filter(k => k.t <= seg.start + 1e-4);   // a shot without keys holds the nearest previous one
+  return [prev.length ? prev[prev.length - 1] : allKfs[0]];
+}
+
 function evaluateBase(project, allKfs, seg, tEval) {
-  // Isolate keyframes belonging strictly to the current shot segment
-  let segKfs = allKfs.filter(k => k.t >= seg.start - 1e-4 && k.t < seg.end - 1e-4);
-  if (seg.end >= project.duration - 1e-4) {
-    segKfs = allKfs.filter(k => k.t >= seg.start - 1e-4);
-  }
-  if (!segKfs.length) {
-    // Fallback to nearest previous keyframe
-    const prev = allKfs.filter(k => k.t <= seg.start + 1e-4);
-    segKfs = [prev.length ? prev[prev.length - 1] : allKfs[0]];
-  }
+  const segKfs = shotKeys(project, allKfs, seg);
 
   let pos, aim, lens, roll, aperture, focusDist;
   if (segKfs.length === 1 || tEval <= segKfs[0].t) {
@@ -389,7 +405,7 @@ export function runPhysicsAudit(project) {
   const rig = RIGS[project.rig || 'gimbal'] || RIGS.gimbal;
   const fps = project.fps || 24;
   const dur = project.duration || 10;
-  const cuts = [0, ...(project.cuts || []).filter(c => c > 0.05 && c < dur - 0.05).sort((a, b) => a - b), dur];
+  const cuts = [0, ...activeCuts(project), dur];
   const hero = (project.objects || []).find(o => o.id === project.trackedSubject) ||
                (project.objects || []).find(o => o.kind === 'pill');
 
@@ -405,26 +421,19 @@ export function runPhysicsAudit(project) {
     else if (shotDur < 2.0 && cuts.length > 2) issues.push(`Shot ${s + 1} is ${shotDur.toFixed(1)}s (<2.0s Seedance/HappyWan sweet spot)`);
 
     const step = 1 / 12;
-    let prevPos = null, prevFwd = null;
-    let shotMaxRot = 0, shotMaxSpeed = 0;
+    const peak = peakMotion(project, t0, t1, (t, spd, rot) => {
+      const rr = rigAt(project, t).rigDef;
+      const v = rigViolations.get(rr.name) || { rig: rr, rot: 0, spd: 0, dist: Infinity };
+      v.rot = Math.max(v.rot, rot); v.spd = Math.max(v.spd, spd);
+      rigViolations.set(rr.name, v);
+    });
+    const shotMaxRot = peak.rot, shotMaxSpeed = peak.spd;
+    maxRot = Math.max(maxRot, peak.rot); maxSpeed = Math.max(maxSpeed, peak.spd);
     let samples = 0;
     const insideBy = new Map(), blockedBy = new Map();
     const blockedSeq = [];   // blocker name (or null) per sample, to catch a subject covered on the cut frames
     for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
       const st = evaluateCameraAt(project, t, false);
-      const fwd = norm3(sub3(st.aim, st.pos));
-      if (prevPos) {
-        const spd = len3(sub3(st.pos, prevPos)) / step;
-        const rot = Math.acos(clamp(dot3(fwd, prevFwd), -1, 1)) * (180 / Math.PI) / step;
-        if (spd > maxSpeed) maxSpeed = spd;
-        if (rot > maxRot) maxRot = rot;
-        if (spd > shotMaxSpeed) shotMaxSpeed = spd;
-        if (rot > shotMaxRot) shotMaxRot = rot;
-        const rr = rigAt(project, t).rigDef;
-        const v = rigViolations.get(rr.name) || { rig: rr, rot: 0, spd: 0, dist: Infinity };
-        v.rot = Math.max(v.rot, rot); v.spd = Math.max(v.spd, spd);
-        rigViolations.set(rr.name, v);
-      }
       // Proximity gate measures the subject actually being filmed: the tracked subject, otherwise the
       // pill nearest the aim point (so an intentional OTS foreground shoulder is not flagged).
       const tid = trackedIdAt(project, t);
@@ -465,7 +474,6 @@ export function runPhysicsAudit(project) {
         v.dist = Math.min(v.dist, d);
         rigViolations.set(rr.name, v);
       }
-      prevPos = st.pos; prevFwd = fwd;
     }
     const occlusion = [];
     for (const [name, n] of insideBy) {
@@ -521,17 +529,35 @@ function subjectCenterAt(project, obj, t) {
   return [sp[0], sp[1] + (obj.size?.[1] || 1.8) * 0.5, sp[2]];
 }
 
-/** Measures the camera inside [t0, t1] exactly like the audit (12 Hz samples). */
-function measureWindow(project, t0, t1, subject) {
-  const step = 1 / 12;
-  let prevPos = null, prevFwd = null, spd = 0, rot = 0, dist = Infinity, inside = 0, blocked = 0, n = 0, first = null, last = false;
-  for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
+/**
+ * True peak speed (m/s) and rotation (°/s) inside one shot. 48 Hz: a snap move peaks for a few frames only, and 12 Hz
+ * averaged that away (a 90° whip in 0.3 s read 822°/s instead of ~1490). `each(t, speed, rotation)` sees every sample.
+ */
+function peakMotion(project, t0, t1, each = null) {
+  const step = 1 / 48;
+  let prevPos = null, prevFwd = null, spd = 0, rot = 0;
+  for (let t = t0 + 0.005; t < t1 - 0.005; t += step) {
     const st = evaluateCameraAt(project, t, false);
     const fwd = norm3(sub3(st.aim, st.pos));
     if (prevPos) {
-      spd = Math.max(spd, len3(sub3(st.pos, prevPos)) / step);
-      rot = Math.max(rot, Math.acos(clamp(dot3(fwd, prevFwd), -1, 1)) * 180 / Math.PI / step);
+      const s = len3(sub3(st.pos, prevPos)) / step;
+      const c = [fwd[1] * prevFwd[2] - fwd[2] * prevFwd[1], fwd[2] * prevFwd[0] - fwd[0] * prevFwd[2], fwd[0] * prevFwd[1] - fwd[1] * prevFwd[0]];
+      const r = Math.atan2(len3(c), dot3(fwd, prevFwd)) * (180 / Math.PI) / step;   // acos is too coarse for tiny angles
+      spd = Math.max(spd, s); rot = Math.max(rot, r);
+      each?.(t, s, r);
     }
+    prevPos = st.pos; prevFwd = fwd;
+  }
+  return { spd, rot };
+}
+
+/** Measures the camera inside [t0, t1] exactly like the audit. */
+function measureWindow(project, t0, t1, subject) {
+  const step = 1 / 12;
+  const { spd, rot } = peakMotion(project, t0, t1);
+  let dist = Infinity, inside = 0, blocked = 0, n = 0, first = null, last = false;
+  for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
+    const st = evaluateCameraAt(project, t, false);
     n++;
     for (const o of project.objects || []) {
       if (o === subject) continue;
@@ -552,7 +578,6 @@ function measureWindow(project, t0, t1, subject) {
       const hc = [hp[0], hp[1] + (subject.size?.[1] || 1.8) * 0.5, hp[2]];
       dist = Math.min(dist, Math.max(0, len3(sub3(st.pos, hc)) - Math.max(subject.size?.[0] || 0.5, subject.size?.[2] || 0.5) * 0.5));
     }
-    prevPos = st.pos; prevFwd = fwd;
   }
   return { spd, rot, dist, inside, blocked: blocked / Math.max(1, n), ends: (first ? 1 : 0) + (last ? 1 : 0) };   // ends: subject covered on the first / last frame
 }

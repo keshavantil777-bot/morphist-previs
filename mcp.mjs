@@ -226,8 +226,12 @@ export function buildServer() {
   }, async ({ name: wanted, starter = 'minimal_void', duration, aspect, save = true }) => {
     await ensureServer();
     const name = await freeName(wanted);
-    const p = ops.normalizeProject({ ...ops.createStarterScene(starter), name, ...(duration ? { duration } : {}), ...(aspect ? { aspect } : {}) });
-    if (duration) p.keyframes = p.keyframes.filter(k => k.t <= duration);
+    const p = ops.normalizeProject({ ...ops.createStarterScene(starter), name, ...(aspect ? { aspect } : {}) });
+    if (duration) {
+      ops.setDuration(p, duration);   // subjects keep their speed
+      p.keyframes = p.keyframes.filter(k => k.t <= duration);
+      p.cuts = p.cuts.filter(c => c < duration - 0.05);
+    }
     if (!p.keyframes.length) p.keyframes = ops.createStarterScene('minimal_void').keyframes.slice(0, 1);
     const live = await pushLive(p, `New project "${name}" (${starter})`);
     let file = null;
@@ -318,7 +322,7 @@ export function buildServer() {
     add: z.array(z.number()).optional(), remove: z.array(z.number()).optional(),
   }, async (a) => mutate((r) => `Cuts: ${r.cuts.map(c => c.toFixed(2) + 's').join(', ') || 'none'} (${r.shots.length} shots)`, (p) => ops.setCuts(p, a)));
 
-  tool(server, 'studio_set_optics', 'Set framing & optics. Global: aspect, sensor, look (hybrid|depth|greybox|sketch), shutterAngle, dofEnabled, autoFocus, overlay, duration, fps. Per-key over a shot/range (or whole timeline): lens mm, aperture f-stop, focusDist (m, null = auto), roll.', {
+  tool(server, 'studio_set_optics', 'Set framing & optics. Global: aspect, sensor, look (hybrid|depth|greybox|sketch), shutterAngle, dofEnabled, autoFocus, overlay, duration (subjects keep their speed: posEnd moves along), fps. Per-key over a shot/range (or whole timeline): lens mm, aperture f-stop, focusDist (m, null = auto), roll.', {
     ...rangeShape,
     aspect: z.enum(['16:9', '9:16', '21:9', '4:5', '3:2', '1:1']).optional(),
     sensor: z.enum(['full_frame', 'super35', 'medium_format', 'anamorphic_2x']).optional(),

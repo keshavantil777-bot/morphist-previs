@@ -448,6 +448,29 @@ export function createStarterScene(id = 'alley_chase') {
 // ============================================================================
 // Names and project repair (shared by the browser, serve.mjs, render.mjs and mcp.mjs)
 // ============================================================================
+/** Hard cuts inside the take, sorted. Cuts past the end (shortened take) are kept in the project but ignored. */
+export function activeCuts(project) {
+  return (project.cuts || []).filter(c => c > 0.05 && c < project.duration - 0.05).sort((a, b) => a - b);
+}
+
+/**
+ * Change the take's length IN PLACE without changing what is already there: subjects travel posStart → posEnd over the
+ * whole take, so posEnd is moved along to keep every speed, and a rig region that ran to the old end runs to the new one.
+ */
+export function setDuration(project, seconds) {
+  const old = project.duration, next = Number(seconds);
+  if (!(next > 0) || !(old > 0) || next === old) return project;
+  for (const o of project.objects || []) {
+    if (!o.posEnd || !o.posStart || o.posEnd.every((v, i) => v === o.posStart[i])) continue;
+    o.posEnd = o.posEnd.map((v, i) => +(o.posStart[i] + (v - o.posStart[i]) * next / old).toFixed(4));
+  }
+  const regs = project.rigRegions || [];
+  const tail = regs.find(r => Math.abs(r.t1 - old) < 0.05 && !regs.some(q => q !== r && q.t0 >= r.t1 - 0.05));
+  if (tail && next > old) tail.t1 = next;
+  project.duration = next;
+  return project;
+}
+
 /** File-safe name. Letters of every script are kept: "गली" and "रात" must not both become "___". */
 export function safeName(name) {
   const s = [...String(name ?? '').normalize('NFC').trim().replace(/[^\p{L}\p{M}\p{N}\u200c\u200d_-]/gu, '_').replace(/^_+/, '')].slice(0, 64).join('') || 'untitled';
@@ -488,7 +511,7 @@ export function repairProject(p) {
   for (const k of ['cuts', 'timeWarps', 'notes', 'rigRegions', 'objects', 'keyframes']) if (!Array.isArray(p[k])) p[k] = [];
   if (p.markers !== undefined && !Array.isArray(p.markers)) p.markers = [];
   const keep = (k, test) => { if (!p[k].every(test)) p[k] = p[k].filter(test); };
-  keep('cuts', c => Number.isFinite(c) && c > 0 && c < p.duration);
+  keep('cuts', c => Number.isFinite(c) && c > 0);   // cuts past the end stay: a shortened take can be made longer again
   if (p.cuts.some((c, i) => i && c <= p.cuts[i - 1])) p.cuts = [...new Set(p.cuts)].sort((a, b) => a - b);
   const span = (o) => isObj(o) && Number.isFinite(o.t0) && Number.isFinite(o.t1) && o.t1 > o.t0;
   keep('timeWarps', span); keep('notes', span); keep('rigRegions', span);

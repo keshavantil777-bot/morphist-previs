@@ -5,7 +5,9 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { ROOT, startServer, launchBrowser, openStudio, waitFor, makeReporter, assert, sleep } from './harness.mjs';
-import { repairProject, createStarterScene, safeName, captureMoveFrom, applySavedMoveTo } from '../public/presets.js';
+import { repairProject, createStarterScene, safeName, captureMoveFrom, applySavedMoveTo, setDuration } from '../public/presets.js';
+import { evaluateCameraAt, evaluateClocks, runPhysicsAudit, roboSnap, len3, sub3 } from '../public/camera_engine.js';
+import { shotList, setCuts } from '../lib/studio_ops.mjs';
 
 const PORT = Number(process.env.TEST_PORT || 5896);
 const rep = makeReporter('test_robust');
@@ -73,7 +75,7 @@ try {
       for (const [k, v] of Object.entries(JSON.parse(a))) assert(JSON.stringify(b[k]) === JSON.stringify(v), `${id}.${k} changed`);
     }
     const p = repairProject({ duration: '8', keyframes: [{ t: 5, pos: ['1', 2, null] }, { t: 1 }, null, { t: 'x' }], objects: [{ id: 'A', size: [0, 1, 1] }, { id: 'A' }, 3], cuts: [9, 'a', 4, 2] });
-    assert(p.duration === 8 && p.cuts.join() === '2,4' && p.keyframes.map(k => k.t).join() === '1,5', JSON.stringify(p));
+    assert(p.duration === 8 && p.cuts.join() === '2,4,9' && p.keyframes.map(k => k.t).join() === '1,5', JSON.stringify(p));
     assert(new Set(p.objects.map(o => o.id)).size === 2 && p.objects[0].size[0] > 0, 'objects');
     for (const bad of [null, 5, 'x', []]) { let threw = false; try { repairProject(bad); } catch { threw = true; } assert(threw, `accepted ${JSON.stringify(bad)}`); }
   });
@@ -88,6 +90,57 @@ try {
     assert(inShot.length === 4 && inShot[0].t === 8.2 && inShot.at(-1).t === 12, inShot.map(k => k.t).join());
     assert(JSON.stringify(p.keyframes.filter(k => k.t < 8.2)) === before, 'earlier shots changed');
     assert(p.timeWarps.length === 2 && p.timeWarps[1].t0 >= 8.2 && p.timeWarps[1].t1 <= 12, JSON.stringify(p.timeWarps));
+  });
+
+  await rep.step('Changing the take length: existing frames stay identical, nothing is lost', async () => {
+    const p = createStarterScene('alley_chase'), c = structuredClone(p);
+    setDuration(c, 6);
+    for (let t = 0; t < 5.95; t += 1 / 24) {
+      const a = evaluateCameraAt(p, t), b = evaluateCameraAt(c, t);
+      assert(len3(sub3(a.pos, b.pos)) < 1e-6 && len3(sub3(a.aim, b.aim)) < 1e-4, `frame at ${t.toFixed(2)}s changed`);
+    }
+    const saved = repairProject(JSON.parse(JSON.stringify(c)));
+    setDuration(saved, 12);
+    assert(JSON.stringify(saved) === JSON.stringify(p), 'shorten + save + lengthen does not restore the take');
+    setDuration(c, 20);
+    assert(c.rigRegions.at(-1).t1 === 12, 'a cropped-away region must not grow');
+    setDuration(saved, 6);
+    assert(shotList(saved).map(s => s.t1).join() === '4,6', JSON.stringify(shotList(saved)));
+    assert(setCuts(saved, { add: [2] }).project.cuts.join() === '2,4,8.2', 'adding a cut dropped the hidden one');
+    const d = createStarterScene('alley_chase'); setDuration(d, 20);
+    assert(d.rigRegions.at(-1).t1 === 20, 'last rig must cover the added time');
+  });
+
+  await rep.step('Physics audit sees the true peak of a short whip; snap curve has no jump at its ends', async () => {
+    const k = (t, aim, easing) => ({ t, pos: [0, 1.5, 5], aim, lens: 35, aperture: 4, easing });
+    const p = repairProject({ duration: 4, rig: 'robo_arm', keyframes: [k(0, [0, 1.5, 0], 'hold'), k(1, [0, 1.5, 0], 'robo_snap'), k(1.3, [5, 1.5, 5], 'hold'), k(4, [5, 1.5, 5], 'hold')] });
+    const a = runPhysicsAudit(p);
+    assert(a.maxRot > 1100 && !a.pass, `read ${a.maxRot}°/s`);
+    assert(roboSnap(1e-4) < 1e-4 && roboSnap(1 - 1e-4) > 1 - 1e-4 && Math.abs(roboSnap(0.5) - 0.5) < 1e-9, 'snap curve');
+    return `${a.maxRot}°/s`;
+  });
+
+  await rep.step('FPV banking: no roll pop at shot starts / ends, never baked into keys', async () => {
+    const k = (t, a) => ({ t, pos: [Math.cos(a) * 14, 3, Math.sin(a) * 14], aim: [0, 1, 0], lens: 20, aperture: 4, easing: 'catmull' });
+    const p = repairProject({ duration: 6, rig: 'fpv_drone', fpvBank: 0.45, cuts: [3], keyframes: [k(0, 0), k(1, 0.8), k(2, 1.6), k(2.96, 2.4), k(3, 0), k(4, -0.8), k(5, -1.6), k(6, -2.4)] });
+    let worst = 0;
+    const roll = (f) => evaluateCameraAt(p, f / 24, false).roll;
+    for (let f = 0; f < 144; f++) if (f !== 71) worst = Math.max(worst, Math.abs(roll(f + 1) - roll(f)));
+    assert(worst < 1.2 && Math.abs(roll(0)) > 1, `roll steps ${worst.toFixed(1)}° in one frame`);
+    assert(Math.abs(evaluateCameraAt(p, 1.5, false).keyRoll) < 0.01, 'bank would be stored in a new key and applied twice');
+    return `largest step ${worst.toFixed(1)}°`;
+  });
+
+  await rep.step('Clock solver: matches direct integration and stays fast on long takes', async () => {
+    const p = createStarterScene('alley_chase');
+    p.duration = 45; p.timeWarps = [0, 1, 2, 3].map(i => ({ t0: 5 + i * 9, t1: 8 + i * 9, storyScale: 0.1, camScale: 0.5, blend: 0.25 }));
+    const full = evaluateClocks(p, 45).storyT;                  // 33 s at 1× and 12 s at 0.1×, minus the blends (8 × 0.25 s × 0.45)
+    assert(Math.abs(full - (33 + 1.2 - 0.9)) < 0.01, `story clock ${full}`);
+    const t0 = performance.now();
+    for (let i = 0; i < 400; i++) evaluateCameraAt(p, 40 + i / 200);
+    const ms = (performance.now() - t0) / 400;
+    assert(ms < 0.15, `${ms.toFixed(3)} ms per camera evaluation`);
+    return `${ms.toFixed(3)} ms each`;
   });
 
   // ---------------------------------------------------------------- in the browser
@@ -123,6 +176,20 @@ try {
     await waitFor(() => files().includes('alley_chase_hybrid_4.json'), { label: 'new file' });
     safe();
     return files().join(', ');
+  });
+
+  await rep.step('An untouched starter leaves no file; the first edit saves it', async () => {
+    const before = files().join();
+    for (const i of [2, 3]) {
+      await page.evaluate((n) => { document.getElementById('btnProjects').click(); document.querySelectorAll('#starterList .proj-card')[n - 1].click(); }, i);
+      await sleep(2900);
+    }
+    assert(files().join() === before, `browsing starters left files: ${files()}`);
+    await page.evaluate(() => { const el = document.getElementById('selDuration'); el.value = '8'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    const n = (await proj()).name;
+    await waitFor(() => files().includes(`${n}.json`), { label: 'autosave after the first edit' });
+    await page.evaluate(() => { const p = window.FRAMEZERO_API.getProject(); p.duration = 7.5; window.FRAMEZERO_API.loadProject(p); });
+    assert(await page.$eval('#selDuration', el => el.value === '7.5' && el.selectedOptions[0].textContent === '7.5s'), 'unlisted length shown blank');
   });
 
   await rep.step('Renaming: no half-typed files, taken names step aside, Ctrl+S inside the field saves', async () => {

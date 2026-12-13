@@ -5,7 +5,7 @@
 > missed the defects listed under "Cycle 5" below. Work also stopped at 04:55 instead of running to 10:00.
 
 ## TL;DR
-- **All tests pass:** `npm test` → test_robust **15/15**, test_studio **41/41**, test_mcp **35/35** (real stdio MCP client, real
+- **All tests pass:** `npm test` → test_robust **20/20**, test_studio **41/41**, test_mcp **35/35** (real stdio MCP client, real
   headless Chrome, zero console errors).
 - **Live two-way MCP is built.** 24 `studio_*` tools. Claude's edits land in the open browser in ~35 ms
   (median), with an **MCP LIVE** badge, a toast and an activity log. Browser edits flow back to Claude.
@@ -70,6 +70,18 @@ Per-cycle details, bugs and evidence are in `OVERNIGHT_LOG.md`.
    clicks or cancel a pending delete confirmation. This made the suite fail intermittently. After the fix,
    test_studio passed 8 runs in a row.
 6. "Auto-saved" status text was clipped in the top bar.
+
+## Cycle 10 — physics accuracy, take length, speed
+1. **The physics audit missed fast peaks.** It averaged over 83 ms: a 90° whip in 0.3 s read 822°/s, now 1186°/s
+   (instantaneous peak about 1500). Moves that passed before can now fail. Variation B did (9.5 m/s on an 8 m/s arm), so
+   its whip now takes 1.2 s instead of 0.9 s.
+2. **The robotic-arm curve jumped 0.8% at its start and end** (about 4 cm on a crash zoom). It is smooth now.
+3. **FPV shots popped about 3° in roll** on the first and last frame of each shot, and adding a key inside a banked turn
+   applied the bank twice. Both fixed.
+4. **Changing the take length changed subject speed**, so subjects drifted out of frame, and shortening lost later cuts
+   after a reload. Frames now stay identical, and lengthening again restores the take exactly.
+5. **Long takes respond faster:** the clock solver re-integrated from 0 on every call; it now keeps a running table.
+6. Browsing starters no longer leaves files; a starter is saved at its first edit. Unlisted lengths are shown, not blank.
 
 ## Cycle 9 — protecting saved work, odd input
 1. **Saved projects could be silently overwritten.** Loading a starter, creating a project, importing or renaming onto
