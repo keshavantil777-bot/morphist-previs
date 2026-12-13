@@ -28,6 +28,18 @@ export const BASIC_PALETTE = [
   { name: 'Dusty Cyan',       hex: '#4aa3b5' },
 ];
 
+/** Name + colour for a newly added pill: the first palette colour no other pill uses, because colour is the only
+ *  thing that tells an AI model which placeholder maps to which reference image. */
+export function nextPillIdentity(objects = []) {
+  const pills = objects.filter(o => o.kind === 'pill');
+  const used = new Set(pills.map(o => String(o.color || '').toLowerCase()));
+  const free = BASIC_PALETTE.find(c => !used.has(c.hex.toLowerCase()));
+  const names = new Set(pills.map(o => o.name));
+  let name = 'Hero Pill';
+  for (let n = 2; names.has(name); n++) name = `Hero Pill ${n}`;
+  return { name, color: (free || BASIC_PALETTE[pills.length % BASIC_PALETTE.length]).hex };
+}
+
 export const RIGS = {
   gimbal: {
     name: 'Gimbal',

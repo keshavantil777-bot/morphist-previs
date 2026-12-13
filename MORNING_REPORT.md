@@ -5,13 +5,13 @@
 > missed the defects listed under "Cycle 5" below. Work also stopped at 04:55 instead of running to 10:00.
 
 ## TL;DR
-- **All tests pass:** `npm test` → test_studio **35/35**, test_mcp **32/32** (real stdio MCP client, real
+- **All tests pass:** `npm test` → test_studio **37/37**, test_mcp **33/33** (real stdio MCP client, real
   headless Chrome, zero console errors).
 - **Live two-way MCP is built.** 24 `studio_*` tools. Claude's edits land in the open browser in ~35 ms
   (median), with an **MCP LIVE** badge, a toast and an activity log. Browser edits flow back to Claude.
 - **All stress variations A–E pass the physics audit**, rendered through MCP as stills, depth maps, sheets
   and H.264 MP4s.
-- Self-assigned scores are in the scorecard below. Director UX is 8.9, just under the 9.0 target.
+- Self-assigned scores are in the scorecard below.
 - 100 % offline: Three.js r170 is vendored. Servers bind to 127.0.0.1 only. Projects are plain JSON. No
   frameworks or bundlers.
 
@@ -36,7 +36,8 @@ npm run qa -- qa_screenshots/my_run
 | 1 | 9.2 | 8.6 | 8.4 | 9.4 | 9.0 | 8.2 |
 | 2 | 9.3 | 8.8 | 8.8 | 9.5 | 9.1 | 9.2 |
 | 3–4 (graded without opening all renders — too generous) | 9.4 | 9.2 | 9.1 | 9.5 | 9.1 | 9.4 |
-| **5 (all sheets, stills, clips inspected)** | **9.1** | **9.1** | **8.9** | **9.4** | **9.0** | **9.0** |
+| **5 (all sheets, stills, clips inspected)** | 9.1 | 9.1 | 8.9 | 9.4 | 9.0 | 9.0 |
+| **6 (all sheets + 6 UI screens inspected)** | **9.2** | **9.3** | **9.1** | **9.4** | **9.3** | **9.2** |
 
 Per-cycle details, bugs and evidence are in `OVERNIGHT_LOG.md`.
 
@@ -69,6 +70,16 @@ Per-cycle details, bugs and evidence are in `OVERNIGHT_LOG.md`.
    clicks or cancel a pending delete confirmation. This made the suite fail intermittently. After the fix,
    test_studio passed 8 runs in a row.
 6. "Auto-saved" status text was clipped in the top bar.
+
+## Cycle 6 — the two open issues, plus what inspecting the UI turned up
+1. **"Dark fringe" on in-focus pills** was pill colour leaking into the blurred background through anti-aliased edge
+   pixels. A front-depth pre-pass fixes it (leak 29/255 → 0, pixel test added).
+2. **"Hero walks in front of the Rival" (C) was a misdiagnosis.** On a project's very last instant the per-shot rig and
+   tracking switched off, so the camera snapped to the global subject for one frame. Fixed in the engine.
+3. The audit now also flags a subject that is covered at the start or end of a shot, and the move fitter avoids it.
+4. Newly added pills (UI and MCP) get a colour and name not already in use; prompts warn if two subjects share a colour.
+5. Undoing in your own tab was announced as "Other tab: Undo…".
+6. Timeline text no longer collides: marker names vs ruler times, speed-ramp labels, subject names.
 
 ## Upgrades shipped
 - **Pro NLE timeline:**
@@ -119,8 +130,6 @@ from the studio's Export tab or with `studio_render`.
 ## Known limitations / honest notes
 - The server I started at 04:55 later exited with code 4. It printed no error and nothing in the code exits with 4;
   the cause is unknown. It may have been ended from outside. If the page stops responding, run `npm start` again.
-- C: in the last frame the Hero walks in front of the Rival. The audit only flags a subject hidden for ≥ 30 % of a shot.
-- In-focus pills can show a faint dark fringe against black (visible in E, frame 5).
 - Fast shots take longer to export because of the extra blur samples.
 - DOF is a gather blur. A blurred foreground edge stays hard over an in-focus subject (documented in
   CLAUDE.md).

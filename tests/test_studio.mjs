@@ -471,6 +471,25 @@ try {
     return (await state()).saveState;
   });
 
+  await rep.step('Own undo is not reported as "Other tab"; added pills get distinct colours + names', async () => {
+    const n0 = (await proj()).objects.length;
+    await api(() => { document.getElementById('toasts').innerHTML = ''; document.querySelector('[data-add="pill"]').click(); });
+    await waitFor(async () => (await proj()).objects.length === n0 + 1, { label: 'pill 1' });
+    await sleep(30);
+    await api(() => document.querySelector('[data-add="pill"]').click());
+    const pills = (await proj()).objects.filter(o => o.kind === 'pill');
+    const last2 = pills.slice(-2), cols = pills.map(o => o.color.toLowerCase());
+    assert(last2[0].color !== last2[1].color && last2[0].name !== last2[1].name, 'new pills identical: ' + JSON.stringify(last2.map(o => [o.name, o.color])));
+    assert(cols.indexOf(last2[1].color.toLowerCase()) === cols.length - 1, 'new pill reuses a colour already in the scene');
+    await sleep(1600);
+    await undo(); await sleep(400);
+    const txt = await page.$eval('#toasts', el => el.textContent);
+    assert(/Undo/.test(txt) && !/Other tab/.test(txt), 'toasts: ' + txt);
+    assert((await proj()).objects.length < n0 + 2, 'undo did not apply');
+    while ((await proj()).objects.length > n0) { await undo(); await sleep(250); }
+    return last2.map(o => o.name + ' ' + o.color).join(' / ');
+  });
+
   await rep.step('Project Manager: new, duplicate, delete-to-trash, open', async () => {
     await key('KeyP');
     await page.waitForSelector('#projectDrawer .proj-card');

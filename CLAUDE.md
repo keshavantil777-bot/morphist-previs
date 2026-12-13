@@ -81,6 +81,8 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
 - **DOF:** CoC → blur *radius* (diameter/2); max blur = 2 % of frame height so preview, 2K and 4K
   match. Front samples only contribute if their own CoC reaches the pixel (no sharp-subject halos).
   Known gather limitation: a blurred foreground edge stays hard over an in-focus subject.
+- **Silhouette pixels:** MSAA edges mix colours but resolve to one depth. The DOF gather classifies taps by
+  `frontRT` (3×3 nearest depth), never raw depth, or subject colour leaks into the blurred background.
 - **Focus distances are view-space Z** (along lens axis), not ray length.
 - **Blitting:** the GL canvas only grows; each view renders at viewport (0,0,w,h) bottom-left and is
   copied with source y = `glCanvas.height - h`. Offscreen exports resize the canvas and must read

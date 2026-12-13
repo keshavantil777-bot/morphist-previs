@@ -182,7 +182,7 @@ function stepHistory(dir, source, clientId) {
   live.updatedAt = Date.now();
   live.lastPush = { source: '', label: '', clientId: '', at: 0 };
   persistLiveSoon();
-  broadcast('project', { rev: live.rev, project: live.project, source, label: live.label, clientId: '', ...liveSummary() });
+  broadcast('project', { rev: live.rev, project: live.project, source, label: live.label, clientId, history: true, ...liveSummary() });
   logActivity(source, live.label);
   return entry;
 }

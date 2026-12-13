@@ -265,6 +265,9 @@ export class Timeline {
     const minor = steps.slice().reverse().find(s => s * pps <= major * pps / 4 && s * pps >= 6) || major;
     const t0 = Math.floor(this.viewStart / minor) * minor;
     const t1 = this.viewStart + this.laneW() / pps;
+    // ruler times that would collide with a marker flag / name are skipped (the marker wins)
+    ctx.font = '700 9px Inter, Segoe UI, sans-serif';
+    const taken = (p.markers || []).map(m => { const x = this.tToX(m.t); return [x - 7, x + (m.label ? ctx.measureText(m.label).width + 14 : 7)]; });
     ctx.font = '9px Consolas, monospace'; ctx.textBaseline = 'top';
     for (let t = t0; t <= Math.min(t1, p.duration) + 1e-6; t += minor) {
       const x = Math.round(this.tToX(t)) + 0.5;
@@ -274,7 +277,8 @@ export class Timeline {
       if (isMajor) {
         ctx.fillStyle = '#8b92a6';
         const label = major < 1 ? `${t.toFixed(2)}s` : `${Math.round(t)}s`;
-        ctx.fillText(label, x + 3, 3);
+        const lx1 = x + 3 + ctx.measureText(label).width;
+        if (!taken.some(([a, b]) => lx1 > a && x + 3 < b)) ctx.fillText(label, x + 3, 3);
       }
     }
     // frame ticks when zoomed far in
@@ -412,6 +416,7 @@ export class Timeline {
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.beginPath(); ctx.moveTo(LABEL_W, sY(1)); ctx.lineTo(this.tToX(this.project.duration), sY(1)); ctx.stroke();
     this.hits.push({ type: 'speedLane', x0: LABEL_W, x1: 1e6, y0: y, y1: y + h, z: 0 });
+    const warpLabels = [];
     (this.project.timeWarps || []).forEach((w, idx) => {
       const x0 = this.tToX(w.t0), x1 = this.tToX(w.t1);
       const bl = (w.blend ?? 0.25) * this.pps();
@@ -423,12 +428,7 @@ export class Timeline {
       // handles
       ctx.fillStyle = '#c4b5fd';
       ctx.fillRect(x0, y + 2, 3, h - 4); ctx.fillRect(x1 - 3, y + 2, 3, h - 4);
-      if (x1 - x0 > 50) {
-        ctx.font = '600 9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'top'; ctx.fillStyle = '#ede5ff';
-        ctx.fillText(w.name, x0 + 7, y + 4);
-        ctx.font = '9px Consolas, monospace'; ctx.fillStyle = '#c9b8ff';
-        ctx.fillText(`story ${w.storyScale}× · cam ${w.camScale}×`, x0 + 7, y + 15);
-      }
+      if (x1 - x0 > 50) warpLabels.push([w, x0, x1]);
       this.hits.push({ type: 'warp', idx, ref: w, x0, x1, y0: y, y1: y + h, z: 2 });
       this.hits.push({ type: 'warpEdgeL', idx, ref: w, x0: x0 - 4, x1: x0 + 5, y0: y, y1: y + h, z: 3 });
       this.hits.push({ type: 'warpEdgeR', idx, ref: w, x0: x1 - 5, x1: x1 + 4, y0: y, y1: y + h, z: 3 });
@@ -440,6 +440,18 @@ export class Timeline {
     };
     line(c.cam, 'rgba(96,165,250,0.85)');
     line(c.story, 'rgba(251,146,60,0.95)');
+    // text goes on top of the curves, on an opaque plate, so no line runs through it
+    for (const [w, x0, x1] of warpLabels) {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y, x1 - x0, h); ctx.clip(); ctx.textBaseline = 'top';
+      ctx.font = '600 9px Inter, Segoe UI, sans-serif';
+      const nameW = ctx.measureText(w.name).width, txt = `story ${w.storyScale}× · cam ${w.camScale}×`;
+      ctx.font = '9px Consolas, monospace';
+      const tw = ctx.measureText(txt).width, oneLine = x1 - x0 > nameW + tw + 26;
+      ctx.fillStyle = '#33265c'; ctx.fillRect(x0 + 5, y + 3, (oneLine ? nameW + tw + 14 : Math.max(nameW, tw) + 5), oneLine ? 12 : 23);
+      ctx.fillStyle = '#c9b8ff'; ctx.fillText(txt, oneLine ? x0 + nameW + 15 : x0 + 7, oneLine ? y + 5 : y + 15);
+      ctx.font = '600 9px Inter, Segoe UI, sans-serif'; ctx.fillStyle = '#ede5ff'; ctx.fillText(w.name, x0 + 7, y + 4);
+      ctx.restore();
+    }
     // legend + scale (right edge of the visible lane) so the two curves read without a manual
     const xr = this.canvas.clientWidth - 8;
     ctx.font = '600 9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
@@ -463,17 +475,25 @@ export class Timeline {
     this.hits.push({ type: 'subjectsLane', x0: LABEL_W, x1: 1e6, y0: y, y1: y + h, z: 0 });
     const movers = p.objects.filter(o => o.kind !== 'cue' && o.posEnd && o.posStart && o.posEnd.some((v, i) => Math.abs(v - o.posStart[i]) > 1e-3));
     const laneH = Math.max(4, Math.min(7, (h - 14) / Math.max(1, movers.length)));
+    const laneNames = [];
     movers.forEach((o, i) => {
       const yy = y + h - 4 - (i + 1) * laneH;
       const x0 = this.tToX(0), x1 = this.tToX(p.duration);
       ctx.fillStyle = (o.kind === 'pill' ? o.color : '#8b92a6') + 'aa';
       ctx.fillRect(x0, yy, x1 - x0, laneH - 1.5);
-      if (i === 0 || laneH >= 6) {
-        ctx.font = '8px Consolas, monospace'; ctx.textBaseline = 'top'; ctx.fillStyle = '#e8ecf6';
-        ctx.fillText(`${o.name} ⟶`, x0 + 4, yy - 0.5);
-      }
+      laneNames.push([o.name, yy + (laneH - 1.5) / 2, x0]);
       this.hits.push({ type: 'mover', id: o.id, x0, x1, y0: yy, y1: yy + laneH, z: 1 });
     });
+    // names staggered left→right on plates so thin lanes never overprint each other
+    ctx.font = '600 8px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
+    let nx = null;
+    for (const [name, cy, x0] of laneNames) {
+      if (nx === null) nx = x0 + 6;
+      const tw = ctx.measureText(name).width;
+      ctx.fillStyle = '#12151d'; ctx.fillRect(nx - 3, cy - 5, tw + 6, 10);
+      ctx.fillStyle = '#e8ecf6'; ctx.fillText(name, nx, cy + 0.5);
+      nx += tw + 14;
+    }
     p.objects.filter(o => o.kind === 'cue').forEach((o) => {
       const t0 = o.cueStart ?? 0, t1 = o.cueEnd ?? t0 + 0.3;
       const x0 = this.tToX(t0), x1 = Math.max(x0 + 5, this.tToX(t1));

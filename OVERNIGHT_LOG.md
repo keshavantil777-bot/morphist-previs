@@ -135,3 +135,17 @@ Open: C ends with Hero crossing in front of Rival; faint dark fringe on in-focus
 | Stability | Timeline | Director UX | MCP | Optics | Physics |
 |---|---|---|---|---|---|
 | 9.1 | 9.1 | 8.9 | 9.4 | 9.0 | 9.0 |
+
+---
+## Cycle 6 — 12:36–12:50 IST · open issues + UI inspection
+Fixed: silhouette colour leak in DOF (MSAA edge pixels carry the background's depth; new 3x3 front-depth pre-pass);
+final-frame rig/tracking snap (regions are half-open, so t = duration matched none) — cycle 5 had wrongly logged this as
+the Hero crossing in front of the Rival; audit + fitter catch a subject covered at a shot's start/end; distinct colour and
+name for new pills + same-colour warning in prompts; own undo shown as "Other tab"; marker / speed / subject label
+collisions; "1 NOTE / 2 NOTES".
+Tests: test_studio 37/37, test_mcp 33/33 (new: pixel leak, pill identity + undo toast, final frame + covered ending).
+Variations A–E: audit PASS, all sheets inspected.
+
+| Stability | Timeline | Director UX | MCP | Optics | Physics |
+|---|---|---|---|---|---|
+| 9.2 | 9.3 | 9.1 | 9.4 | 9.3 | 9.2 |

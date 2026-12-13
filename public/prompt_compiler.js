@@ -171,6 +171,9 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
   pills.forEach((p, idx) => {
     mappingLines.push(`- The ${colorLabel(p.color)} basic-colored capsule ("${p.name}"${p.facingDot !== false ? ', white dot = face/front direction' : ''}) is @Image${idx + 1} — one complete, real subject. No capsule/pill ever appears in the final output.`);
   });
+  const byColor = new Map();
+  pills.forEach(p => { const c = String(p.color || '').toLowerCase(); byColor.set(c, [...(byColor.get(c) || []), p.name]); });
+  for (const [c, names] of byColor) if (names.length > 1) mappingLines.push(`!! WARNING: ${names.join(' and ')} share the same color (${c}) — give each subject its own color in FrameZero, or the model cannot tell them apart.`);
   const hasCones = props.some(p => p.kind === 'cone');
   const hasPillars = props.some(p => p.kind === 'pillar');
   const hasVehicles = props.some(p => p.kind === 'vehicle');

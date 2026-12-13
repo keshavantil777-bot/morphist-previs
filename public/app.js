@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
-import { SENSORS, ASPECTS, BASIC_PALETTE, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene } from './presets.js';
+import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene } from './presets.js';
 import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, trackedIdAt, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
@@ -1250,7 +1250,7 @@ function refreshAudit() {
   const a = runPhysicsAudit(project);
   const badge = document.getElementById('auditBadge');
   badge.className = 'audit-badge ' + (a.pass ? 'pass' : 'warn');
-  badge.textContent = a.pass ? `PHYSICS PASS (${a.maxRot}°/s)` : `AUDIT: ${a.issues.length} NOTE`;
+  badge.textContent = a.pass ? `PHYSICS PASS (${a.maxRot}°/s)` : `AUDIT: ${a.issues.length} NOTE${a.issues.length === 1 ? '' : 'S'}`;
   badge.title = a.pass
     ? `Max rot ${a.maxRot}°/s · Max speed ${a.maxSpeed}m/s · Min dist ${a.minDist ?? '-'}m`
     : a.issues.join('\n');
@@ -1445,6 +1445,7 @@ function initStaticUI() {
         vehicle: { name: 'Vehicle',    size: [1.85, 1.45, 4.3],color: '#888888', posStart: [2.5, 0, -2], posEnd: [2.5, 0, -8] },
         cue:     { name: 'VFX Flash',  size: [0.65, 0.65, 0.65], color: '#f5a623', posStart: [0, 1.5, -2], posEnd: [0, 1.5, -2], cueStart: +currentT.toFixed(2), cueEnd: +(currentT + 0.3).toFixed(2) },
       }[kind];
+      if (kind === 'pill') Object.assign(defaults, nextPillIdentity(project.objects));
       project.objects.push({ id, kind, rotY: 0, ...defaults });
       selectedObjId = id;
       rebuildWorldMeshes();
@@ -1925,8 +1926,12 @@ function connectLive() {
     const d = JSON.parse(e.data);
     setLiveStatus(true, d);
     liveRev = Math.max(liveRev, d.rev);
-    if (d.clientId === CLIENT_ID) { syncedSnap = JSON.stringify(d.project); return; } // our own echo
     const snap = JSON.stringify(d.project);
+    if (d.clientId === CLIENT_ID) {                        // our own echo
+      // our own undo / redo: the server decided the new state, so adopt it (silently — liveHistory toasts)
+      if (d.history && snap !== lastSnap) applyRemoteProject(d.project, d, false);
+      syncedSnap = snap; return;
+    }
     if (snap === lastSnap) { syncedSnap = snap; return; }
     applyRemoteProject(d.project, d, true);
   });
