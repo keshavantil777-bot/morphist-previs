@@ -229,6 +229,43 @@ try {
     }, { timeout: 4000, label: 'browser undo' });
   });
 
+  await rep.step('Built-in moves never stop dead at an interior key', async () => {
+    const o = await import('../lib/studio_ops.mjs');
+    const { CAMERA_MOVES } = await import('../public/presets.js');
+    const { evaluateCameraAt } = await import('../public/camera_engine.js');
+    const still = { ...o.createStarterScene('minimal_void').shake, enabled: false }, slow = [];
+    for (const mv of CAMERA_MOVES) {
+      const p = { ...o.createStarterScene('minimal_void'), duration: 6, cuts: [], timeWarps: [] };
+      p.objects = p.objects.map(x => ({ ...x, posEnd: x.posStart }));   // static subject: world speed = speed relative to it
+      const q = o.applyMove(p, { move: mv.id, shot: 1 }).project;
+      q.shake = still; q.rigRegions = (q.rigRegions || []).map(r => ({ ...r, shake: still }));
+      const sp = (t) => { const a = evaluateCameraAt(q, t - 0.02, false).pos, b = evaluateCameraAt(q, t + 0.02, false).pos; return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 0.04; };
+      let sum = 0, n = 0; for (let t = 0.1; t < 5.9; t += 0.05) { sum += sp(t); n++; }
+      for (const k of q.keyframes) if (k.t > 0.1 && k.t < 5.9 && sp(k.t) < 0.1 * sum / n) slow.push(mv.id + '@' + k.t);
+    }
+    assert(!slow.length, 'camera stalls mid-move: ' + slow.join(', '));
+    return CAMERA_MOVES.length + ' moves';
+  });
+
+  await rep.step('Prompt verbs: whip ≠ orbit, barrel roll kept, pace from path length, all beats kept', async () => {
+    const { compilePrompt, createStarterScene } = await import('../lib/studio_ops.mjs');
+    const { fmtTC } = await import('../public/prompt_compiler.js');
+    const base = { ...createStarterScene('dialogue_two'), cuts: [], timeWarps: [], rigRegions: [], trackedSubject: null, duration: 4, rig: 'robo_arm' };
+    const key = (t, pos, aim, x = {}) => ({ t, pos, aim, lens: 35, aperture: 2.8, focusDist: null, easing: 'linear', roll: 0, ...x });
+    const cam = (p) => compilePrompt(p, 0, 'seedance', null).split('\n').filter(l => /CAMERA:/.test(l)).join('\n');
+    const whip = { ...base, notes: [{ t0: 0, t1: 1.5, text: 'First beat.' }, { t0: 1.5, t1: 4, text: 'A: "You came back."' }],
+      keyframes: [key(0, [0, 1.6, 5], [4, 1.5, 0], { easing: 'hold' }), key(1, [0, 1.6, 5], [4, 1.5, 0]), key(1.5, [0, 1.6, 5], [-4, 1.5, 0]), key(4, [0, 1.6, 5], [-4, 1.5, 0])] };
+    assert(/whip-pans left/.test(cam(whip)) && !/orbits/.test(cam(whip)), 'whip pan: ' + cam(whip));
+    assert(/First beat\./.test(compilePrompt(whip, 0, 'seedance', null)) && /You came back/.test(compilePrompt(whip, 0, 'seedance', null)), 'later beat dropped');
+    const roll = { ...base, keyframes: [key(0, [0, 12, 20], [0, 1, 0]), key(4, [0, 1.5, 4], [0, 1, 0], { roll: 360, lens: 50 })] };
+    assert(/barrel roll/.test(cam(roll)), 'barrel roll dropped: ' + cam(roll));
+    const A = base.objects.find(o => o.kind === 'pill'), c = A.posStart;
+    const orb = { ...base, trackedSubject: A.id, keyframes: Array.from({ length: 9 }, (_, i) => { const a = i / 8 * Math.PI; return key(i / 2, [c[0] + 4 * Math.sin(a), 1.5, c[2] + 4 * Math.cos(a)], [c[0], 1.2, c[2]]); }) };
+    assert(/orbits 1[78]\d° counter-clockwise/.test(cam(orb)) && !/slow/.test(cam(orb)), 'orbit: ' + cam(orb));
+    assert(fmtTC(59.97) === '1:00' && fmtTC(8.2) === '0:08.2', 'timecode rounding ' + fmtTC(59.97));
+    return cam(whip).slice(cam(whip).indexOf('CAMERA'), 110);
+  });
+
   await rep.step('studio_compile_prompt: image / happywan / seedance', async () => {
     const img = await call('studio_compile_prompt', { mode: 'image', t: 6 });
     const hw = await call('studio_compile_prompt', { mode: 'happywan' });

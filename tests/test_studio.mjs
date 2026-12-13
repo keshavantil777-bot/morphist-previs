@@ -463,6 +463,7 @@ try {
     await page.click(delSel); await page.click(delSel);
     await waitFor(() => !fs.existsSync(path.join(srv.dataDir, 'projects', 'qa_new_proj_copy.json')), { label: 'trash' });
     assert(fs.readdirSync(path.join(srv.dataDir, 'projects', '.trash')).length === 1, 'not in trash');
+    await waitFor(async () => !(await page.$$eval('#projectList .proj-card .pname', els => els.some(e => e.textContent === 'qa_new_proj_copy'))), { label: 'deleted card gone from list' });
     const otherIdx = await page.$$eval('#projectList .proj-card', els => els.findIndex(e => !e.textContent.includes('qa_new_proj')));
     await page.click(`#projectList .proj-card:nth-child(${otherIdx + 1}) [data-a="open"]`);
     await waitFor(async () => (await proj()).name !== 'qa_new_proj', { label: 'open other' });

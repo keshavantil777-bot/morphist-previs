@@ -357,7 +357,7 @@ export function buildServer() {
   });
 
   // 13. render ---------------------------------------------------------------
-  tool(server, 'studio_render', 'Render via headless Chrome (+FFmpeg for MP4) from the live project. modes: still (2K PNG, DOF + 9-sample motion blur), still4k, depth (crisp B&W depth PNG), sheet (12-panel frames sheet), mp4 (full take or start/end slice). Returns the absolute file path.', {
+  tool(server, 'studio_render', 'Render via headless Chrome (+FFmpeg for MP4) from the live project. modes: still (2K PNG, DOF + adaptive 9–64-sample motion blur), still4k, depth (crisp B&W depth PNG), sheet (12-panel frames sheet), mp4 (full take or start/end slice). Returns the absolute file path.', {
     mode: z.enum(['still', 'still4k', 'depth', 'sheet', 'mp4']),
     t: z.number().optional().describe('Time for still/depth (default 0)'),
     start: z.number().optional(), end: z.number().optional(),

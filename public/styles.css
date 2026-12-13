@@ -276,7 +276,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 }
 
 /* ---------- v2: header status, MCP badge, toasts, activity, drawer, menus, forms ---------- */
-.save-state { font-size: 10px; font-family: var(--mono); color: var(--muted); min-width: 92px; white-space: nowrap; }
+.save-state { font-size: 10px; font-family: var(--mono); color: var(--muted); min-width: 124px; flex-shrink: 0; white-space: nowrap; }
 .save-state.dirty { color: #f6c37a; }
 .save-state.saved { color: #52e396; }
 .save-state.error { color: #ff7c7c; }

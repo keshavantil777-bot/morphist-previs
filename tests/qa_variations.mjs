@@ -178,7 +178,7 @@ for (const key of want) {
     rec.depth = cp(await call('studio_render', { mode: 'depth', t: v.still }), 'depth');
     rec.sheet = cp(await call('studio_render', { mode: 'sheet' }), 'sheet');
     if (!NO_MP4) rec.mp4 = cp(await call('studio_render', { mode: 'mp4', start: v.mp4[0], end: v.mp4[1] }), 'clip');
-    rec.prompt = (await call('studio_compile_prompt', { mode: key === 'D' ? 'image' : key === 'E' ? 'happywan' : 'seedance', t: v.still })).slice(0, 4000);
+    rec.prompt = (await call('studio_compile_prompt', { mode: key === 'D' ? 'image' : key === 'E' ? 'happywan' : 'seedance', t: v.still }));
     fs.writeFileSync(path.join(OUT, `var_${key}_prompt.txt`), rec.prompt);
     // live UI view of the same moment
     await page.evaluate((t) => window.FRAMEZERO_API.setTime(t), v.still);

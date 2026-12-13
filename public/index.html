@@ -154,7 +154,7 @@
       <div class="tab-pane" id="pane-export">
         <div class="section">
           <div class="section-title">Image Comp Exports (Instant)</div>
-          <p class="hint">Exports exact Final Shot with Hybrid Depth + Basic Color Pill + DOF + 9-sample Shutter Motion Blur (overlays hidden).</p>
+          <p class="hint">Exports exact Final Shot with Hybrid Depth + Basic Color Pill + DOF + adaptive Shutter Motion Blur (9–64 samples) (overlays hidden).</p>
           <div class="btn-stack">
             <button id="btnExpStill2K" class="btn btn-primary">Export 2K Still PNG</button>
             <button id="btnExpStill4K" class="btn">Export 4K Still PNG</button>
@@ -167,7 +167,7 @@
           <div class="btn-stack">
             <button id="btnExpSheet" class="btn btn-accent">Export 12-Panel Frames Sheet PNG</button>
             <button id="btnExpWebM" class="btn">Record Video (In-Browser WebM)</button>
-            <button id="btnExpOfflineMP4" class="btn" title="Headless Chrome flipbook + FFmpeg H.264, full 9-sample motion blur">Render MP4 (Headless + FFmpeg)</button>
+            <button id="btnExpOfflineMP4" class="btn" title="Headless Chrome flipbook + FFmpeg H.264, full shutter motion blur (9–64 samples)">Render MP4 (Headless + FFmpeg)</button>
           </div>
           <div class="field-row" style="margin-top:8px;">
             <label class="tiny">Window (s):</label>
@@ -359,7 +359,7 @@
           <div class="field-row" style="margin-top:6px;">
             <label class="check"><input id="chkMbPreview" type="checkbox" /> Live Preview Motion Blur (3×)</label>
           </div>
-          <p class="hint">Exports automatically render full 9-sample sub-frame optical motion blur.</p>
+          <p class="hint">Exports automatically render full sub-frame optical (9–64 samples, by speed) motion blur.</p>
         </div>
 
         <!-- RIG, ROLL & EASING -->

@@ -9,6 +9,7 @@ import { evaluateCameraAt, evaluateObjectPos, len3, sub3, rigAt, trackedIdAt } f
 
 /** m:ss or m:ss.s — one consistent timestamp style for every beat (video models key off it). */
 export function fmtTC(t) {
+  t = Math.round(t * 10) / 10;
   const m = Math.floor(t / 60), sec = t - m * 60;
   const whole = Math.abs(sec - Math.round(sec)) < 0.05;
   return `${m}:${whole ? String(Math.round(sec)).padStart(2, '0') : sec.toFixed(1).padStart(4, '0')}`;
@@ -40,7 +41,7 @@ export function describeFraming(project, t) {
     const size = frac > 2.6 ? 'extreme close-up' : frac > 1.6 ? 'close-up' : frac > 1.15 ? 'medium close-up'
       : frac > 0.8 ? 'medium shot' : frac > 0.55 ? 'medium-full shot' : frac > 0.3 ? 'full shot' : frac > 0.12 ? 'wide shot' : 'extreme wide shot';
     const place = x < -0.45 ? 'left third' : x > 0.45 ? 'right third' : Math.abs(x) < 0.15 ? 'dead center' : x < 0 ? 'left of center' : 'right of center';
-    out.push({ name: o.name || o.id, size, place, frac: +frac.toFixed(2) });
+    out.push({ id: o.id, x: +x.toFixed(3), name: o.name || o.id, size, place, frac: +frac.toFixed(2) });
   }
   return out.sort((a, b) => b.frac - a.frac);
 }
@@ -57,13 +58,22 @@ function framingText(project, t) {
  * craning up 1.4 m, zooming 24→35mm").
  */
 export function describeCameraMove(project, t0, t1) {
-  const N = 10, samples = [];
+  const N = 24, samples = [];
+  // Free aim: the aim point is NOT a subject (a whip pan would read as an orbit). Only use a pill that is
+  // the main framed subject at both ends of the shot; otherwise describe the move in camera terms.
+  let freeSubj = null;
+  if (!trackedIdAt(project, (t0 + t1) / 2)) {
+    const fa = describeFraming(project, t0 + 0.05), fb = describeFraming(project, t1 - 0.05);
+    const hit = fb.find(f => Math.abs(f.x) < 0.45 && fa.some(g => g.id === f.id && Math.abs(g.x) < 0.45));
+    freeSubj = hit ? (project.objects || []).find(o => o.id === hit.id) : null;
+  }
+  const aim0 = evaluateCameraAt(project, t0 + 0.02, false).aim;
   for (let i = 0; i <= N; i++) {
     const t = t0 + 0.02 + (t1 - t0 - 0.04) * (i / N);
     const st = evaluateCameraAt(project, t, false);
     const tid = trackedIdAt(project, t);
-    const subj = (project.objects || []).find(o => o.id === tid);
-    const sp = subj ? evaluateObjectPos(subj, st.clocks.storyT, project.duration) : st.aim;
+    const subj = (project.objects || []).find(o => o.id === tid) || freeSubj;
+    const sp = subj ? evaluateObjectPos(subj, st.clocks.storyT, project.duration) : aim0;
     samples.push({ st, sp, subj });
   }
   const a = samples[0], b = samples[N];
@@ -82,32 +92,39 @@ export function describeCameraMove(project, t0, t1) {
   const dist = (s) => Math.hypot(s.st.pos[0] - s.sp[0], s.st.pos[2] - s.sp[2]);
   const dDist = dist(b) - dist(a);
   const dY = (b.st.pos[1] - b.sp[1]) - (a.st.pos[1] - a.sp[1]);
-  const travel = len3(sub3(b.st.pos, a.st.pos));
+  let travel = 0, roll = 0, peakPan = 0;   // path length, not start-to-end distance
+  for (let i = 1; i <= N; i++) {
+    const p = samples[i - 1].st, q = samples[i].st;
+    travel += len3(sub3(q.pos, p.pos));
+    roll += (q.roll || 0) - (p.roll || 0);
+    peakPan = Math.max(peakPan, Math.abs(wrap(yaw(q) - yaw(p))) / ((t1 - t0 - 0.04) / N));
+  }
+  const hasSubj = !!a.subj;
   const right = (() => { const f = fwd(a.st); const r = [-f[2], 0, f[0]]; const l = Math.hypot(r[0], r[2]) || 1; return [r[0] / l, 0, r[2] / l]; })();
   // truck / crane are measured RELATIVE to the subject (a camera running beside a runner is not "trucking")
   const relVec = sub3(sub3(b.st.pos, b.sp), sub3(a.st.pos, a.sp));
   const lateral = relVec[0] * right[0] + relVec[2] * right[2];
   const subjTravel = len3(sub3(b.sp, a.sp));
   const tilt = pitch(b.st) - pitch(a.st);
-  const roll = (b.st.roll || 0) - (a.st.roll || 0);
   const name = a.subj?.name || 'the subject';
+  const orbits = hasSubj && Math.abs(orbit) > 35;
   const parts = [];
-  if (subjTravel > 1.0 && travel > 0.8 && Math.abs(orbit) <= 35) parts.push([subjTravel * 0.5, `travels ${travel.toFixed(1)}m with ${name}`]);
-  if (Math.abs(orbit) > 35) parts.push([Math.abs(orbit) / 30, `orbits ${Math.round(Math.abs(orbit))}° ${orbit > 0 ? 'counter-clockwise' : 'clockwise'} around ${name}`]);
-  if (Math.abs(dDist) > 0.6) parts.push([Math.abs(dDist), dDist < 0 ? `dollies in ${Math.abs(dDist).toFixed(1)}m toward ${name}` : `dollies out ${dDist.toFixed(1)}m from ${name}`]);
+  if (subjTravel > 1.0 && travel > 0.8 && !orbits) parts.push([subjTravel * 0.5, `travels ${travel.toFixed(1)}m with ${name}`]);
+  if (orbits) parts.push([100, `orbits ${Math.round(Math.abs(orbit))}° ${orbit > 0 ? 'counter-clockwise' : 'clockwise'} around ${name}`]);
+  if (Math.abs(dDist) > 0.6) parts.push([Math.abs(dDist), dDist < 0 ? `dollies in ${Math.abs(dDist).toFixed(1)}m${hasSubj ? ` toward ${name}` : ''}` : `dollies out ${dDist.toFixed(1)}m${hasSubj ? ` from ${name}` : ''}`]);
   if (Math.abs(dY) > 0.5) parts.push([Math.abs(dY) * 1.2, dY > 0 ? `cranes up ${dY.toFixed(1)}m` : `cranes down ${Math.abs(dY).toFixed(1)}m`]);
-  if (Math.abs(orbit) <= 35 && Math.abs(lateral) > 0.8) parts.push([Math.abs(lateral) * 0.8, `trucks ${lateral > 0 ? 'right' : 'left'} ${Math.abs(lateral).toFixed(1)}m`]);
-  if (Math.abs(orbit) <= 35 && Math.abs(pan) > 12) parts.push([Math.abs(pan) / 20, `pans ${pan > 0 ? 'right' : 'left'} ${Math.round(Math.abs(pan))}°`]);
+  if (!orbits && Math.abs(lateral) > 0.8) parts.push([Math.abs(lateral) * 0.8, `trucks ${lateral > 0 ? 'right' : 'left'} ${Math.abs(lateral).toFixed(1)}m`]);
+  if (!orbits && Math.abs(pan) > 12) parts.push([peakPan > 90 ? 100 : Math.abs(pan) / 20, `${peakPan > 90 ? 'whip-pans' : 'pans'} ${pan > 0 ? 'right' : 'left'} ${Math.round(Math.abs(pan))}°`]);
   if (Math.abs(tilt) > 8) parts.push([Math.abs(tilt) / 20, `tilts ${tilt > 0 ? 'up' : 'down'} ${Math.round(Math.abs(tilt))}°`]);
-  if (Math.abs(roll) > 90) parts.push([Math.abs(roll) / 60, `${Math.abs(roll) >= 300 ? 'full barrel roll' : `rolls ${Math.round(Math.abs(roll))}°`}`]);
+  if (Math.abs(roll) > 90) parts.push([100, `${Math.abs(roll) >= 300 ? 'full barrel roll' : `rolls ${Math.round(Math.abs(roll))}°`}`]);
   else if (Math.abs(roll) > 6) parts.push([Math.abs(roll) / 30, `Dutch-rolls ${Math.round(roll)}°`]);
   const dl = b.st.lens - a.st.lens;
   if (Math.abs(dl) > 4) parts.push([Math.abs(dl) / 15, `${dl > 0 ? 'zooms in' : 'zooms out'} ${Math.round(a.st.lens)}→${Math.round(b.st.lens)}mm${travel > 0.5 && Math.sign(dDist) === Math.sign(dl) ? ' (dolly-zoom / vertigo)' : ''}`]);
   if (!parts.length) parts.push([0, travel < 0.08 ? (subjTravel > 0.5 ? `static, locked-off as ${name} moves through frame` : 'static, locked-off') : 'subtle drift, near-static']);
-  parts.sort((x, y) => y[0] - x[0]);
+  parts.sort((x, y) => y[0] - x[0]);       // signature moves (orbit / whip / barrel roll) always survive the cut
   const spd = travel / Math.max(0.1, t1 - t0);
   const pace = spd > 4 ? ' — fast, energetic' : spd < 0.4 && travel > 0.08 ? ' — slow, deliberate' : '';
-  return parts.slice(0, 3).map(p => p[1]).join(', ') + pace;
+  return parts.slice(0, 4).map(p => p[1]).join(', ') + pace;
 }
 
 function classifyHeight(y) {
@@ -215,7 +232,10 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     const rack = Math.abs(st1.focusDist - st0.focusDist) > 0.35;
     const focusTxt = `focus ${st0.focusDist.toFixed(2)}m${rack ? `→${st1.focusDist.toFixed(2)}m (${project.autoFocus !== false ? 'follow focus on subject' : 'rack focus'})` : ''}`;
     const apTxt = `f/${st0.aperture.toFixed(1)}${Math.abs(st1.aperture - st0.aperture) > 0.25 ? `→f/${st1.aperture.toFixed(1)}` : ''}`;
-    const note = (project.notes || []).find(n => n.t0 <= t0 + 0.2 && n.t1 >= t0 + 0.2)?.text || 'Action continues seamlessly following the placeholder trajectory.';
+    // every beat inside the shot, timed when there is more than one (dialogue often lives in the later ones)
+    const beats = (project.notes || []).filter(n => n.text && Math.min(n.t1, t1) - Math.max(n.t0, t0) > 0.1).sort((x, y) => x.t0 - y.t0);
+    const note = beats.length > 1 ? beats.map(n => `[${fmtTC(Math.max(n.t0, t0))}–${fmtTC(Math.min(n.t1, t1))}] ${n.text}`).join(' ')
+      : beats[0]?.text || 'Action continues seamlessly following the placeholder trajectory.';
 
     beatLines.push(
       `[${fmtTC(t0)}–${fmtTC(t1)}] Shot ${i + 1} (${(t1 - t0).toFixed(1)}s) — CAMERA: ${moveTxt}. Rig: ${RIGS[shotRig.rigId]?.name || shotRig.rigId}${shotShake}${trackName ? `, framing locked on ${trackName}` : ''}.\n  OPTICS: ` +

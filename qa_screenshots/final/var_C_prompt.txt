@@ -20,9 +20,9 @@ Photo references (@Image1, @Image2...) define appearance/identity ONLY — never
   OPTICS: 32mm standard (59° H-FOV), f/2.8, focus 4.01m, eye-level (camera height 1.45m, pitch -3°), ~4.0m from subject | SPEED RAMP [0:00.2–0:04.8]: Bullet Time (subjects 0.06x, camera 1x).
   FRAMING: opens on medium-full shot of Hero Subject, dead center; Rival right of center (wide shot) → ends on medium-full shot of Hero Subject, dead center.
   ACTION: Bullet time: the two runners collide mid-air, impact flash freezes.
-[0:05–0:09] Shot 2 (4.0s) — CAMERA: zooms in 24→75mm (dolly-zoom / vertigo), dollies out 1.6m from Rival, travels 4.7m with Rival. Rig: Cinema Dolly, framing locked on Rival.
-  OPTICS: 24mm→75mm wide (74° H-FOV), f/2.8, focus 6.39m→8.02m (follow focus on subject), eye-level (camera height 1.45m, pitch -2°), ~6.4m from subject.
-  FRAMING: opens on full shot of Rival, dead center → ends on medium shot of Rival, dead center.
+[0:05–0:09] Shot 2 (4.0s) — CAMERA: dollies out 4.1m from Rival, zooms in 24→75mm (dolly-zoom / vertigo), travels 7.2m with Rival. Rig: Cinema Dolly, framing locked on Rival.
+  OPTICS: 24mm→75mm wide (73° H-FOV), f/2.8, focus 3.90m→8.00m (follow focus on subject), eye-level (camera height 1.45m, pitch -3°), ~3.9m from subject.
+  FRAMING: opens on medium-full shot of Rival, dead center → ends on medium shot of Rival, dead center.
   ACTION: Vertigo on Rival as the world stretches.
 
 5. SOUND

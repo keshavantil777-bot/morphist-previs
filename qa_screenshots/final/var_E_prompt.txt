@@ -22,7 +22,7 @@ Photo references (@Image1, @Image2...) define appearance/identity ONLY — never
   OPTICS: 24mm→28mm wide (74° H-FOV), f/2.4→f/2.0, focus 4.07m→2.73m (follow focus on subject), low-angle (camera height 0.55m, pitch 10°, roll -4°), ~4.1m from subject.
   FRAMING: opens on full shot of Hero Runner, dead center → ends on medium shot of Hero Runner, dead center.
   ACTION: Low chase behind Hero through the wet alley.
-[0:06–0:12] Shot 2 (6.0s) — CAMERA: orbits 179° clockwise around Hero Runner — slow, deliberate. Rig: Gimbal, framing locked on Hero Runner.
+[0:06–0:12] Shot 2 (6.0s) — CAMERA: orbits 179° clockwise around Hero Runner. Rig: Gimbal, framing locked on Hero Runner.
   OPTICS: 35mm standard (54° H-FOV), f/1.8, focus 3.40m, eye-level (camera height 1.45m, pitch -4°), ~3.4m from subject.
   FRAMING: opens on medium shot of Hero Runner, dead center; Pursuer left of center (full shot) → ends on medium shot of Hero Runner, dead center.
   ACTION: Orbit reveals the Pursuer gaining.
@@ -30,8 +30,29 @@ Photo references (@Image1, @Image2...) define appearance/identity ONLY — never
   OPTICS: 25mm→94mm wide (72° H-FOV), f/4.0→f/1.8, focus 5.41m, eye-level (camera height 1.50m, pitch -3°), ~5.4m from subject.
   FRAMING: opens on full shot of Hero Runner, dead center → ends on close-up of Hero Runner, dead center.
   ACTION: Crash zoom on Hero: "Not today."
-[0:18–0:24] Shot 4 (6.0s) — CAMERA: dollies in 2.7m toward Hero Runner, travels 7.2m with Hero Runner, zooms in 24→38mm. Rig: Cinema Dolly, framing locked on Hero Runner.
-  OPTICS: 24mm→38mm wide (74° H-FOV), f/5.6→f/2.2, focus 5.41m→2.71m (follow focus on subject), eye-level (camera height 1.52m, pitch -3°), ~5.4m from subject.
-  FRAMING: opens on full shot of Hero Runner, dead center → ends on medium close-up of Hero Runner, dead center.
+[0:18–0:24] Shot 4 (6.0s) — CAMERA: dollies in 3.7m toward Hero Runner, travels 8.1m with Hero Runner, zooms in 24→38mm. Rig: Cinema Dolly, framing locked on Hero Runner.
+  OPTICS: 24mm→38mm wide (74° H-FOV), f/5.6→f/2.2, focus 6.07m→2.42m (follow focus on subject), eye-level (camera height 1.55m, pitch -3°), ~6.1m from subject.
+  FRAMING: opens on medium close-up of Pursuer, right third; Hero Runner dead center (full shot) → ends on medium close-up of Hero Runner, dead center.
   ACTION: Push in as Hero vaults the car.
-[0:24–0:30] Sh
+[0:24–0:30] Shot 5 (6.0s) — CAMERA: orbits 169° clockwise around Hero Runner, cranes down 8.3m, dollies in 3.5m toward Hero Runner, tilts up 38°. Rig: FPV Cinewhoop / Drone + handheld shake 6%, framing locked on Hero Runner.
+  OPTICS: 16mm→18mm ultra-wide (97° H-FOV), f/4.0→f/2.8, focus 10.28m→1.76m (follow focus on subject), aerial / bird's-eye (camera height 10.16m, pitch -60°, roll 22°), ~10.3m from subject.
+  FRAMING: opens on wide shot of Pursuer, left of center; Hero Runner dead center (wide shot) → ends on medium shot of Hero Runner, dead center; Pursuer right third (full shot).
+  ACTION: FPV dives over the rooftops and banks into the street.
+[0:30–0:38] Shot 6 (8.0s) — CAMERA: orbits 180° counter-clockwise around Hero Runner. Rig: Robotic Arm (Bolt), framing locked on Hero Runner.
+  OPTICS: 24mm wide (74° H-FOV), f/5.6, focus 2.82m, eye-level (camera height 1.45m, pitch -5°), ~2.8m from subject | SPEED RAMP [0:30.2–0:37.8]: Bullet Time (subjects 0.06x, camera 1x).
+  FRAMING: opens on medium-full shot of Hero Runner, dead center → ends on medium-full shot of Hero Runner, dead center; Pursuer dead center (full shot).
+  ACTION: Bullet time — portal flash at 31s freezes the chase.
+[0:38–0:45] Shot 7 (7.0s) — CAMERA: cranes up 6.0m, dollies out 3.5m from Hero Runner, travels 6.6m with Hero Runner, tilts down 38°. Rig: Technocrane / Jib, framing locked on Hero Runner.
+  OPTICS: 32mm→24mm wide (59° H-FOV), f/2.8→f/5.6, focus 4.25m→9.81m (follow focus on subject), eye-level (camera height 1.21m, pitch 0°), ~4.2m from subject.
+  FRAMING: opens on medium-full shot of Hero Runner, dead center → ends on full shot of Pursuer, left of center; Hero Runner dead center (wide shot).
+  ACTION: Crane up: Hero escapes into the trees.
+
+5. SOUND
+- Natural diegetic location ambience; footsteps and movement synced to the subjects on screen.
+- [0:31] Portal Flash Cue: sharp transient hit / whoosh synced exactly to the light flash.
+- [0:30.2–0:37.8] Bullet Time: audio slows and stretches into a low, muffled drone; snaps back to real time at 0:37.8.
+- Hard cuts are clean picture cuts; ambience carries continuously across them.
+
+6. HARD CONTINUITY & NEGATIVE LOCK
+- Maintain exact subject count (2), wardrobe, hand/prop persistence, and screen direction across every cut.
+- No CGI, no 3D render, no depth map, no wireframe, no sketch, no cartoon, no plastic skin, no video game.

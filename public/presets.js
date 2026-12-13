@@ -139,14 +139,24 @@ export function buildMoveKeyframes(moveId, tStart, tEnd, getTargetPos, baseLens 
   const eye = (s, dz = 1.25) => [s[0], s[1] + dz, s[2]];
   let kfs = [];
   let extraWarp = null;
+  /**
+   * One continuous eased move: feathers in at the start and out at the end with NO stop in the middle
+   * (per-segment 'ease' keys brake to 0 m/s at every interior key). Offsets are relative to the moving subject.
+   * a / b: { off, y, dz, lens, ap, fd }  (off = camera offset from the subject in x / z, y = camera height)
+   */
+  const glide = (a, b, n = 6) => {
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, e = u * u * (3 - 2 * u), tt = lerp(tStart, tEnd, u), s = getTargetPos(tt);
+      const fd = a.fd != null ? +lerp(a.fd, b.fd, e).toFixed(2) : null;
+      kfs.push(mk(tt, [s[0] + lerp(a.off[0], b.off[0], e), lerp(a.y, b.y, e), s[2] + lerp(a.off[1], b.off[1], e)],
+        eye(s, lerp(a.dz, b.dz, e)), lerp(a.lens, b.lens, e), 0, lerp(a.ap, b.ap, e), 'catmull', fd));
+    }
+  };
 
   switch (moveId) {
     case 'push_in':
-      kfs = [
-        mk(tStart, [s0[0] + 0.9, 1.55, s0[2] + 6.0], eye(s0), baseLens, 0, baseAperture, 'ease'),
-        mk(tm,     [sm[0] + 0.5, 1.50, sm[2] + 4.1], eye(sm), baseLens + 6, 0, baseAperture, 'ease'),
-        mk(tEnd,   [s1[0] + 0.2, 1.45, s1[2] + 2.4], eye(s1, 1.35), baseLens + 14, 0, Math.min(baseAperture, 2.2), 'ease'),
-      ];
+      glide({ off: [0.9, 6.0], y: 1.55, dz: 1.25, lens: baseLens, ap: baseAperture },
+        { off: [0.2, 2.4], y: 1.45, dz: 1.35, lens: baseLens + 14, ap: Math.min(baseAperture, 2.2) });
       break;
     case 'pull_back':
       kfs = [
@@ -192,11 +202,7 @@ export function buildMoveKeyframes(moveId, tStart, tEnd, getTargetPos, baseLens 
       break;
     }
     case 'vertigo':
-      kfs = [
-        mk(tStart, [s0[0] + 0.2, 1.45, s0[2] + 2.6], eye(s0, 1.3), 24, 0, 2.8, 'ease'),
-        mk(tm,     [sm[0] + 0.2, 1.45, sm[2] + 4.8], eye(sm, 1.3), 45, 0, 2.8, 'ease'),
-        mk(tEnd,   [s1[0] + 0.2, 1.45, s1[2] + 8.0], eye(s1, 1.3), 75, 0, 2.8, 'ease'),
-      ];
+      glide({ off: [0.2, 2.6], y: 1.45, dz: 1.3, lens: 24, ap: 2.8 }, { off: [0.2, 8.0], y: 1.45, dz: 1.3, lens: 75, ap: 2.8 });
       break;
     case 'crash_zoom':
       kfs = [
@@ -233,11 +239,7 @@ export function buildMoveKeyframes(moveId, tStart, tEnd, getTargetPos, baseLens 
       ];
       break;
     case 'rack_two_shot':
-      kfs = [
-        mk(tStart, [s0[0] + 1.1, 1.48, s0[2] + 3.4], eye(s0, 1.35), 65, 0, 1.6, 'ease', 2.2),
-        mk(tm,     [sm[0] + 0.9, 1.48, sm[2] + 3.1], eye(sm, 1.35), 70, 0, 1.6, 'ease', 3.4),
-        mk(tEnd,   [s1[0] + 0.7, 1.48, s1[2] + 2.8], eye(s1, 1.35), 75, 0, 1.6, 'ease', 5.8),
-      ];
+      glide({ off: [1.1, 3.4], y: 1.48, dz: 1.35, lens: 65, ap: 1.6, fd: 2.2 }, { off: [0.7, 2.8], y: 1.48, dz: 1.35, lens: 75, ap: 1.6, fd: 5.8 });
       break;
     default:
       kfs = [

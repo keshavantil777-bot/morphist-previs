@@ -997,7 +997,7 @@ function renderOffscreen(t, width, height, opts, consume) {
 
   try {
     const st = setSceneAtTime(t, true);
-    const samples = (opts.motionBlur !== false && project.shutterAngle > 0) ? 9 : 1;
+    const samples = (opts.motionBlur !== false && project.shutterAngle > 0) ? shutterSamplesFor(t, width, height) : 1;
     optical.renderOpticalFrame(
       scene, finalCam,
       {
@@ -1020,6 +1020,43 @@ function renderOffscreen(t, width, height, opts, consume) {
     glRenderer.setSize(prevW, prevH, false);
     applyRenderLook(project.look, false);
   }
+}
+
+/**
+ * Sub-frames needed so neighbouring motion-blur copies sit <= ~3 px apart (measured on 1080-line frames and
+ * scaled with resolution) — 9 for calm frames, up to 64 for whips, where 9 copies show as visible steps.
+ * Measures real screen motion over the open shutter: a grid of scene points plus every object's corners.
+ */
+function shutterSamplesFor(t, width, height) {
+  const half = 0.5 * (1 / (project.fps || 24)) * Math.min(1, (project.shutterAngle || 0) / 360);
+  const st0 = setSceneAtTime(t, true);
+  finalCam.updateMatrixWorld(true);
+  const grid = [];
+  for (const x of [-0.9, 0, 0.9]) for (const y of [-0.9, 0, 0.9]) {
+    const dir = new THREE.Vector3(x, y, 0.5).unproject(finalCam).sub(finalCam.position).normalize();
+    for (const d of [st0.focusDist, 30]) grid.push(dir.clone().multiplyScalar(d).add(finalCam.position));
+  }
+  const project2D = (tt) => {
+    const st = setSceneAtTime(Math.max(0, tt), true);
+    finalCam.updateMatrixWorld(true);
+    const pts = grid.map(p => p.clone());
+    for (const o of project.objects || []) {
+      if (o.kind === 'cue') continue;
+      const p = evaluateObjectPos(o, st.clocks.storyT, project.duration), [w, h] = o.size || [0.5, 1.8, 0.5];
+      for (const dx of [-w / 2, w / 2]) for (const y of [0, h]) pts.push(new THREE.Vector3(p[0] + dx, p[1] + y, p[2]));
+    }
+    return pts.map(p => {
+      const inFront = p.clone().applyMatrix4(finalCam.matrixWorldInverse).z < -0.15;
+      const n = p.project(finalCam);
+      return inFront && Math.abs(n.x) < 1.3 && Math.abs(n.y) < 1.3 ? [n.x * width / 2, n.y * height / 2] : null;
+    });
+  };
+  const a = project2D(t - half), m = project2D(t), b = project2D(t + half);
+  setSceneAtTime(t, true);
+  let px = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] && m[i] && b[i]) px = Math.max(px, Math.hypot(m[i][0] - a[i][0], m[i][1] - a[i][1]) + Math.hypot(b[i][0] - m[i][0], b[i][1] - m[i][1]));
+  const step = 3 * Math.max(1, Math.min(width, height) / 1080);
+  return Math.max(9, Math.min(64, Math.ceil(px / step) + 1));
 }
 
 function renderOffscreenDataURL(t, width, height, overrideLook = null, useFullMotionBlur = true, dof = undefined) {
@@ -1049,7 +1086,7 @@ function exportStill(scale = 2, overrideLook = null) {
   const w = asp.ratio >= 1 ? longEdge : Math.round(longEdge * asp.ratio);
   const h = asp.ratio >= 1 ? Math.round(longEdge / asp.ratio) : longEdge;
   const pureDepth = overrideLook === 'depth';
-  setExportStatus(pureDepth ? `Rendering ${w}×${h} pure depth (crisp, no DOF / blur)...` : `Rendering ${w}×${h} with DOF + 9× shutter blur...`);
+  setExportStatus(pureDepth ? `Rendering ${w}×${h} pure depth (crisp, no DOF / blur)...` : `Rendering ${w}×${h} with DOF + shutter blur...`);
   requestAnimationFrame(() => {
     const url = pureDepth
       ? renderOffscreenDataURL(currentT, w, h, 'depth', false, false)
@@ -1124,7 +1161,7 @@ async function recordWebMVideo() {
   const wasPlaying = isPlaying;
   isPlaying = false;
 
-  // Pass 1: render every frame (full 9-sample blur + DOF) to compressed blobs. Render time no longer
+  // Pass 1: render every frame (full adaptive shutter blur + DOF) to compressed blobs. Render time no longer
   // affects video timing, so slow GPUs can't stretch / stutter the WebM.
   const frames = [];
   for (let i = 0; i < total; i++) {
@@ -2054,10 +2091,16 @@ function openProjectDrawer() {
 }
 function closeProjectDrawer() { document.getElementById('projectDrawer').style.display = 'none'; }
 
+let projListSeq = 0, projListSig = '';
 async function refreshProjectList() {
   const list = document.getElementById('projectList');
+  const seq = ++projListSeq;
   try {
     const d = await (await fetch('/api/projects')).json();
+    if (seq !== projListSeq) return;                       // a newer refresh is already on its way
+    const sig = JSON.stringify([project.name, d.items]);
+    if (sig === projListSig && list.childElementCount) return;  // unchanged: keep cards (and an armed "Sure?") alive
+    projListSig = sig;
     list.innerHTML = '';
     if (!d.items?.length) { list.innerHTML = '<div class="empty-hint">No saved projects yet — press Save or wait for auto-save.</div>'; return; }
     for (const it of d.items) {
@@ -2087,6 +2130,8 @@ async function refreshProjectList() {
       list.appendChild(c);
     }
   } catch {
+    if (seq !== projListSeq) return;
+    projListSig = '';
     list.innerHTML = '<div class="empty-hint">Project list needs the studio server (npm start).</div>';
   }
 }
@@ -2106,9 +2151,9 @@ async function createNewProject() {
   const pj = createStarterScene(document.getElementById('newProjStarter').value);
   pj.name = name;
   input.value = '';
+  closeProjectDrawer();   // before the awaits: closing after the save would shut a drawer the user just reopened
   await switchToProject(pj, `New project "${name}"`);
   await saveProjectToServer(true);
-  closeProjectDrawer();
 }
 
 // ============================================================================

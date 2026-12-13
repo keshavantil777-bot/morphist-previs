@@ -64,7 +64,8 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   (`far = max(distToAim * 2.8, 12)`), no shading, no textures.
 - Hero subjects = limbless **muted basic-color capsules** (`BASIC_PALETTE`) + optional white facing dot
   (+Z local). No rigged humans, walk cycles, PBR, or lighting rigs — ever.
-- Optics on top: thin-lens CoC DOF, multi-sample shutter motion blur (9 samples on export, 3 in live
+- Optics on top: thin-lens CoC DOF, multi-sample shutter motion blur (9–64 on export, adaptive to
+  on-screen motion via `shutterSamplesFor`; 3 in live
   preview), real sensor gates, 12–200 mm.
 - Composition overlays and HUD are drawn only on the 2D preview canvas — never in exports.
 

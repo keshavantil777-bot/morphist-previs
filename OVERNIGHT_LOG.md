@@ -119,3 +119,19 @@ Image Comp one-click export + active aspect). MCP→browser latency median 35 ms
 | 9.4 | 9.2 | 9.1 | 9.5 | 9.1 | 9.4 |
 
 All categories ≥ 9.0. Next: speed-curve readability, final shot selection, morning report.
+
+---
+## Cycle 5 — 12:04–12:35 IST · re-inspection of "finished" work
+**Correction to cycle 3:** "unchanged, clean" for A–D and the grades were written without opening those renders. The
+research note cited vendor guides that were only seen as search summaries.
+
+Fixed: mid-move stalls in push_in / vertigo / rack_two_shot; stepped motion blur (adaptive 9–64 samples); prompt verbs
+(whip vs orbit, barrel roll kept, pace from path length, all beats kept, 0:60 rounding); truncated E prompt file;
+project drawer races; clipped save status.
+Tests: test_studio 35/35 (8 runs in a row), test_mcp 32/32 (2 new regression steps). Variations A–E: audit PASS.
+Open: C ends with Hero crossing in front of Rival; faint dark fringe on in-focus pills over black; server exit code 4 at
+04:55 unexplained.
+
+| Stability | Timeline | Director UX | MCP | Optics | Physics |
+|---|---|---|---|---|---|
+| 9.1 | 9.1 | 8.9 | 9.4 | 9.0 | 9.0 |

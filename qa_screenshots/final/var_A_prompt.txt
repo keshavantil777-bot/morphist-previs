@@ -14,10 +14,10 @@ Photo references (@Image1, @Image2...) define appearance/identity ONLY — never
 - Film Aesthetic: Naturalistic 35mm cinematography, authentic skin texture, grounded practical lighting, zero synthetic gloss.
 
 4. TIMELINE BEATS & CAMERA MATH
-[0:00–0:06] Shot 1 (6.0s) — CAMERA: cranes down 12.2m, dollies in 10.6m toward the subject, travels 29.3m with the subject — fast, energetic. Rig: FPV Cinewhoop / Drone + handheld shake 12%.
+[0:00–0:06] Shot 1 (6.0s) — CAMERA: full barrel roll, dollies in 18.7m toward Hero Subject, cranes down 12.2m, travels 30.7m with Hero Subject — fast, energetic. Rig: FPV Cinewhoop / Drone + handheld shake 12%.
   OPTICS: 18mm→28mm ultra-wide (90° H-FOV), f/4.0→f/2.8, focus 22.20m→7.44m (follow focus on subject), aerial / bird's-eye (camera height 14.00m, pitch -36°), ~22.2m from subject.
   FRAMING: opens on extreme wide shot of Hero Subject, dead center → ends on full shot of Hero Subject, dead center.
-  ACTION: FPV drops from the sky into the colonnade.
+  ACTION: [0:00–0:02.6] FPV drops from the sky into the colonnade. [0:02.6–0:04.4] Full barrel roll threading the pillars. [0:04.4–0:06] Levels out behind the runner.
 
 5. SOUND
 - Natural diegetic location ambience; footsteps and movement synced to the subjects on screen.
