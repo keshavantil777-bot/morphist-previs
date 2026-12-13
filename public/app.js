@@ -4,7 +4,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene, safeName, repairProject, captureMoveFrom, applySavedMoveTo, activeCuts, setDuration } from './presets.js';
-import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, rigAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
+import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, syncLoopKeys, limitsFor, cameraUpAt, smootherstep, momentStatus, rigRegionAt, rigAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
+import { renderStateAt, hasObjectKeys, hasChannel, evaluateObject, isAnimated, objectSpeedAt, activityAt, upsertObjectKey, startObjectKeys, starterSize } from './object_engine.js';
+import { fitToRig } from './fit_rig.js';
+import { buildBody, cueMaterial, poseObject, modelsReady } from './object_mesh.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
@@ -121,10 +124,10 @@ transformControls.addEventListener('dragging-changed', (ev) => {
 transformControls.addEventListener('objectChange', () => {
   if (!transformControls.dragging) return;
   if (gizmoTarget === 'camera') {
-    const p = [camProxy.position.x, Math.max(0.15, camProxy.position.y), camProxy.position.z];
+    const p = [camProxy.position.x, Math.max(camFloor(), camProxy.position.y), camProxy.position.z];
     const st = evaluateCameraAt(project, currentT, false);
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camProxy.quaternion);
-    const dist = Math.max(2.0, st.distToAim);
+    const dist = Math.max(2.0 * setScale(), st.distToAim);
     const aim = project.trackedSubject ? st.aim : [p[0] + fwd.x * dist, p[1] + fwd.y * dist, p[2] + fwd.z * dist];
     upsertCameraAtPlayhead({ pos: p, aim });
     if (transformControls.mode === 'rotate') {
@@ -138,19 +141,45 @@ transformControls.addEventListener('objectChange', () => {
     const obj = project.objects.find(o => o.id === selectedObjId);
     const mesh = meshMap.get(selectedObjId);
     if (obj && mesh) {
-      // The mesh sits at its story-time position (lerp of start->end), so shift BOTH ends by the drag delta.
-      const cur = evaluateObjectPos(obj, evaluateCameraAt(project, currentT, false).clocks.storyT, project.duration);
-      const d = [mesh.position.x - cur[0], mesh.position.y - cur[1], mesh.position.z - cur[2]];
-      obj.posStart = obj.posStart.map((v, i) => +(v + d[i]).toFixed(3));
-      obj.posEnd = (obj.posEnd || obj.posStart).map((v, i) => +(v + d[i]).toFixed(3));
+      if (transformControls.mode === 'rotate') {
+        const e = new THREE.Euler().setFromQuaternion(mesh.quaternion, 'YXZ'), deg = THREE.MathUtils.radToDeg;
+        turnObject(obj, [deg(e.x), deg(e.y), deg(e.z)]);
+      } else {
+        const cur = evaluateObjectPos(obj, storyNow(), project.duration), off = mesh.userData.pivot || [0, 0, 0];
+        moveObject(obj, [mesh.position.x - off[0] - cur[0], mesh.position.y - off[1] - cur[1], mesh.position.z - off[2] - cur[2]]);
+      }
       syncObjectInspector();
       refreshAudit();
     }
   }
 });
 
+const storyNow = () => evaluateCameraAt(project, currentT, false).clocks.storyT;
+/** Hand distances (drag steps, lowest camera, marker sizes) shrink with a tabletop set. */
+const setScale = () => (project.sceneScale === 'tabletop' ? 0.2 : 1);
+const camFloor = () => (project.sceneScale === 'tabletop' ? 0.02 : 0.15);
+const r3 = (v) => +v.toFixed(3);
+/** A hand move: an object with movement points gets (or changes) the point at the red line, any other moves as a whole. */
+function moveObject(obj, d) {
+  if (hasChannel(obj, 'pos')) {
+    const s = storyNow(), cur = evaluateObjectPos(obj, s, project.duration), k = upsertObjectKey(obj, { t: r3(s), pos: cur.map((v, i) => r3(v + d[i])) }, 1.5 / project.fps);
+    timeline.selObjKey = { id: obj.id, t: k.t };
+  } else {
+    obj.posStart = obj.posStart.map((v, i) => r3(v + d[i]));
+    obj.posEnd = (obj.posEnd || obj.posStart).map((v, i) => r3(v + d[i]));
+  }
+}
+/** rot in degrees. Objects without movement points can only stand turned around (rotY); tilting them makes a point. */
+function turnObject(obj, rot) {
+  if (!hasObjectKeys(obj) && Math.abs(rot[0]) < 0.05 && Math.abs(rot[2]) < 0.05) { obj.rotY = +THREE.MathUtils.degToRad(rot[1]).toFixed(4); return; }
+  if (!hasObjectKeys(obj)) upsertObjectKey(obj, { t: 0, rot: rot.map(r3) }, 1e-3);
+  else if (!hasChannel(obj, 'rot')) { const base = evaluateObject(obj, 0, project.duration).rot.map(r3); if (obj.keyframes[0].t > 0.02) upsertObjectKey(obj, { t: 0, rot: base }, 1e-3); else obj.keyframes[0].rot = base; }
+  if (hasObjectKeys(obj)) upsertObjectKey(obj, { t: r3(storyNow()), rot: rot.map(r3) }, 1.5 / project.fps);
+}
+
 // Mesh Registry
 const meshMap = new Map();
+let depthLook = false, plainDepth = false;   // plainDepth: the exported depth map stays pure black and white
 
 // ============================================================================
 // BUILD SCENE MESHES FROM project.objects
@@ -163,39 +192,19 @@ function rebuildWorldMeshes() {
     const grp = new THREE.Group();
     grp.userData.objId = obj.id;
     const [w, h, d] = obj.size || [1, 1, 1];
-    let geo;
-
-    if (obj.kind === 'pill') {
-      const r = Math.max(0.05, Math.min(w, d) * 0.5);
-      const cylLen = Math.max(0.02, h - 2 * r);
-      geo = new THREE.CapsuleGeometry(r, cylLen, 16, 48);
-      geo.translate(0, h * 0.5, 0);
-    } else if (obj.kind === 'pillar') {
-      geo = new THREE.CylinderGeometry(w * 0.5, w * 0.5, h, 40);
-      geo.translate(0, h * 0.5, 0);
-    } else if (obj.kind === 'cone') {
-      geo = new THREE.ConeGeometry(w * 0.5, h, 40);
-      geo.translate(0, h * 0.5, 0);
-    } else if (obj.kind === 'cue') {
-      geo = new THREE.SphereGeometry(w * 0.5, 40, 28);
-    } else {
-      geo = new THREE.BoxGeometry(w, h, d);
-      geo.translate(0, h * 0.5, 0);
-    }
-
-    const body = new THREE.Mesh(geo, greyMat);
-    body.name = 'body';
-    body.userData.objId = obj.id;
+    const body = buildBody(obj, grp, greyMat, () => { bumpVersion(); rebuildWorldMeshes(); });   // again once a 3D model has loaded
     grp.add(body);
 
     // Subtle wireframe edge helper for Sketch look
-    const edges = new THREE.LineSegments(
-      new THREE.EdgesGeometry(geo),
-      new THREE.LineBasicMaterial({ color: 0x22252c })
-    );
-    edges.name = 'edges';
-    edges.visible = false;
-    grp.add(edges);
+    if (!grp.userData.animate) {
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(body.geometry, obj.kind === 'mesh' || obj.kind === 'sphere' ? 35 : 1),
+        new THREE.LineBasicMaterial({ color: 0x22252c })
+      );
+      edges.name = 'edges';
+      edges.visible = false;
+      grp.add(edges);
+    }
 
     // White front-facing dot on Hero Pill (+Z in local space)
     if (obj.kind === 'pill' && obj.facingDot !== false) {
@@ -224,11 +233,14 @@ function rebuildWorldMeshes() {
     }
 
     // Store dedicated basic-color pill material on group
-    grp.userData.basicMat = createBasicPillMaterial(obj.color || '#c96a5b', obj.kind === 'cue');
-    grp.userData.greyMat = new THREE.MeshStandardMaterial({
-      color: obj.kind === 'pill' || obj.kind === 'cue' ? new THREE.Color(obj.color || '#c96a5b') : 0x7c828d,
-      roughness: 0.82,
-    });
+    const solid = ownColor(obj);
+    grp.userData.basicMat = obj.kind === 'cue' ? cueMaterial(obj) : createBasicPillMaterial(obj.color || '#c96a5b');
+    grp.userData.greyMat = obj.kind === 'light' ? new THREE.MeshBasicMaterial({ color: new THREE.Color(obj.color || '#ffffff') })
+      : new THREE.MeshStandardMaterial({ color: solid ? new THREE.Color(obj.color || '#c96a5b') : 0x7c828d, roughness: 0.82 });
+    if (obj.highlight && solid) {   // the depth look keeps its distances and gains a tint of the object's colour
+      const m = grp.userData.tintMat = depthMat.clone();
+      m.uniforms = { ...depthMat.uniforms, uTint: { value: new THREE.Color(obj.color || '#c96a5b').lerp(new THREE.Color(1, 1, 1), 0.35) } };   // shares the live range
+    }
 
     worldGroup.add(grp);
     meshMap.set(obj.id, grp);
@@ -238,8 +250,13 @@ function rebuildWorldMeshes() {
   updateGizmoAttachment();
 }
 
+/** Shown in its own colour (everything else is grey or distance-shaded). */
+const ownColor = (o) => o.kind === 'pill' || o.kind === 'cue' || (o.highlight === true && o.kind !== 'light');
+
+let renderPass = 'final';   // 'final' (studio window) | 'director' (3D view) | 'export': decides what renderIn and lights show
 function applyRenderLook(look, forDirectorView = false) {
   const effectiveLook = forDirectorView ? 'greybox' : look;
+  depthLook = effectiveLook === 'depth';
 
   if (effectiveLook === 'hybrid' || effectiveLook === 'depth') {
     scene.background = new THREE.Color(0x000000);
@@ -259,18 +276,18 @@ function applyRenderLook(look, forDirectorView = false) {
     const edges = grp.getObjectByName('edges');
     const dot = grp.getObjectByName('facingDot');
 
-    if (edges) edges.visible = (effectiveLook === 'sketch' && obj.kind !== 'pill');
+    if (edges) edges.visible = (effectiveLook === 'sketch' && obj.kind !== 'pill' && !obj.highlight);
     if (dot) dot.visible = (effectiveLook !== 'depth' && obj.facingDot !== false);
 
     if (effectiveLook === 'hybrid') {
       // YOUR "MIDDLE GAP" LOOK: Hero pill/cue in clean basic color; all environment in B&W Depth Mask!
-      body.material = (obj.kind === 'pill' || obj.kind === 'cue') ? grp.userData.basicMat : depthMat;
+      body.material = ownColor(obj) ? grp.userData.basicMat : depthMat;
     } else if (effectiveLook === 'depth') {
-      body.material = depthMat;
+      body.material = (!plainDepth && grp.userData.tintMat) || depthMat;
     } else if (effectiveLook === 'sketch') {
-      body.material = (obj.kind === 'pill' || obj.kind === 'cue') ? grp.userData.basicMat : sketchWhiteMat;
+      body.material = ownColor(obj) ? grp.userData.basicMat : sketchWhiteMat;
     } else {
-      body.material = grp.userData.greyMat;
+      body.material = obj.kind === 'cue' && obj.shape ? grp.userData.basicMat : grp.userData.greyMat;   // shaped effects fade, which grey paint cannot
     }
   }
 }
@@ -278,6 +295,19 @@ function applyRenderLook(look, forDirectorView = false) {
 // ============================================================================
 // SYNC 3D SCENE AT ANY TIME `t`
 // ============================================================================
+/**
+ * What is white and what is black in the distance picture. Automatic: follows the camera's distance to its subject every
+ * frame. Close-ups (under 1 m) and tabletop scenes switch to a 1/distance curve, which keeps detail within centimetres;
+ * the plain linear range turned everything closer than depthNear into flat white.
+ */
+function depthRange(p, st) {
+  if (!p.autoNormalizeDepth) return { near: p.depthNear ?? 0.6, far: p.depthFar ?? 26.0, curve: p.sceneScale === 'tabletop' ? 1 : 0 };
+  const d = st.distToAim, far = Math.max(d * 2.8, 12.0), near = p.depthNear ?? 0.6;
+  if (p.sceneScale === 'tabletop') return { near: d * 0.55, far: Math.max(d * 5, 2.5), curve: 1 };
+  const w = smootherstep((1.0 - d) / 0.4);
+  return { near: near + (Math.min(near, d * 0.55) - near) * w, far: far + (Math.max(d * 5, 2.5) - far) * w, curve: w };
+}
+
 function setSceneAtTime(t, includeShake = true) {
   const st = evaluateCameraAt(project, t, includeShake);
   const aspect = (ASPECTS[project.aspect] || ASPECTS['16:9']).ratio;
@@ -286,25 +316,19 @@ function setSceneAtTime(t, includeShake = true) {
   for (const obj of project.objects) {
     const grp = meshMap.get(obj.id);
     if (!grp) continue;
-    const p = evaluateObjectPos(obj, st.clocks.storyT, project.duration);
-    grp.position.set(p[0], p[1], p[2]);
-    grp.rotation.set(0, obj.rotY || 0, 0);
-
-    // Timed emissive VFX cues only appear inside [cueStart, cueEnd]
-    if (obj.kind === 'cue') {
-      const c0 = obj.cueStart ?? 0, c1 = obj.cueEnd ?? project.duration;
-      grp.visible = (t >= c0 && t <= c1);
-    } else {
-      grp.visible = true;
-    }
+    const s = renderStateAt(obj, t, st.clocks.storyT, project.duration, renderPass);
+    poseObject(grp, obj, s);
+    if (depthLook && obj.kind === 'cue' && s.opacity < 0.5) grp.visible = false;   // a faint veil has no distance of its own
   }
 
   // Update Final Camera exact transform, FOV, and Roll
   finalCam.aspect = aspect;
   finalCam.fov = st.fovV;
+  const small = project.sceneScale === 'tabletop';
+  finalCam.near = small ? 0.01 : 0.1; finalCam.far = small ? 80 : 250;
   finalCam.updateProjectionMatrix();
   finalCam.position.set(st.pos[0], st.pos[1], st.pos[2]);
-  finalCam.up.set(0, 1, 0);
+  finalCam.up.set(...cameraUpAt(project, t, st));   // world up, except when looking (almost) straight down
   finalCam.lookAt(st.aim[0], st.aim[1], st.aim[2]);
   if (Math.abs(st.roll) > 0.001) {
     finalCam.rotateZ(THREE.MathUtils.degToRad(st.roll));
@@ -312,10 +336,10 @@ function setSceneAtTime(t, includeShake = true) {
   finalCam.updateMatrixWorld(true);
 
   // Sync Depth Mask range (auto-normalized per shot or manual)
-  const near = project.depthNear ?? 0.6;
-  const far = project.autoNormalizeDepth ? Math.max(st.distToAim * 2.8, 12.0) : (project.depthFar ?? 26.0);
-  depthMat.uniforms.uDepthNear.value = near;
-  depthMat.uniforms.uDepthFar.value = far;
+  const r = depthRange(project, st);
+  depthMat.uniforms.uDepthNear.value = r.near;
+  depthMat.uniforms.uDepthFar.value = r.far;
+  depthMat.uniforms.uCurve.value = r.curve;
 
   return st;
 }
@@ -324,7 +348,7 @@ function updateDirectorHelpers(st) {
   if (!transformControls.dragging && gizmoTarget === 'camera') {
     const base = evaluateCameraAt(project, currentT, false);
     camProxy.position.set(base.pos[0], base.pos[1], base.pos[2]);
-    camProxy.up.set(0, 1, 0);
+    camProxy.up.set(...cameraUpAt(project, currentT, base));
     camProxy.lookAt(base.aim[0], base.aim[1], base.aim[2]);
     // Object3D.lookAt points +Z at the target; cameras look down -Z, so flip to match camera convention.
     camProxy.rotateY(Math.PI);
@@ -345,6 +369,7 @@ function updateDirectorHelpers(st) {
   project.keyframes.forEach((kf, idx) => {
     const m = new THREE.Mesh(kfSphereGeo, new THREE.MeshBasicMaterial({ color: idx === selectedKfIndex ? 0xffffff : 0xe59a3c }));
     m.position.set(kf.pos[0], kf.pos[1], kf.pos[2]);
+    m.scale.setScalar(setScale());
     m.userData.kfIndex = idx;
     kfMarkersGroup.add(m);
   });
@@ -472,6 +497,7 @@ function renderFrame() {
   const ox = Math.floor((fw - rw) / 2), oy = Math.floor((fh - rh) / 2);
 
   ensureGLSize(rw, rh);
+  renderPass = 'final';
   directorGroup.visible = false;
   applyRenderLook(project.look, false);
 
@@ -488,6 +514,7 @@ function renderFrame() {
       focusDistance: st.focusDist,
       sensorHeight: st.gateHeight,
       dofEnabled: project.dofEnabled,
+      depthEps: project.sceneScale === 'tabletop' ? 0.008 : 0.05,
     },
     mbSamples,
     (tSub) => setSceneAtTime(tSub, true),
@@ -528,9 +555,11 @@ function renderFrame() {
     directorCam.updateProjectionMatrix();
     orbitControls.update();
 
+    renderPass = 'director';
     directorGroup.visible = true;
     updateDirectorHelpers(st);
     applyRenderLook(project.look, true);
+    setSceneAtTime(currentT, true);
 
     glRenderer.setRenderTarget(null);
     glRenderer.setViewport(0, 0, dw, dh);
@@ -542,6 +571,7 @@ function renderFrame() {
 
     const dsy = glRenderer.domElement.height - dh;
     directorCtx.drawImage(glRenderer.domElement, 0, dsy, dw, dh, 0, 0, dw, dh);
+    renderPass = 'final';
   }
 
   // --- 3. TOP-DOWN PLAN VIEW ---
@@ -630,11 +660,12 @@ function fitPlanView() {
   const xs = [], zs = [];
   for (const s of cameraPathSamples()) { xs.push(s.pos[0], s.aim[0]); zs.push(s.pos[2], s.aim[2]); }
   for (const o of project.objects) if (o.kind === 'pill' || o.kind === 'vehicle' || o.kind === 'cue') { xs.push(o.posStart[0], o.posEnd[0]); zs.push(o.posStart[2], o.posEnd[2]); }
+  for (const o of project.objects) for (const k of o.keyframes || []) if (k.pos && o.kind !== 'light') { xs.push(k.pos[0]); zs.push(k.pos[2]); }
   if (!xs.length) return;
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  const pad = 4 * setScale(), minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
   planView.cx = (minX + maxX) / 2; planView.cz = (minZ + maxZ) / 2;
   const w = Math.max(160, planCanvas.width), h = Math.max(120, planCanvas.height);
-  planView.scale = clamp(Math.min(w / Math.max(4, maxX - minX + 4), h / Math.max(4, maxZ - minZ + 4)), 3, 80);
+  planView.scale = clamp(Math.min(w / Math.max(pad, maxX - minX + pad), h / Math.max(pad, maxZ - minZ + pad)), 3, 80 / setScale());
 }
 
 function drawPlanView(st) {
@@ -651,7 +682,7 @@ function drawPlanView(st) {
   // Subtle meter grid
   planCtx.strokeStyle = '#171b24';
   planCtx.lineWidth = 1;
-  const gStep = planScale < 6 ? 10 : planScale < 14 ? 2 : 1;
+  const gStep = planScale < 6 ? 10 : planScale < 14 ? 2 : planScale < 130 ? 1 : 0.1;
   const [wx0, wz0] = planToWorld(0, 0), [wx1, wz1] = planToWorld(w, h);
   for (let gx = Math.floor(wx0 / gStep) * gStep; gx <= wx1; gx += gStep) {
     const [sx] = toScreen(gx, 0);
@@ -663,8 +694,8 @@ function drawPlanView(st) {
     planCtx.strokeStyle = gz === 0 ? '#232a38' : '#151922';
     planCtx.beginPath(); planCtx.moveTo(0, sy); planCtx.lineTo(w, sy); planCtx.stroke();
   }
-  planCtx.fillStyle = '#4b5366'; planCtx.font = '9px Consolas, monospace';
-  planCtx.fillText(`${gStep} m grid`, 6, h - 6);
+  planCtx.fillStyle = '#4b5366'; planCtx.font = '10px Consolas, monospace';
+  planCtx.fillText(gStep < 1 ? '10 cm grid' : `${gStep} m grid`, 6, h - 6);
 
   // Draw objects
   for (const obj of project.objects) {
@@ -679,6 +710,11 @@ function drawPlanView(st) {
     } else if (obj.kind === 'cue') {
       planCtx.fillStyle = '#f5a623';
       planCtx.beginPath(); planCtx.arc(sx, sy, 4, 0, Math.PI * 2); planCtx.fill();
+    } else if (obj.kind === 'light') {
+      planCtx.strokeStyle = obj.color || '#ffffff'; planCtx.beginPath(); planCtx.arc(sx, sy, 5, 0, Math.PI * 2); planCtx.stroke();
+    } else if (obj.kind === 'mesh' || obj.highlight) {
+      planCtx.fillStyle = obj.color || '#c96a5b'; planCtx.strokeStyle = '#fff';
+      planCtx.fillRect(sx - bw / 2, sy - bd / 2, bw, bd); planCtx.strokeRect(sx - bw / 2, sy - bd / 2, bw, bd);
     } else {
       planCtx.fillStyle = 'rgba(130, 140, 160, 0.25)';
       planCtx.strokeStyle = 'rgba(130, 140, 160, 0.55)';
@@ -689,6 +725,12 @@ function drawPlanView(st) {
 
   // Moving subjects: dashed travel line start → end
   for (const obj of project.objects) {
+    if (hasChannel(obj, 'pos')) {
+      planCtx.setLineDash([3, 3]); planCtx.strokeStyle = (obj.color || '#8b92a6') + '99'; planCtx.beginPath();
+      obj.keyframes.filter(k => k.pos).forEach((k, i) => { const q = toScreen(k.pos[0], k.pos[2]); if (i) planCtx.lineTo(...q); else planCtx.moveTo(...q); });
+      planCtx.stroke(); planCtx.setLineDash([]);
+      continue;
+    }
     if (!obj.posEnd || obj.posEnd.every((v, i) => Math.abs(v - obj.posStart[i]) < 1e-3)) continue;
     const [ax, ay] = toScreen(obj.posStart[0], obj.posStart[2]), [bx, by] = toScreen(obj.posEnd[0], obj.posEnd[2]);
     planCtx.setLineDash([3, 3]); planCtx.strokeStyle = (obj.kind === 'pill' ? obj.color : '#8b92a6') + '99';
@@ -760,12 +802,15 @@ planCanvas.addEventListener('pointerdown', (e) => {
   }
   // Pills / props: drag their current position (shifts start+end together)
   const st = evaluateCameraAt(project, currentT, false);
-  for (const obj of project.objects) {
+  // small things first: a click on the shoe must not grab the backdrop it stands on
+  const area = (o) => (['cove', 'plane'].includes(o.kind) ? 1e6 : 0) + (o.size?.[0] || 1) * (o.size?.[2] || 1);
+  for (const obj of [...project.objects].sort((a, b) => area(a) - area(b))) {
+    if (['cove', 'plane'].includes(obj.kind) && obj.id !== selectedObjId) continue;
     const p = evaluateObjectPos(obj, st.clocks.storyT, project.duration);
     const [sx, sy] = planToScreen(p[0], p[2]);
     const r = Math.max(8, (obj.size?.[0] || 1) * planView.scale * 0.5);
     if (Math.hypot(mx - sx, my - sy) < r) {
-      planDragObj = { id: obj.id, w0: planToWorld(mx, my), s0: [...obj.posStart], e0: [...(obj.posEnd || obj.posStart)] };
+      planDragObj = { id: obj.id, w0: planToWorld(mx, my) };
       selectedObjId = obj.id; gizmoTarget = 'object'; updateGizmoAttachment(); rebuildObjectListUI();
       noteAction(`Moved ${obj.name} (plan)`);
       return;
@@ -779,7 +824,7 @@ planCanvas.addEventListener('wheel', (e) => {
   const rect = planCanvas.getBoundingClientRect();
   const mx = e.clientX - rect.left, my = e.clientY - rect.top;
   const [wx, wz] = planToWorld(mx, my);
-  planView.scale = clamp(planView.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 2, 120);
+  planView.scale = clamp(planView.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 2, 120 / setScale());
   const [nx, nz] = planToWorld(mx, my);
   planView.cx += wx - nx; planView.cz += wz - nz;
 }, { passive: false });
@@ -805,9 +850,8 @@ window.addEventListener('pointermove', (e) => {
     const obj = project.objects.find(o => o.id === planDragObj.id);
     if (!obj) return;
     const [wx, wz] = planToWorld(mx, my);
-    const dx = wx - planDragObj.w0[0], dz = wz - planDragObj.w0[1];
-    obj.posStart = [+(planDragObj.s0[0] + dx).toFixed(3), planDragObj.s0[1], +(planDragObj.s0[2] + dz).toFixed(3)];
-    obj.posEnd = [+(planDragObj.e0[0] + dx).toFixed(3), planDragObj.e0[1], +(planDragObj.e0[2] + dz).toFixed(3)];
+    const dx = r3(wx - planDragObj.w0[0]), dz = r3(wz - planDragObj.w0[1]);
+    if (dx || dz) { moveObject(obj, [dx, 0, dz]); planDragObj.w0[0] += dx; planDragObj.w0[1] += dz; }
     syncObjectInspector();
   }
 });
@@ -844,16 +888,17 @@ window.addEventListener('pointermove', (e) => {
 
   if (e.buttons === 2 || e.shiftKey) {
     // Truck / pedestal camera position
+    const k = 0.015 * setScale();
     const p = [
-      st.pos[0] - right.x * dx * 0.015 + up.x * dy * 0.015,
-      Math.max(0.15, st.pos[1] - right.y * dx * 0.015 + up.y * dy * 0.015),
-      st.pos[2] - right.z * dx * 0.015 + up.z * dy * 0.015,
+      st.pos[0] - right.x * dx * k + up.x * dy * k,
+      Math.max(camFloor(), st.pos[1] - right.y * dx * k + up.y * dy * k),
+      st.pos[2] - right.z * dx * k + up.z * dy * k,
     ];
     upsertCameraAtPlayhead({ pos: p });
   } else {
     // Pan / tilt aim point (unlocks tracking automatically if dragged)
     project.trackedSubject = null;
-    const dist = Math.max(2.0, st.distToAim);
+    const dist = Math.max(2.0 * setScale(), st.distToAim);
     const aim = [
       st.aim[0] + right.x * dx * 0.004 * dist - up.x * dy * 0.004 * dist,
       st.aim[1] + right.y * dx * 0.004 * dist - up.y * dy * 0.004 * dist,
@@ -877,8 +922,8 @@ finalCanvas.addEventListener('wheel', (e) => {
   } else {
     // Scroll dollies camera forward/backward along view axis
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(finalCam.quaternion);
-    const step = (e.deltaY < 0 ? 0.35 : -0.35);
-    const p = [st.pos[0] + fwd.x * step, Math.max(0.15, st.pos[1] + fwd.y * step), st.pos[2] + fwd.z * step];
+    const step = (e.deltaY < 0 ? 0.35 : -0.35) * setScale();
+    const p = [st.pos[0] + fwd.x * step, Math.max(camFloor(), st.pos[1] + fwd.y * step), st.pos[2] + fwd.z * step];
     upsertCameraAtPlayhead({ pos: p });
   }
 }, { passive: false });
@@ -898,7 +943,7 @@ function pickFocusAtMouse(e) {
     // DOF works in view-space Z (distance along the lens axis), not ray length
     const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(finalCam.quaternion);
     const viewZ = hits[0].distance * ray.ray.direction.dot(camFwd);
-    const d = +clamp(viewZ, 0.3, 40).toFixed(2);
+    const d = +clamp(viewZ, project.sceneScale === 'tabletop' ? 0.05 : 0.3, 40).toFixed(project.sceneScale === 'tabletop' ? 3 : 2);
     project.autoFocus = false;
     document.getElementById('chkAutoFocus').checked = false;
     noteAction(`Focus pulled to ${d}m`);
@@ -920,7 +965,8 @@ function upsertCameraAtPlayhead(patch = {}, forceNewKey = false) {
       : k.includes('focusDist') ? `Focus ${(+patch.focusDist).toFixed(2)}m` : k.includes('roll') ? `Roll ${Math.round(patch.roll)}°` : k.includes('pos') ? 'Moved camera' : k.includes('aim') ? 'Re-aimed camera' : 'Camera key');
   }
   const st = evaluateCameraAt(project, currentT, false);
-  const nearIdx = nearestKeyInShot(currentT, 0.08);
+  let nearIdx = nearestKeyInShot(currentT, 0.08);
+  if (project.loop && nearIdx === project.keyframes.length - 1 && nearIdx > 0 && !activeCuts(project).length) nearIdx = 0;
 
   if (nearIdx >= 0) {
     Object.assign(project.keyframes[nearIdx], patch);
@@ -942,6 +988,7 @@ function upsertCameraAtPlayhead(patch = {}, forceNewKey = false) {
   } else if (project.keyframes[selectedKfIndex]) {
     Object.assign(project.keyframes[selectedKfIndex], patch);
   }
+  syncLoopKeys(project);
   renderTimeline();
   refreshAudit();
 }
@@ -987,7 +1034,8 @@ const timeline = new Timeline(document.getElementById('tlCanvas'), {
   selectObject: (id) => { selectedObjId = id; gizmoTarget = 'object'; document.getElementById('btnGizmoCam').classList.remove('active'); updateGizmoAttachment(); rebuildObjectListUI(); },
   shotBounds: (t) => shotBounds(t),
   live: (label) => { noteAction(label); bumpVersion(); },
-  commit: (label) => { noteAction(label); bumpVersion(); refreshAudit(); syncOpticsUI(); scheduleSync(true); },
+  selectedObject: () => selectedObjId,
+  commit: (label) => { syncLoopKeys(project); noteAction(label); bumpVersion(); refreshAudit(); syncOpticsUI(); scheduleSync(true); },
   addKey: () => { noteAction('Added camera key'); upsertCameraAtPlayhead({}, true); },
   addCut: () => addHardCutAtPlayhead(),
   play: () => { if (!isPlaying) togglePlay(); },
@@ -1016,6 +1064,8 @@ function renderOffscreen(t, width, height, opts, consume) {
   const prevW = glRenderer.domElement.width, prevH = glRenderer.domElement.height;
   glRenderer.setSize(width, height, false);
   directorGroup.visible = false;
+  renderPass = 'export';
+  plainDepth = Boolean(opts.plainDepth);
   applyRenderLook(project.look, false);
 
   try {
@@ -1030,6 +1080,7 @@ function renderOffscreen(t, width, height, opts, consume) {
         focusDistance: st.focusDist,
         sensorHeight: st.gateHeight,
         dofEnabled: opts.dof ?? project.dofEnabled,
+        depthEps: project.sceneScale === 'tabletop' ? 0.008 : 0.05,
       },
       samples,
       (tSub) => setSceneAtTime(tSub, true),
@@ -1041,6 +1092,7 @@ function renderOffscreen(t, width, height, opts, consume) {
     return consume(glRenderer.domElement);
   } finally {
     project.look = prevLook;
+    renderPass = 'final'; plainDepth = false;
     glRenderer.setSize(prevW, prevH, false);
     applyRenderLook(project.look, false);
   }
@@ -1066,7 +1118,13 @@ function shutterSamplesFor(t, width, height) {
     const pts = grid.map(p => p.clone());
     for (const o of project.objects || []) {
       if (o.kind === 'cue') continue;
-      const p = evaluateObjectPos(o, st.clocks.storyT, project.duration), [w, h] = o.size || [0.5, 1.8, 0.5];
+      const [w, h, dz] = o.size || [0.5, 1.8, 0.5], grp = hasObjectKeys(o) && meshMap.get(o.id);
+      if (grp) {   // keyed objects also turn and grow: measure their real corners
+        grp.updateMatrixWorld(true);
+        for (const x of [-w / 2, w / 2]) for (const y of [0, h]) for (const z of [-dz / 2, dz / 2]) pts.push(new THREE.Vector3(x, y, z).applyMatrix4(grp.matrixWorld));
+        continue;
+      }
+      const p = evaluateObjectPos(o, st.clocks.storyT, project.duration);
       for (const dx of [-w / 2, w / 2]) for (const y of [0, h]) pts.push(new THREE.Vector3(p[0] + dx, p[1] + y, p[2]));
     }
     return pts.map(p => {
@@ -1085,7 +1143,7 @@ function shutterSamplesFor(t, width, height) {
 }
 
 function renderOffscreenDataURL(t, width, height, overrideLook = null, useFullMotionBlur = true, dof = undefined) {
-  return renderOffscreen(t, width, height, { look: overrideLook, motionBlur: useFullMotionBlur, dof }, (glCanvas) => {
+  return renderOffscreen(t, width, height, { look: overrideLook, motionBlur: useFullMotionBlur, dof, plainDepth: overrideLook === 'depth' }, (glCanvas) => {
     const tmpCanvas = document.createElement('canvas');
     tmpCanvas.width = width; tmpCanvas.height = height;
     tmpCanvas.getContext('2d').drawImage(glCanvas, 0, 0, width, height, 0, 0, width, height);
@@ -1146,11 +1204,12 @@ function exportFramesSheet() {
   });
 }
 
-function buildFramesSheetDataURL() {
-  const cols = 4, rows = 3, count = 12;
+/** Storyboard sheet: 12 even steps, or the given times. Each panel says when it is, what moves, and whether the rig can do it. */
+function buildFramesSheetCanvas(wanted = null, cols = 4) {
+  const count = wanted?.length || 12, rows = Math.ceil(count / (cols = Math.min(cols, count)));
   const asp = ASPECTS[project.aspect] || ASPECTS['16:9'];
   const tw = 480, th = Math.round(tw / asp.ratio);
-  const pad = 12, labelH = 26;
+  const pad = 12, labelH = 46;
   const sheet = document.createElement('canvas');
   sheet.width = cols * (tw + pad) + pad;
   sheet.height = rows * (th + labelH + pad) + pad;
@@ -1158,18 +1217,15 @@ function buildFramesSheetDataURL() {
   ctx.fillStyle = '#0d0f14';
   ctx.fillRect(0, 0, sheet.width, sheet.height);
 
-  const imgPromises = [];
-  for (let i = 0; i < count; i++) {
-    const t = (i / (count - 1)) * project.duration;
+  const panels = [];
+  {
+    for (let i = 0; i < count; i++) {
+    const t = wanted ? clamp(wanted[i], 0, project.duration) : (i / (count - 1)) * project.duration;
     const st = evaluateCameraAt(project, t, false);
-    const dataUrl = renderOffscreenDataURL(t, tw, th, null, false);
-    imgPromises.push(new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
         const col = i % cols, row = Math.floor(i / cols);
         const x = pad + col * (tw + pad);
         const y = pad + row * (th + labelH + pad);
-        ctx.drawImage(img, x, y, tw, th);
+        renderOffscreen(t, tw, th, { look: null, motionBlur: false }, (gl) => { ctx.drawImage(gl, 0, 0, gl.width, gl.height, x, y, tw, th); });
         ctx.fillStyle = '#181c24';
         ctx.fillRect(x, y + th, tw, labelH);
         ctx.fillStyle = '#e59a3c';
@@ -1178,13 +1234,45 @@ function buildFramesSheetDataURL() {
         ctx.fillStyle = '#cfd5e6';
         ctx.font = '12px monospace';
         ctx.fillText(`S${st.shotIndex + 1} · ${Math.round(st.lens)}mm · f/${st.aperture.toFixed(1)} · H ${st.pos[1].toFixed(1)}m${st.clocks.storyScale < 0.95 ? ` · ${st.clocks.storyScale.toFixed(2)}×` : ''}`, x + 112, y + th + 17);
-        resolve();
-      };
-      img.src = dataUrl;
-    }));
+        const rig = momentStatus(project, t), doing = (project.objects || []).filter(o => hasObjectKeys(o) && o.kind !== 'light').map(o => [o.id, o.kind === 'cue' ? (renderStateAt(o, t, st.clocks.storyT, project.duration, 'export').visible ? 'showing' : null) : activityAt(o, st.clocks.storyT)])
+          .concat((project.objects || []).filter(o => o.kind === 'cue' && !hasObjectKeys(o) && renderStateAt(o, t, st.clocks.storyT, project.duration, 'export').visible).map(o => [o.id, 'showing'])).filter(([, a]) => a).map(([id, a]) => `${id}: ${a}`);
+        const mark = (project.markers || []).find(m => Math.abs(m.t - t) < 0.02)?.label;
+        ctx.font = '12px monospace';
+        ctx.fillStyle = rig.ok ? '#7ee2b8' : '#ff6b6b';
+        const status = rig.ok ? 'rig ok' : `TOO FAST ${rig.over.join(' ')}`;
+        ctx.fillText(status, x + 8, y + th + 36);
+        ctx.fillStyle = '#cfd5e6';
+        ctx.fillText([mark && `"${mark}"`, ...doing].filter(Boolean).join('  '), x + 18 + ctx.measureText(status).width, y + th + 36, tw - 30 - ctx.measureText(status).width);
+        if (!rig.ok) { ctx.strokeStyle = '#ff3b3b'; ctx.lineWidth = 4; ctx.strokeRect(x - 2, y - 2, tw + 4, th + labelH + 4); }
+        panels.push({ t: +t.toFixed(3), rigOk: rig.ok, ...(rig.ok ? {} : { over: rig.over }), ...(doing.length ? { objects: doing } : {}), ...(mark ? { marker: mark } : {}) });
+    }
   }
+  return { sheet, panels };
+}
+const buildFramesSheetDataURL = async () => { await modelsReady(); return buildFramesSheetCanvas().sheet.toDataURL('image/png'); };
 
-  return Promise.all(imgPromises).then(() => sheet.toDataURL('image/png'));
+/**
+ * One picture of any project for the server (Claude's inline images). job: { mode: still | depth | sheet | preview, t, width,
+ * height, times, inlineWidth }. Returns base64 { png (the full file), jpeg (small, to look at), width, height, panels }.
+ */
+async function takePicture(proj, job) {
+  loadProject(proj);
+  await modelsReady(); rebuildWorldMeshes();
+  let full, panels;
+  if (job.mode === 'sheet') ({ sheet: full, panels } = buildFramesSheetCanvas(job.times?.length ? job.times : null, job.times?.length === 2 ? 2 : job.times?.length <= 9 && job.times?.length !== 4 && job.times?.length !== 8 ? 3 : 4));
+  else {
+    full = document.createElement('canvas'); full.width = job.width; full.height = job.height;
+    renderOffscreen(job.t || 0, job.width, job.height, { look: job.mode === 'depth' ? 'depth' : null, motionBlur: job.mode === 'still', dof: job.mode === 'depth' ? false : undefined, plainDepth: job.mode === 'depth' }, (gl) => { full.getContext('2d').drawImage(gl, 0, 0, gl.width, gl.height, 0, 0, full.width, full.height); });
+  }
+  const strip = (url) => url.slice(url.indexOf(',') + 1), out = { width: full.width, height: full.height, panels };
+  if (job.file !== false) out.png = strip(full.toDataURL('image/png'));
+  if (job.inlineWidth) {
+    const k = Math.min(1, job.inlineWidth / Math.max(full.width, full.height)), small = document.createElement('canvas');
+    small.width = Math.round(full.width * k); small.height = Math.round(full.height * k);
+    const c = small.getContext('2d'); c.imageSmoothingQuality = 'high'; c.drawImage(full, 0, 0, small.width, small.height);
+    out.jpeg = strip(small.toDataURL('image/jpeg', 0.86));
+  }
+  return out;
 }
 
 let webmBusy = false;
@@ -1304,7 +1392,9 @@ function setExportStatus(msg) {
 }
 
 let easyUI = null;   // easy_ui.js: start screen, help, Claude panel, camera check
-const KIND_NAMES = { pill: 'Person', box: 'Wall / box', pillar: 'Pillar', cone: 'Tree', vehicle: 'Vehicle', cue: 'Effect' };
+const KIND_NAMES = { pill: 'Person', box: 'Wall / box', pillar: 'Pillar', cone: 'Tree', vehicle: 'Vehicle', cue: 'Effect', cylinder: 'Round block', sphere: 'Ball', plane: 'Flat surface', cove: 'Backdrop', mesh: '3D model', light: 'Light' };
+const SHAPE_NAMES = { '': 'Flash ball', sphere: 'Glowing ball', box: 'Glowing box', strip: 'Glowing strip', disc: 'Glowing disc', ring: 'Shockwave ring', burst: 'Particle burst', cone: 'Light beam' };
+const LIGHT_NAMES = { key: 'Main light', rim: 'Light from behind', strip: 'Light strip', fill: 'Soft fill light' };
 function fmtTime(s) {
   const m = Math.floor(s / 60);
   const sec = (s % 60).toFixed(2).padStart(5, '0');
@@ -1314,6 +1404,16 @@ function fmtTime(s) {
 function refreshAudit() {
   const a = runPhysicsAudit(project);
   easyUI?.onAudit(a);
+}
+
+/** "Fix the speed for me" in the camera check. Returns what is left to say, in plain words. */
+function fitRig() {
+  const r = fitToRig(project);
+  syncLoopKeys(project);
+  noteAction('Made the camera move possible'); bumpVersion(); renderTimeline(); syncOpticsUI(); refreshAudit();
+  if (!r.changes.length) return 'Nothing had to change.';
+  return r.fits ? `Done. The camera now tops out at ${r.after.maxSpeed} m per second and ${r.after.maxRot}° per second.`
+    : 'Calmer now, but still too fast in places. Make the video longer or the move shorter.';
 }
 
 /** Shots can follow their own person; change what is in effect at the playhead, or the click would seem to do nothing. */
@@ -1331,7 +1431,7 @@ function rebuildObjectListUI() {
     row.className = 'obj-item' + (obj.id === selectedObjId ? ' active' : '');
     const isTracked = trackedIdAt(project, currentT) === obj.id;
     row.innerHTML = `
-      <span class="obj-dot" style="background:${obj.kind === 'pill' || obj.kind === 'cue' ? obj.color : '#8b92a6'}"></span>
+      <span class="obj-dot" style="background:${hasOwnColor(obj) ? obj.color || '#c96a5b' : '#8b92a6'}"></span>
       <span class="obj-name">${escapeHtml(obj.name)}${isTracked ? ' <span title="The camera follows this">🎯</span>' : ''}</span>
       <span class="obj-kind">${KIND_NAMES[obj.kind] || obj.kind}</span>
     `;
@@ -1351,6 +1451,21 @@ function rebuildObjectListUI() {
   syncObjectInspector();
 }
 
+const hasOwnColor = (o) => ['pill', 'cue', 'light'].includes(o.kind) || o.highlight === true;
+const el = (id) => document.getElementById(id);
+const setFields = (ids, values) => ids.forEach((id, i) => { if (document.activeElement !== el(id)) el(id).value = r3(values[i]); });
+/** Position, turn and points of the selected object: these follow the red line. */
+let inspectorSig = '';
+function syncObjectLive() {
+  const obj = project.objects.find(o => o.id === selectedObjId);
+  if (!obj || !hasObjectKeys(obj)) { inspectorSig = ''; return; }
+  const sig = `${projVersion}|${obj.id}|${currentT}`;
+  if (sig === inspectorSig) return;
+  inspectorSig = sig;
+  const s = evaluateObject(obj, storyNow(), project.duration);
+  setFields(['objKX', 'objKY', 'objKZ'], s.pos); setFields(['objRX', 'objRY', 'objRZ'], s.rot);
+}
+
 function syncObjectInspector() {
   const panel = document.getElementById('objectInspector');
   const obj = project.objects.find(o => o.id === selectedObjId);
@@ -1358,8 +1473,29 @@ function syncObjectInspector() {
   panel.style.display = 'block';
   document.getElementById('objName').value = obj.name;
   document.getElementById('objColor').value = obj.color || '#c96a5b';
-  document.getElementById('objColorRow').style.display = (obj.kind === 'pill' || obj.kind === 'cue') ? 'block' : 'none';
-  document.getElementById('objDotRow').style.display = obj.kind === 'pill' ? 'flex' : 'none';
+  const show = (id, on, as = 'block') => { el(id).style.display = on ? as : 'none'; };
+  show('objColorRow', hasOwnColor(obj));
+  show('objOwnColorRow', !['pill', 'cue', 'light'].includes(obj.kind), 'flex');
+  el('objHighlight').checked = obj.highlight === true;
+  const choices = obj.kind === 'cue' ? SHAPE_NAMES : obj.kind === 'light' ? LIGHT_NAMES : null;
+  show('objShapeRow', choices);
+  if (choices) {
+    el('objShapeLabel').textContent = obj.kind === 'cue' ? 'Effect shape' : 'Kind of light (a guide for you and the AI prompt, never in the picture)';
+    el('objShape').innerHTML = Object.entries(choices).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+    el('objShape').value = obj.kind === 'cue' ? obj.shape || '' : obj.light || 'key';
+  }
+  show('objSidesRow', obj.kind === 'cylinder');
+  if (document.activeElement !== el('objSides')) el('objSides').value = obj.sides || 64;
+  show('objShowRow', obj.kind !== 'light', '');   // '' keeps pro-only hiding in charge
+  el('objRenderIn').value = obj.renderIn || 'both';
+  const keyed = hasObjectKeys(obj);
+  show('objKeyedRow', keyed);
+  show('btnObjStill', keyed, '');
+  document.querySelectorAll('.obj-line').forEach(x => { x.style.display = keyed && hasChannel(obj, 'pos') ? 'none' : 'block'; });
+  el('objSizeLabel').textContent = obj.shape === 'ring' ? 'Size: first radius, thickness, last radius (m)' : obj.shape === 'burst' ? 'Size: spread, height, particle size (m)' : 'Size: width, height, depth (m)';
+  inspectorSig = ''; syncObjectLive();
+  document.getElementById('objDotRow').style.display = obj.kind === 'light' ? 'none' : 'flex';
+  document.getElementById('objFacingDot').parentElement.style.display = obj.kind === 'pill' ? '' : 'none';
   document.getElementById('objCueRow').style.display = obj.kind === 'cue' ? 'block' : 'none';
   document.getElementById('objFacingDot').checked = obj.facingDot !== false;
   [document.getElementById('objSX').value, document.getElementById('objSY').value, document.getElementById('objSZ').value] = obj.posStart;
@@ -1424,6 +1560,12 @@ function syncOpticsUI() {
   document.getElementById('chkAutoDepth').checked = project.autoNormalizeDepth !== false;
   document.getElementById('sldDepthFar').value = project.depthFar ?? 26;
   document.getElementById('valDepthFar').textContent = `${project.depthFar ?? 26}m`;
+  document.getElementById('sldDepthNear').value = project.depthNear ?? 0.6;
+  document.getElementById('valDepthNear').textContent = `${project.depthNear ?? 0.6}m`;
+  document.getElementById('chkLoop').checked = project.loop === true;
+  { const lim = limitsFor(project, rigAt(project, currentT).rigDef);
+    for (const [id, key] of [['limSpeed', 'maxSpeed'], ['limTurn', 'maxDegPerS']]) { el(id).placeholder = lim[key]; if (document.activeElement !== el(id)) el(id).value = project.rigLimits?.[key] ?? ''; } }
+  document.getElementById('chkTabletop').checked = project.sceneScale === 'tabletop';
   document.getElementById('chkMbPreview').checked = Boolean(project.motionBlurPreview);
 
   if (project.keyframes[selectedKfIndex]) {
@@ -1507,10 +1649,52 @@ function initStaticUI() {
         cue:     { name: 'VFX Flash',  size: [0.65, 0.65, 0.65], color: '#f5a623', posStart: [0, 1.5, -2], posEnd: [0, 1.5, -2], cueStart: +currentT.toFixed(2), cueEnd: +(currentT + 0.3).toFixed(2) },
       }[kind];
       if (kind === 'pill') Object.assign(defaults, nextPillIdentity(project.objects));
+      if (project.sceneScale === 'tabletop') {
+        defaults.size = starterSize(kind, null, true);
+        for (const k of ['posStart', 'posEnd']) defaults[k] = defaults[k].map(v => +(v * 0.2).toFixed(3));
+      }
       project.objects.push({ id, kind, rotY: 0, ...defaults });
       selectedObjId = id;
       rebuildWorldMeshes();
     });
+  });
+  /** New object standing next to whatever the scene is about, at a size that fits the scene. */
+  const addObject = (kind, name, extra = {}) => {
+    const hero = project.objects.find(o => o.id === trackedIdAt(project, currentT)), at = hero ? evaluateObjectPos(hero, storyNow(), project.duration) : [0, 0, 0], k = setScale();
+    const size = starterSize(kind, extra.shape, project.sceneScale === 'tabletop');
+    const pos = kind === 'cove' ? [0, 0, 0] : kind === 'plane' ? [0, 0, 0] : kind === 'light' ? [at[0] + 2 * k, 2 * k + at[1], at[2] + 2 * k] : kind === 'cue' ? at : [at[0] + 1.2 * k, 0, at[2]];
+    const id = `${kind.toUpperCase()}_${Date.now().toString().slice(-5)}`;
+    project.objects.push({ id, kind, name, rotY: 0, size, color: '#888888', posStart: pos.map(r3), posEnd: pos.map(r3), ...extra });
+    selectedObjId = id;
+    noteAction(`Added ${name}`);
+    rebuildWorldMeshes(); refreshAudit();
+  };
+  const under = (b) => { const r = b.getBoundingClientRect(); return [r.left, r.bottom + 2]; };
+  el('btnAddShape').addEventListener('click', (e) => showMenu([
+    { label: 'Round block', action: () => addObject('cylinder', 'Round block', { sides: 64 }) },
+    { label: 'Hexagon block', action: () => addObject('cylinder', 'Hexagon block', { sides: 6 }) },
+    { label: 'Ball', action: () => addObject('sphere', 'Ball') },
+    { label: 'Flat surface', action: () => addObject('plane', 'Flat surface') },
+    { label: 'Studio backdrop', action: () => addObject('cove', 'Studio backdrop') },
+    { label: 'Light (guide only, not in the picture)', action: () => addObject('light', 'Main light', { light: 'key', color: '#ffe9c9' }) },
+    { sep: true },
+    { label: '3D model from a file…  (GLB, glTF, OBJ)', action: () => el('fileImportModel').click() },
+  ], ...under(e.currentTarget)));
+  el('btnAddEffect').addEventListener('click', (e) => showMenu(['ring', 'burst', 'strip', 'disc', 'cone', 'sphere', 'box'].map(shape => ({
+    label: SHAPE_NAMES[shape],
+    action: () => addObject('cue', SHAPE_NAMES[shape], { shape, color: shape === 'ring' ? '#d8cfc0' : '#f5a623', cueStart: r3(currentT), cueEnd: r3(Math.min(project.duration, currentT + (['ring', 'burst'].includes(shape) ? 0.75 : 2))) }),
+  })), ...under(e.currentTarget)));
+  el('fileImportModel').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try {
+      const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = no; r.readAsDataURL(f); });
+      const m = await (await fetch('/api/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: f.name, data }) })).json();
+      if (!m.ok) throw new Error(m.error);
+      const L = project.sceneScale === 'tabletop' ? 0.3 : 1;
+      addObject('mesh', f.name.replace(/\.[^.]+$/, '').slice(0, 40), { model: m.model, size: m.proportions.map(v => +(v * L).toFixed(4)), color: '#c96a5b' });
+      toast(`Added the 3D model. Its longest side is ${L * 100} cm; change the size on the left if needed`, 'ok');
+    } catch (err) { toast(`Could not add the 3D model: ${escapeHtml(err.message || 'the studio did not answer')}`, 'warn'); }
   });
 
   // Object inspector live bindings
@@ -1529,9 +1713,50 @@ function initStaticUI() {
   bindObjField('objEX', (o, el) => { o.posEnd[0] = +el.value; });
   bindObjField('objEY', (o, el) => { o.posEnd[1] = +el.value; });
   bindObjField('objEZ', (o, el) => { o.posEnd[2] = +el.value; });
-  bindObjField('objW', (o, el) => { o.size[0] = Math.max(0.05, +el.value); });
-  bindObjField('objH', (o, el) => { o.size[1] = Math.max(0.05, +el.value); });
-  bindObjField('objD', (o, el) => { o.size[2] = Math.max(0.05, +el.value); });
+  bindObjField('objW', (o, el) => { o.size[0] = Math.max(0.005, +el.value); });
+  bindObjField('objH', (o, el) => { o.size[1] = Math.max(0.002, +el.value); });
+  bindObjField('objD', (o, el) => { o.size[2] = Math.max(0.005, +el.value); });
+  bindObjField('objHighlight', (o, el) => { o.highlight = el.checked; if (el.checked && (!o.color || o.color === '#888888')) o.color = '#c96a5b'; });
+  bindObjField('objShape', (o, el) => {
+    if (o.kind === 'light') { o.light = el.value; return; }
+    const was = JSON.stringify(o.size) === JSON.stringify(starterSize('cue', o.shape, project.sceneScale === 'tabletop'));
+    if (o.name === SHAPE_NAMES[o.shape || '']) o.name = SHAPE_NAMES[el.value];
+    if (el.value) o.shape = el.value; else delete o.shape;
+    if (was || ['ring', 'burst'].includes(el.value)) o.size = starterSize('cue', o.shape, project.sceneScale === 'tabletop');   // their three numbers mean something else
+  });
+  el('objSides').addEventListener('change', (e) => { const o = project.objects.find(x => x.id === selectedObjId); if (o) { o.sides = clamp(Math.round(+e.target.value) || 64, 3, 64); rebuildWorldMeshes(); } });
+  bindObjField('objRenderIn', (o, el) => { if (el.value === 'both') delete o.renderIn; else o.renderIn = el.value; });
+  ['objKX', 'objKY', 'objKZ'].forEach((id, i) => bindObjField(id, (o, f) => {
+    if (f.value === '' || !Number.isFinite(+f.value)) return;
+    const cur = evaluateObjectPos(o, storyNow(), project.duration);
+    moveObject(o, [0, 1, 2].map(c => (c === i ? +f.value - cur[c] : 0)));
+  }));
+  ['objRX', 'objRY', 'objRZ'].forEach((id, i) => bindObjField(id, (o, f) => {
+    if (f.value === '' || !Number.isFinite(+f.value)) return;
+    const rot = evaluateObject(o, storyNow(), project.duration).rot.slice(); rot[i] = +f.value;
+    turnObject(o, rot);
+  }));
+  el('btnObjPoint').addEventListener('click', () => { if (selectedObjId) { timeline.addObjectPoint(selectedObjId, currentT); syncObjectInspector(); toast('Point added. Move the red line, then drag the object to where it should be by then', 'ok'); } });
+  el('btnObjStill').addEventListener('click', () => { timeline.clearObjectPoints(selectedObjId); syncObjectInspector(); });
+  for (const [id, key] of [['limSpeed', 'maxSpeed'], ['limTurn', 'maxDegPerS']]) el(id).addEventListener('change', (e) => {
+    const lim = { ...(project.rigLimits || {}) };
+    if (+e.target.value > 0) lim[key] = +e.target.value; else delete lim[key];
+    if (Object.keys(lim).length) project.rigLimits = lim; else delete project.rigLimits;
+    noteAction('Changed the camera limits'); refreshAudit();
+  });
+  el('chkLoop').addEventListener('change', (e) => {
+    if (e.target.checked) project.loop = true; else delete project.loop;
+    syncLoopKeys(project); noteAction(e.target.checked ? 'Endless loop on' : 'Endless loop off'); renderTimeline(); refreshAudit();
+    if (e.target.checked && activeCuts(project).length) toast('This video has several shots. The loop then jumps from the last shot to the first, like a cut', '');
+  });
+  el('chkTabletop').addEventListener('change', (e) => {
+    if (e.target.checked) project.sceneScale = 'tabletop'; else delete project.sceneScale;
+    noteAction(e.target.checked ? 'Tabletop size' : 'Normal size'); planView.needsFit = true; pathLine.userData.sig = ''; refreshAudit();
+  });
+  el('sldDepthNear').addEventListener('input', (e) => {
+    project.autoNormalizeDepth = false; project.depthNear = Math.min(+e.target.value, (project.depthFar ?? 26) - 0.1);
+    syncOpticsUI();
+  });
   bindObjField('objCueStart', (o, el) => { o.cueStart = +el.value; });
   bindObjField('objCueEnd', (o, el) => { o.cueEnd = +el.value; });
 
@@ -1556,7 +1781,7 @@ function initStaticUI() {
   document.getElementById('sldDepthFar').addEventListener('input', (e) => {
     project.autoNormalizeDepth = false;
     document.getElementById('chkAutoDepth').checked = false;
-    project.depthFar = +e.target.value;
+    project.depthFar = Math.max(+e.target.value, (project.depthNear ?? 0.6) + 0.1);
     document.getElementById('valDepthFar').textContent = `${project.depthFar}m`;
   });
 
@@ -1669,6 +1894,7 @@ function initStaticUI() {
   document.getElementById('selDuration').addEventListener('change', (e) => {
     noteAction(`Timeline duration ${e.target.value}s`);
     setDuration(project, +e.target.value);
+    syncLoopKeys(project);
     timeline.fit();
     currentT = clamp(currentT, 0, project.duration);
     document.getElementById('expEnd').value = String(project.duration);
@@ -2182,6 +2408,7 @@ const STARTERS = [
   { id: 'alley_chase', name: 'Chase scene', meta: '12 s, 3 shots, bullet time' },
   { id: 'product_comp', name: 'Product photo', meta: 'Portrait picture (4:5)' },
   { id: 'dialogue_two', name: 'Two people talking', meta: 'Over the shoulder, 2 shots' },
+  { id: 'product_tabletop', name: 'Product video', meta: '10 s, product on a plinth' },
   { id: 'minimal_void', name: 'Empty stage', meta: 'One person, nothing else' },
 ];
 
@@ -2356,6 +2583,8 @@ function loadProject(nextProj, { preserveTime = false } = {}) {
   renderTimeline();
   refreshAudit();
   planView.needsFit = true;
+  if (project.sceneScale === 'tabletop') { directorCam.position.set(1.5, 1.7, 2.1); orbitControls.target.set(0, 0.3, 0); }   // the default view is metres away
+  else if (directorCam.position.length() < 4) { directorCam.position.set(16, 22, 24); orbitControls.target.set(0, 1.5, -2); }
 }
 
 // ============================================================================
@@ -2366,6 +2595,8 @@ window.FRAMEZERO_API = {
   getProject: () => structuredClone(project),
   renderFrameDataURL: (t, w, h, fullMB = true) => renderOffscreenDataURL(t, w, h, null, fullMB),
   renderDepthDataURL: (t, w, h) => renderOffscreenDataURL(t, w, h, 'depth', false, false),
+  takePicture,
+  ready: () => modelsReady(),   // imported 3D models are loaded
   renderSheetDataURL: () => buildFramesSheetDataURL(),
   getState: () => ({
     t: currentT, rev: liveRev, version: projVersion, live: liveConnected, playing: isPlaying, selectedKfIndex, selectedObjId,
@@ -2388,12 +2619,12 @@ function frameDirectorOn(id) {
     const g = meshMap.get(id), o = project.objects.find(x => x.id === id);
     if (!g || !o) return;
     target.copy(g.position); target.y += (o.size?.[1] || 1) * 0.5;
-    size = Math.max(1.5, ...(o.size || [1, 1, 1]));
+    size = Math.max(1.5 * setScale(), ...(o.size || [1, 1, 1]));
   }
   const dir = new THREE.Vector3().subVectors(directorCam.position, orbitControls.target);
   dir.y = 0; if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
   dir.normalize();
-  const dist = size * 3.2 + 3;
+  const dist = size * 3.2 + 3 * setScale();
   directorCam.position.copy(target).addScaledVector(dir, dist * 0.55).add(new THREE.Vector3(0, dist * 0.85, 0));
   orbitControls.target.copy(target);
   orbitControls.update();
@@ -2412,6 +2643,10 @@ window.FRAMEZERO_DEBUG = {
     const r = directorCanvas.getBoundingClientRect();
     return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
   },
+  planScreenOfObject(id) {
+    const r = planCanvas.getBoundingClientRect(), p = evaluateObjectPos(project.objects.find(o => o.id === id), storyNow(), project.duration), [x, y] = planToScreen(p[0], p[2]);
+    return { x: r.left + x, y: r.top + y };
+  },
   planScreenOfKey(i) {
     const k = project.keyframes[i];
     const [sx, sy] = planToScreen(k.pos[0], k.pos[2]);
@@ -2423,7 +2658,7 @@ window.FRAMEZERO_DEBUG = {
 // ============================================================================
 // BOOT & MAIN LOOP
 // ============================================================================
-easyUI = HEADLESS ? null : initEasyUI({ toast, copyText, escapeHtml, startFrom: startFromExample, openProjects: openProjectDrawer, timeline });
+easyUI = HEADLESS ? null : initEasyUI({ toast, copyText, escapeHtml, startFrom: startFromExample, openProjects: openProjectDrawer, timeline, fitRig, seek: (t) => { setPlaying(false); currentT = clamp(t, 0, project.duration); timeline.ensureVisible(currentT); syncOpticsUI(); } });
 initStaticUI();
 fetch('/api/profile')
   .then(r => r.ok ? r.json() : null)
@@ -2471,6 +2706,7 @@ function animate(now) {
   lastDrawMs = now; drawnT = currentT;
   renderFrame();
   timeline.draw();
+  syncObjectLive();
 }
 wake();
 requestAnimationFrame(animate);

@@ -19,6 +19,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import * as ops from './lib/studio_ops.mjs';
+import { CLOCKS, rangeShape, vec3, objectsShape, objectKeysShape, cameraKeyShape, keyframesShape, opticsShape, rigShape, warpsShape, noteShape, markerShape, sceneShape } from './lib/mcp_shapes.mjs';
 import { requestAppWindow } from './lib/app_window.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -110,11 +111,17 @@ async function getProfile() {
 // ---------------------------------------------------------------------------
 // Tool helpers
 // ---------------------------------------------------------------------------
-const ok = (obj) => ({ content: [{ type: 'text', text: typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2) }] });
+/** A handler may return `_image` (base64 JPEG): it is sent as a picture next to the text. */
+const ok = (obj) => {
+  if (typeof obj === 'string') return { content: [{ type: 'text', text: obj }] };
+  const { _image, ...rest } = obj;
+  return { content: [{ type: 'text', text: JSON.stringify(rest, null, 2) }, ...(_image ? [{ type: 'image', data: _image, mimeType: 'image/jpeg' }] : [])] };
+};
 const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: ${err?.message || err}` }] });
 
 function tool(server, name, description, shape, handler) {
-  server.registerTool(name, { description, inputSchema: shape }, async (args, extra) => {
+  // strict: a misspelt or unknown field is an error that names the field, never silently dropped
+  server.registerTool(name, { description, inputSchema: z.object(shape).strict() }, async (args, extra) => {
     try { return ok(await handler(args || {}, extra)); } catch (e) { log(name, 'failed:', e.message); return fail(e); }
   });
 }
@@ -163,15 +170,16 @@ async function mutate(label, fn) {
   const audit = ops.runPhysicsAudit(next);
   const { project: _drop, ...rest } = result;
   return { ok: true, label: typeof label === 'function' ? label(result) : label, rev: live.rev, liveClients: live.clients,
-    ...rest, audit: { pass: audit.pass, issues: audit.issues } };
+    ...rest, audit: { pass: audit.pass, issues: audit.issues, ...(audit.details.length ? { details: audit.details.map(({ message: _m, ...d }) => d) } : {}) } };
 }
 
-const vec3 = z.array(z.number()).length(3);
-const rangeShape = {
-  shot: z.number().int().min(1).optional().describe('1-based shot index (window between cuts). Overrides t0/t1.'),
-  t0: z.number().min(0).optional().describe('Range start in playback seconds'),
-  t1: z.number().min(0).optional().describe('Range end in playback seconds'),
-};
+/** A picture of a project: file in exports/ (not for previews) plus a small copy to look at. */
+async function picture(payload, inline = true) {
+  const r = await api('/api/render-offline', { method: 'POST', body: { source: 'mcp', ...payload, ...(inline ? { inlineWidth: payload.mode === 'sheet' ? 1280 : 960 } : {}) }, timeoutMs: 10 * 60 * 1000 });
+  if (!r.data.ok) throw new Error(r.data.error || 'Render failed');
+  return r.data;
+}
+
 
 // ---------------------------------------------------------------------------
 // Server definition
@@ -183,7 +191,8 @@ export function buildServer() {
       'FrameZero Studio is a local 3D camera/optical previs studio (Hybrid Depth environment + basic-colour pill subjects + real lens DOF & shutter motion blur) for AI image comps and HappyWan 4.0 (≤45s) / Seedance 2.5 (≤30s) video previs. ' +
       'Use these tools whenever the user talks about their scene, shot, camera or FrameZero, even in casual words ("make the camera circle the person"). ' +
       'All tools edit ONE live project that is mirrored instantly into the studio window on the user\'s screen. The user is usually not a 3D expert: describe results in plain words, not coordinates. ' +
-      'Start with studio_open + studio_get_state. Coordinates: metres, Y-up, -Z is "into the scene". Times are playback seconds. ' +
+      'Start with studio_open + studio_get_state. Units: metres, degrees, seconds. Axes: +Y up, -Z is "into the scene", an object faces local +Z (its white dot). A position is the middle of an object\'s underside (its base), so y = 0 stands on the ground. ' + CLOCKS + ' ' +
+      'To build or rebuild a scene use ONE studio_apply_scene call: it returns the camera check and a storyboard picture. For products start from the starter product_tabletop. Look at your work with studio_preview; fix "too fast" with studio_fit_to_rig. ' +
       'Prefer studio_camfix / studio_apply_move for camera changes, check studio_audit, then studio_compile_prompt and studio_render. studio_undo reverts the last change (yours or the user\'s).' },
   );
 
@@ -233,24 +242,26 @@ export function buildServer() {
 
   tool(server, 'studio_new_project', 'Create a new live project (optionally from a starter scene) and show it in the studio. Never overwrites a saved project: if the name is taken it becomes name_2, name_3… (see `name` in the result).', {
     name: z.string().describe('Project name (letters, digits, _ and -)'),
-    starter: z.enum(['alley_chase', 'product_comp', 'dialogue_two', 'minimal_void']).optional(),
+    starter: z.enum(ops.STARTERS).optional().describe('product_tabletop = 30 cm product on a plinth with backdrop and light markers, tabletop scale. Default minimal_void (human scale)'),
     duration: z.number().min(1).max(120).optional(),
+    loop: z.boolean().optional().describe('Seamless loop: the last camera key becomes a copy of the first'),
     aspect: z.enum(['16:9', '9:16', '21:9', '4:5', '3:2', '1:1']).optional(),
     save: z.boolean().optional().describe('Also write projects/<name>.json now (default true)'),
-  }, async ({ name: wanted, starter = 'minimal_void', duration, aspect, save = true }) => {
+  }, async ({ name: wanted, starter = 'minimal_void', duration, aspect, loop, save = true }) => {
     await ensureServer();
     const name = await freeName(wanted);
-    const p = ops.normalizeProject({ ...ops.createStarterScene(starter), name, ...(aspect ? { aspect } : {}) });
+    let p = ops.normalizeProject({ ...ops.createStarterScene(starter), name, ...(aspect ? { aspect } : {}) });
     if (duration) {
       ops.setDuration(p, duration);   // subjects keep their speed
       p.keyframes = p.keyframes.filter(k => k.t <= duration);
       p.cuts = p.cuts.filter(c => c < duration - 0.05);
     }
     if (!p.keyframes.length) p.keyframes = ops.createStarterScene('minimal_void').keyframes.slice(0, 1);
+    if (loop) p = ops.setOptics(p, { loop: true }).project;
     const live = await pushLive(p, `New project "${name}" (${starter})`);
     let file = null;
     if (save) file = (await api(`/api/projects/${encodeURIComponent(name)}`, { method: 'POST', body: p })).data.file;
-    return { ok: true, name: p.name, file, rev: live.rev, shots: ops.shotList(p) };
+    return { ok: true, name: p.name, file, rev: live.rev, shots: ops.shotList(p), objects: p.objects.map(o => ({ id: o.id, kind: o.kind, size: o.size, pos: o.posStart })), ...(p.trackedSubject ? { trackedSubject: p.trackedSubject } : {}) };
   });
 
   tool(server, 'studio_load_project', 'Load projects/<name>.json into the live studio.', {
@@ -280,80 +291,68 @@ export function buildServer() {
   });
 
   // 4. state -----------------------------------------------------------------
-  tool(server, 'studio_get_state', 'Return the live project (including the user\'s latest manual edits), per-shot list, evaluated camera telemetry (position, aim, lens, f-stop, focus, FOV, velocity m/s, rotation °/s, distance to hero, 3-clock state) and the physics audit.', {
+  tool(server, 'studio_get_state', 'Return the live project (including the user\'s latest manual edits), per-shot list, evaluated camera telemetry (position, aim, lens, f-stop, focus, FOV, velocity m/s, rotation °/s, distance to the tracked subject, position and speed of every moving object, the three clocks) and the camera check. Short by default; ask for more with include.', {
+    include: z.array(z.enum(ops.STATE_PARTS)).optional().describe('Parts to return in full (default ["telemetry","audit"]); the others come back as a count'),
     times: z.array(z.number()).optional().describe('Playback times to evaluate telemetry at (default: start + middle of every shot + end)'),
     full: z.boolean().optional().describe('Return the complete raw project JSON too (default false)'),
-  }, async ({ times, full }) => {
+  }, async ({ times, full, include }) => {
     const { project, summary } = await getLive();
-    const out = { rev: summary.rev, lastChange: { source: summary.source, label: summary.label }, liveClients: summary.clients, canUndo: summary.canUndo, ...ops.stateSummary(project, times) };
+    const out = { rev: summary.rev, lastChange: { source: summary.source, label: summary.label }, liveClients: summary.clients, canUndo: summary.canUndo, ...ops.stateSummary(project, times, include) };
     if (full) out.project = project;
     return out;
   });
 
   // 5. objects ---------------------------------------------------------------
-  const objShape = z.object({
-    id: z.string().optional().describe('Existing id to update, or new id'),
-    kind: z.enum(['pill', 'box', 'pillar', 'cone', 'vehicle', 'cue']).optional(),
-    name: z.string().optional(),
-    color: z.string().optional().describe('Hex colour; pills should use muted basics (e.g. #c96a5b terracotta, #5d7ea3 slate blue)'),
-    size: vec3.optional().describe('[width, height, depth] metres'),
-    posStart: vec3.optional().describe('Position at story time 0 ([x, y, z], y = ground)'),
-    posEnd: vec3.optional().describe('Position at the end of story time (linear motion)'),
-    rotY: z.number().optional().describe('Yaw in radians (facing dot is local +Z)'),
-    facingDot: z.boolean().optional(),
-    cueStart: z.number().optional().describe('VFX cue visible from (playback s)'),
-    cueEnd: z.number().optional(),
-    keepMotion: z.boolean().optional().describe('When updating posStart only, keep the existing posEnd'),
-  });
-  tool(server, 'studio_set_objects', 'Add, update or remove scene objects: hero pills (subjects), boxes/walls, pillars, cones (trees), vehicles and timed emissive VFX cues. Also sets the tracked subject the camera aims/focuses on.', {
-    upsert: z.array(objShape).optional(),
-    remove: z.array(z.string()).optional(),
-    trackedSubject: z.string().nullable().optional().describe('Object id to track (null = free aim)'),
+  tool(server, 'studio_set_objects', 'Add, update or remove scene objects: hero pills (people), boxes, pillars, cones, vehicles, cylinders, spheres, planes, studio coves, imported models, light markers and glowing effects (cues). Also sets the tracked subject. Every position is the middle of the underside. A field that does nothing for that kind is refused by name.', {
+    ...objectsShape,
   }, async (a) => mutate(
     (r) => `Objects: ${r.touched.length ? 'set ' + r.touched.join(', ') : ''}${r.removed.length ? ' removed ' + r.removed.join(', ') : ''}${a.trackedSubject !== undefined ? ` · tracking ${a.trackedSubject || 'off'}` : ''}`.trim(),
     (p) => ops.setObjects(p, a)));
 
+  tool(server, 'studio_set_object_keys', 'Animate one object with keyframes: lift, float, turn, slam, grow, appear, disappear; effects also fade. Example, a shoe that rests, lifts and slams: [{t:0,pos:[0,0.35,0],easing:"hold"},{t:1.55,pos:[0,0.35,0],easing:"ease"},{t:2.2,pos:[0,0.62,0],rot:[0,25,8],easing:"catmull"},{t:4.55,pos:[0,0.66,0],rot:[0,40,0],easing:"slam"},{t:4.85,pos:[0,0.35,0],rot:[0,0,0],easing:"hold"}]. Times are STORY seconds. removeTimes happen first; a key within half a frame of an existing one updates it. Returns all keys and the peak speed.', {
+    ...objectKeysShape,
+  }, async (a) => mutate((r) => `Animated ${a.id} (${r.keyframes.length} keys)`, (p) => ops.setObjectKeys(p, a)));
+
+  tool(server, 'studio_import_model', 'Import a .glb, .gltf or .obj file from this computer as a plain untextured stand-in shape (kind mesh): fitted to the given size, standing on the ground, shown in one colour. Only use a file the user named.', {
+    file: z.string().describe('Full path of the model file'),
+    id: z.string().optional().describe('Object id (default from the file name); an existing object with this id takes the new shape and keeps its animation'),
+    longestSide: z.number().positive().optional().describe('Real length of the longest side in metres (default 0.3 in tabletop scenes, else 1)'),
+    upAxis: z.enum(['y', 'z']).optional().describe('z when the model lies on its back'),
+    pos: vec3.optional().describe('Where it stands (middle of the underside)'), rotY: z.number().optional().describe('Yaw in radians'), color: z.string().optional(),
+    track: z.boolean().optional().describe('Make it the tracked subject'),
+  }, async ({ file, id, longestSide, upAxis, pos, rotY, color, track }) => {
+    if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`);
+    if (fs.statSync(file).size > 120 * 1024 * 1024) throw new Error('The file is larger than 120 MB. Export a lighter version.');
+    await ensureServer();
+    const r = (await api('/api/models', { method: 'POST', body: { filename: path.basename(file), data: fs.readFileSync(file).toString('base64'), upAxis }, timeoutMs: 120000 })).data;
+    if (!r.ok) throw new Error(r.error);
+    return mutate(`Imported ${path.basename(file)}`, (p) => ({ ...ops.placeModel(p, r, { id, longestSide, pos, rotY, color, track, name: path.parse(file).name }), triangles: r.triangles }));
+  });
+
   // 6. camera / keyframes / cuts / optics -------------------------------------
-  tool(server, 'studio_set_camera', 'Set (or create) one camera keyframe at time t. Unspecified fields keep the value the camera currently has at t.', {
-    t: z.number().min(0),
-    pos: vec3.optional(), aim: vec3.optional(),
-    lens: z.number().min(8).max(300).optional(), roll: z.number().optional(),
-    aperture: z.number().min(1.2).max(22).optional(), focusDist: z.number().nullable().optional(),
-    easing: z.enum(['catmull', 'ease', 'robo_snap', 'linear', 'hold']).optional(),
+  tool(server, 'studio_set_camera', 'Set (or create) one camera keyframe at time t (CAMERA-clock seconds). Unspecified fields keep the value the camera currently has at t. A key within half a frame in the same shot is updated instead of doubled.', {
+    ...cameraKeyShape,
   }, async (a) => mutate(`Camera key @ ${a.t.toFixed(2)}s${a.lens ? ` · ${a.lens}mm` : ''}${a.aperture ? ` f/${a.aperture}` : ''}`,
     (p) => ops.setKeyframes(p, { keyframes: [a] })));
 
-  tool(server, 'studio_set_keyframes', 'Bulk edit camera keyframes: upsert by time, replace all, remove times, or clear a range.', {
-    mode: z.enum(['upsert', 'replace']).optional(),
-    keyframes: z.array(z.object({ t: z.number(), pos: vec3.optional(), aim: vec3.optional(), lens: z.number().optional(), roll: z.number().optional(),
-      aperture: z.number().optional(), focusDist: z.number().nullable().optional(), easing: z.enum(['catmull', 'ease', 'robo_snap', 'linear', 'hold']).optional() })).optional(),
-    removeTimes: z.array(z.number()).optional(),
-    clearRange: z.array(z.number()).length(2).optional(),
+  tool(server, 'studio_set_keyframes', 'Bulk edit camera keyframes. Order: clearRange and removeTimes first, then the upserts. Times are CAMERA-clock seconds and match existing keys of the same shot within half a frame. In a loop the last key always equals the first.', {
+    ...keyframesShape,
   }, async (a) => mutate((r) => `Keyframes ${a.mode === 'replace' ? 'replaced' : 'edited'} (${r.count} total)`, (p) => ops.setKeyframes(p, a)));
 
-  tool(server, 'studio_set_cuts', 'Set / add / remove hard cuts (playback seconds). Each new shot automatically gets its own starting key so cuts never interpolate.', {
+  tool(server, 'studio_set_cuts', 'Set / add / remove hard cuts (PLAYBACK seconds). Each new shot automatically gets its own starting key so cuts never interpolate.', {
     cuts: z.array(z.number()).optional().describe('Full replacement list'),
     add: z.array(z.number()).optional(), remove: z.array(z.number()).optional(),
   }, async (a) => mutate((r) => `Cuts: ${r.cuts.map(c => c.toFixed(2) + 's').join(', ') || 'none'} (${r.shots.length} shots)`, (p) => ops.setCuts(p, a)));
 
-  tool(server, 'studio_set_optics', 'Set framing & optics. Global: aspect, sensor, look (hybrid|depth|greybox|sketch), shutterAngle, dofEnabled, autoFocus, overlay, duration (subjects keep their speed: posEnd moves along), fps. Per-key over a shot/range (or whole timeline): lens mm, aperture f-stop, focusDist (m, null = auto), roll.', {
-    ...rangeShape,
-    aspect: z.enum(['16:9', '9:16', '21:9', '4:5', '3:2', '1:1']).optional(),
-    sensor: z.enum(['full_frame', 'super35', 'medium_format', 'anamorphic_2x']).optional(),
-    look: z.enum(['hybrid', 'depth', 'greybox', 'sketch']).optional(),
-    shutterAngle: z.number().min(0).max(360).optional(),
-    dofEnabled: z.boolean().optional(), autoFocus: z.boolean().optional(), motionBlurPreview: z.boolean().optional(),
-    overlay: z.enum(['thirds', 'golden', 'cross', 'safe', 'none']).optional(),
-    duration: z.number().min(1).max(120).optional(), fps: z.number().min(1).max(120).optional(),
-    lens: z.number().min(8).max(300).optional(), aperture: z.number().min(1.2).max(22).optional(),
-    focusDist: z.number().nullable().optional(), roll: z.number().optional(),
+  tool(server, 'studio_set_optics', 'Set framing & optics. Global: aspect, sensor, look (hybrid|depth|greybox|sketch), shutterAngle, dofEnabled, autoFocus, overlay, duration (subjects keep their speed: posEnd moves along), fps, sceneScale, loop, depth range. Per-key over a shot/range (or whole timeline): lens mm, aperture f-stop, focusDist (m, null = auto), roll; their t0 / t1 are CAMERA-clock seconds.', {
+    ...opticsShape,
   }, async (a) => mutate(() => {
     const parts = Object.entries(a).filter(([k, v]) => v !== undefined && !['t0', 't1'].includes(k)).map(([k, v]) => k === 'lens' ? `${v}mm` : k === 'aperture' ? `f/${v}` : `${k}=${v}`);
     return `Optics: ${parts.join(' · ')}`;
   }, (p) => ops.setOptics(p, a)));
 
   // 7. moves -----------------------------------------------------------------
-  tool(server, 'studio_apply_move', `Apply a built-in or saved signature camera move to a shot or time window (replaces keys in that window, sets the rig for that shot). Built-ins: ${ops.CAMERA_MOVES.map(m => `${m.id} (${m.desc})`).join('; ')}.`, {
+  tool(server, 'studio_apply_move', `Apply a built-in or saved signature camera move to a shot or time window (replaces keys in that window, sets the rig for that shot; times are PLAYBACK seconds; sizes follow the subject in tabletop scenes). Built-ins: ${ops.CAMERA_MOVES.map(m => `${m.id} (${m.desc})`).join('; ')}.`, {
     move: z.string().describe('Built-in move id or saved move name'),
     ...rangeShape,
     subject: z.string().optional().describe('Object id the move is built around (default tracked subject / first pill)'),
@@ -361,54 +360,64 @@ export function buildServer() {
   }, async (a) => mutate((r) => `Applied ${r.applied} ${r.range[0].toFixed(2)}–${r.range[1].toFixed(2)}s`, async (p) => ops.applyMove(p, a, await getProfile())));
 
   // 8. camfix ----------------------------------------------------------------
-  tool(server, 'studio_camfix', 'Deterministic camera fix over a shot / range / single time, with an undo snapshot. ops: closer (m toward aim), dolly (m along view axis, camera+aim), truck (m sideways), rise (m up), pan (deg yaw), tilt (deg pitch), roll (deg), lens (set mm via value), zoom (multiply focal length by amount), look_at (objectId or point). Keys are created at the range ends if missing.', {
+  tool(server, 'studio_camfix', 'Deterministic camera fix over a shot / range / single time, with an undo snapshot. ops: closer (m toward aim), dolly (m along view axis, camera+aim), truck (m sideways), rise (m up), pan (deg yaw), tilt (deg pitch), roll (deg), lens (set mm via value), zoom (multiply focal length by amount), look_at (objectId or point). Keys are created at the range ends if missing. look_at with track:true keeps following the object through the whole range (easing in and out), not just at the keys. Times are CAMERA-clock seconds.', {
     op: z.enum(['closer', 'dolly', 'truck', 'rise', 'pan', 'tilt', 'roll', 'lens', 'zoom', 'look_at']),
     ...rangeShape,
     t: z.number().optional().describe('Single time instead of a range'),
     amount: z.number().optional(), value: z.number().optional(),
-    objectId: z.string().optional(), point: vec3.optional(), track: z.boolean().optional(),
+    objectId: z.string().optional(), point: vec3.optional(), track: z.boolean().optional().describe('look_at only: keep following objectId in this range'),
   }, async (a) => mutate((r) => `Camfix ${a.op}${a.amount != null ? ' ' + a.amount : ''}${a.value != null ? ' ' + a.value : ''}${a.objectId ? ' → ' + a.objectId : ''} on ${r.range[0].toFixed(2)}–${r.range[1].toFixed(2)}s (${r.changed.length} keys)`,
     (p) => ops.camfix(p, a)));
 
   // 9. rig & shake -----------------------------------------------------------
-  tool(server, 'studio_set_rig_and_shake', `Set the camera rig (${Object.keys(ops.RIGS).join(', ')}), handheld shake (enabled, intensity 0–1, frequency Hz, breathing, walkBob, seed) and FPV turn banking (0–1). With shot/t0-t1 it creates a per-shot rig region; otherwise it sets the global rig.`, {
-    ...rangeShape,
-    rig: z.string().optional(),
-    shake: z.object({ enabled: z.boolean().optional(), intensity: z.number().optional(), frequency: z.number().optional(), breathing: z.number().optional(), walkBob: z.number().optional(), seed: z.number().optional() }).optional(),
-    fpvBank: z.number().min(0).max(1).optional(),
-    clear: z.boolean().optional().describe('Remove the rig region in that window'),
-    clearRegions: z.boolean().optional().describe('Remove all per-shot rig regions'),
+  tool(server, 'studio_set_rig_and_shake', `Set the camera rig (${Object.keys(ops.RIGS).join(', ')}), handheld shake (enabled, intensity 0–1, frequency Hz, breathing, walkBob, seed) and FPV turn banking (0–1). With shot/t0-t1 (PLAYBACK seconds) it creates a per-shot rig region; otherwise it sets the global rig. limits overrides what the check allows in this project.`, {
+    ...rigShape,
   }, async (a) => mutate(`Rig ${a.rig || ''}${a.shot ? ` on shot ${a.shot}` : ''}${a.shake ? ' · shake ' + JSON.stringify(a.shake) : ''}${a.fpvBank != null ? ` · FPV bank ${a.fpvBank}` : ''}`.trim(),
     (p) => ops.setRigAndShake(p, a)));
 
   // 10. time warps -----------------------------------------------------------
-  const warpShape = z.object({
-    id: z.string().optional(), name: z.string().optional(),
-    preset: z.enum(['bullet_time', 'slow_mo', 'hang_time', 'speed_burst', 'hold_camera']).optional(),
-    t0: z.number().optional(), t1: z.number().optional(),
-    storyScale: z.number().optional().describe('Subject/story clock speed (0.08 = near-frozen bullet time)'),
-    camScale: z.number().optional().describe('Camera clock speed (1 = camera keeps moving)'),
-    blend: z.number().optional().describe('Ease in/out seconds'),
-  });
-  tool(server, 'studio_set_time_warp', '3-clock speed ramps: add / update / remove Bullet Time, Slow-Mo, Hang Time, Speed Burst, Hold Camera blocks (storyScale = subjects, camScale = camera).', {
-    add: z.array(warpShape).optional(), update: z.array(warpShape).optional(), remove: z.array(z.string()).optional(), clear: z.boolean().optional(),
+  tool(server, 'studio_set_time_warp', '3-clock speed ramps: add / update / remove Bullet Time, Slow-Mo, Hang Time, Speed Burst, Hold Camera blocks (storyScale = subjects, camScale = camera). t0 / t1 are PLAYBACK seconds. After a warp, object keys (STORY clock) and camera keys (CAMERA clock) happen later in the video than their number says; telemetry shows all three clocks. If the motion is already keyed slow and only the prompt should say so, use slowMoIntent instead.', {
+    ...warpsShape,
   }, async (a) => mutate((r) => `Time warps: ${r.timeWarps.map(w => `${w.name} ${w.t0}–${w.t1}s`).join(', ') || 'none'}`, (p) => ops.setTimeWarp(p, a)));
 
   // 11. notes ----------------------------------------------------------------
-  tool(server, 'studio_set_notes', 'Timestamped action beats / dialogue notes (quoted text counts as dialogue; pacing is checked at ~2.5 words/sec).', {
-    notes: z.array(z.object({ t0: z.number(), t1: z.number().optional(), text: z.string() })).optional().describe('Full replacement list'),
-    add: z.array(z.object({ t0: z.number(), t1: z.number().optional(), text: z.string() })).optional(),
+  tool(server, 'studio_set_notes', 'Timestamped action beats / dialogue notes in PLAYBACK seconds (quoted text counts as dialogue; only those notes get a pacing check at ~2.5 words/sec).', {
+    notes: z.array(noteShape).optional().describe('Full replacement list'),
+    add: z.array(noteShape).optional(),
     removeAt: z.array(z.number()).optional(),
   }, async (a) => mutate((r) => `Notes: ${r.notes.length} beats`, (p) => ops.setNotes(p, a)));
 
-  tool(server, 'studio_set_markers', 'Timeline markers / bookmarks: named moments (e.g. "impact", "logo reveal") shown as flags on the ruler; the user jumps between them with [ and ].', {
-    markers: z.array(z.object({ t: z.number(), label: z.string().optional(), color: z.string().optional() })).optional().describe('Full replacement list'),
-    add: z.array(z.object({ t: z.number(), label: z.string().optional(), color: z.string().optional() })).optional(),
+  tool(server, 'studio_set_markers', 'Timeline markers / bookmarks in PLAYBACK seconds: named moments (e.g. "impact", "logo reveal") shown as flags on the ruler; the user jumps between them with [ and ].', {
+    markers: z.array(markerShape).optional().describe('Full replacement list'),
+    add: z.array(markerShape).optional(),
     removeAt: z.array(z.number()).optional(),
   }, async (a) => mutate((r) => `Markers: ${r.markers.length}`, (p) => ops.setMarkers(p, a)));
 
+  // everything in one call -----------------------------------------------------
+  tool(server, 'studio_apply_scene', 'Build or change a whole scene in ONE step, all or nothing: settings, objects, their animation, camera keys, rig, notes and markers. Parts you leave out stay as they are. Returns the camera check and a storyboard picture (at the markers if there are any). An error names the part and the field, and nothing is changed. Positions are the middle of an object\'s underside, in metres. ' + CLOCKS, {
+    ...sceneShape,
+    preview: z.boolean().optional().describe('false = no storyboard picture'),
+    label: z.string().optional().describe('Name of this step in the undo history'),
+  }, async ({ preview = true, label, ...spec }) => {
+    let next;
+    const out = await mutate((r) => label || `Scene: ${r.applied.join(', ') || 'no change'}`, (p) => { const r = ops.applyScene(p, spec); next = r.project; return r; });
+    const { objects, loop } = ops.runPhysicsAudit(next);
+    Object.assign(out, { objectPeaks: objects, ...(loop ? { loop } : {}) });
+    if (!preview) return out;
+    try {
+      const d = await picture({ project: next, mode: 'sheet', times: next.markers.length ? next.markers.slice(0, 24).map(m => m.t) : undefined });
+      return { ...out, sheet: d.path, panels: d.panels, _image: d.image };
+    } catch (e) { return { ...out, sheet: `No picture: ${e.message}` }; }   // the scene itself is in place
+  });
+
+  tool(server, 'studio_fit_to_rig', 'Makes a too-fast camera possible in one call: keeps every camera position and aim, softens robo_snap where that is enough, and otherwise moves keys in time (fast stretches borrow time from slow ones; the first and last key of each shot stay). Cuts, notes, markers and objects do not move. Returns every change and whatever still does not fit.', {
+    ...rangeShape,
+    method: z.enum(['auto', 'ease', 'retime']).optional().describe('ease = only soften; retime = only move keys; auto (default) = both'),
+    pin: z.array(z.number()).optional().describe('Key times that must not move, e.g. a top-down that has to land on an impact'),
+  }, async (a) => mutate((r) => `Fitted the camera to the rig (${r.changes.length} keys)`, (p) => ops.fitRig(p, a)));
+
   // 12. audit ----------------------------------------------------------------
-  tool(server, 'studio_audit', 'Run the full audit: rig rotation/speed limits, subject proximity, shot pacing (<0.7s / <2.0s), dialogue pace and model duration ceilings.', {}, async () => {
+  tool(server, 'studio_audit', 'Run the full check: rig rotation/speed limits, picture spin when passing over the subject, subject proximity, shot pacing (<0.7s / <2.0s), dialogue pace, loop seam and model duration ceilings. details[] gives every issue with t (PLAYBACK seconds), segment [tA, tB] (times of the camera keys around it), value and limit; objects[] gives the peak speed of everything that moves.', {}, async () => {
     const { project } = await getLive();
     const a = ops.runPhysicsAudit(project);
     const model = [];
@@ -418,12 +427,25 @@ export function buildServer() {
   });
 
   // 13. render ---------------------------------------------------------------
-  tool(server, 'studio_render', 'Render via headless Chrome (+FFmpeg for MP4) from the live project. modes: still (2K PNG, DOF + adaptive 9–64-sample motion blur), still4k, depth (crisp B&W depth PNG), sheet (12-panel frames sheet), mp4 (full take or start/end slice). Returns the absolute file path.', {
+  tool(server, 'studio_preview', 'Look at one moment right now: a small picture of the live project at playback time t, usually in well under a second. No file is written. Use it after every visual change.', {
+    t: z.number().min(0).describe('PLAYBACK seconds'), width: z.number().int().min(160).max(1280).optional().describe('Pixels (default 640)'),
+    look: z.enum(['hybrid', 'depth', 'greybox', 'sketch']).optional().describe('Only for this picture'),
+  }, async ({ t, width = 640, look }) => {
+    const { project } = await getLive(), r = await picture({ project: look ? { ...project, look } : project, mode: 'preview', t: Math.min(t, project.duration), width });
+    return { ok: true, t, width: r.width, height: r.height, now: ops.activeObjects(project, t), _image: r.image };
+  });
+
+  tool(server, 'studio_render', 'Render the live project. The picture comes back inline and as a file in exports/. modes: still (2K PNG, DOF + adaptive 9–64-sample motion blur), still4k, depth (crisp B&W depth PNG), sheet (storyboard: 12 even steps, or times[], or useMarkers; each panel shows its time, what the objects are doing, and a red border when the camera breaks a rig limit), mp4 (full take or start/end slice; the inline picture is 6 frames from the finished file). Times are PLAYBACK seconds.', {
     mode: z.enum(['still', 'still4k', 'depth', 'sheet', 'mp4']),
     t: z.number().optional().describe('Time for still/depth (default 0)'),
     start: z.number().optional(), end: z.number().optional(),
+    times: z.array(z.number().min(0)).min(1).max(24).optional().describe('sheet only: one panel per time'),
+    useMarkers: z.boolean().optional().describe('sheet only: one panel per timeline marker'),
+    inline: z.boolean().optional().describe('false = only the file path, no picture'),
     width: z.number().int().optional(), height: z.number().int().optional(),
-  }, async ({ mode, t = 0, start, end, width, height }, extra) => {
+  }, async ({ mode, t = 0, start, end, width, height, times, useMarkers, inline = true }, extra) => {
+    if (mode !== 'sheet' && (times || useMarkers)) throw new Error(`times and useMarkers only work with mode sheet (got ${mode})`);
+    if (mode === 'sheet' && (width || height)) throw new Error('width and height have no effect on a sheet');
     const { project } = await getLive();
     const ar = ({ '16:9': 16 / 9, '9:16': 9 / 16, '21:9': 21 / 9, '4:5': 4 / 5, '3:2': 3 / 2, '1:1': 1 })[project.aspect] || 16 / 9;
     let w = width, h = height;
@@ -431,9 +453,14 @@ export function buildServer() {
     const payload = { project, source: 'mcp', mode: mode === 'still4k' ? 'still' : mode, width: w, height: h,
       start: mode === 'mp4' ? (start ?? 0) : t, end: mode === 'mp4' ? (end ?? project.duration) : undefined, tag: mode === 'still4k' ? '4k' : undefined };
     await api('/api/live/activity', { method: 'POST', body: { source: 'mcp', text: `Rendering ${mode.toUpperCase()}…` } });
-    const r = await withRenderProgress(extra, (renderId) => api('/api/render-offline', { method: 'POST', body: { ...payload, renderId }, timeoutMs: 30 * 60 * 1000 }));
+    if (mode !== 'mp4') {
+      if (useMarkers && !project.markers.length) throw new Error('useMarkers: the project has no markers (add them with studio_set_markers)');
+      const d = await withRenderProgress(extra, () => picture({ ...payload, times: useMarkers ? project.markers.slice(0, 24).map(m => m.t) : times }, inline));
+      return { ok: true, mode, file: d.path, relative: d.output, bytes: d.bytes, width: d.width, height: d.height, ...(d.panels ? { panels: d.panels } : {}), _image: d.image };
+    }
+    const r = await withRenderProgress(extra, (renderId) => api('/api/render-offline', { method: 'POST', body: { ...payload, renderId, strip: inline }, timeoutMs: 30 * 60 * 1000 }));
     if (!r.data.ok) throw new Error(r.data.error || 'Render failed');
-    return { ok: true, mode, file: r.data.path, relative: r.data.output, bytes: r.data.bytes };
+    return { ok: true, mode, file: r.data.path, relative: r.data.output, bytes: r.data.bytes, ...(r.data.stripFrames ? { pictureShowsTimes: r.data.stripFrames.map(n => +((payload.start || 0) + n / (project.fps || 24)).toFixed(2)) } : {}), _image: r.data.image };
   });
 
   // 14. prompt ---------------------------------------------------------------
@@ -447,10 +474,16 @@ export function buildServer() {
   });
 
   // 15. undo / redo ----------------------------------------------------------
-  tool(server, 'studio_undo', 'Undo the last change to the live project (Claude\'s or the user\'s). steps > 1 undoes several.', {
+  tool(server, 'studio_undo', 'Undo the last change to the live project (Claude\'s or the user\'s). steps > 1 undoes several; toRev goes back to exactly how the project was after the call that returned that rev.', {
     steps: z.number().int().min(1).max(50).optional(),
-  }, async ({ steps = 1 }) => {
+    toRev: z.number().int().optional().describe('The rev number an earlier tool call returned'),
+  }, async ({ steps = 1, toRev }) => {
     await ensureServer();
+    if (toRev !== undefined) {
+      const d = (await api('/api/live/undo', { method: 'POST', body: { source: 'mcp', toRev } })).data;
+      if (!d.ok) throw new Error(d.error);
+      return { ok: true, reverted: d.reverted, rev: d.rev, canUndo: d.canUndo, canRedo: d.canRedo };
+    }
     const reverted = [];
     let last = null;
     for (let i = 0; i < steps; i++) {

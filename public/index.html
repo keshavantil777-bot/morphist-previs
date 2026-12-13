@@ -75,6 +75,9 @@
             <button class="btn btn-sm" data-add="cone">+ Tree</button>
             <button class="btn btn-sm" data-add="vehicle">+ Vehicle</button>
             <button class="btn btn-sm" data-add="cue" title="A short flash, such as an impact or explosion">+ Flash effect</button>
+            <button class="btn btn-sm" id="btnAddShape" title="Round block, ball, floor, studio backdrop, light or a 3D file of your own">+ More shapes</button>
+            <button class="btn btn-sm" id="btnAddEffect" title="Shockwave ring, particles, glowing strip, light beam">+ More effects</button>
+            <input id="fileImportModel" type="file" accept=".glb,.gltf,.obj" hidden />
           </div>
         </div>
 
@@ -104,7 +107,36 @@
             <label class="check"><input id="objFacingDot" type="checkbox" checked /> Show face direction</label>
             <button id="btnTrackSelected" class="btn btn-xs" title="Keep the camera aimed at this">Camera follows this</button>
           </div>
-          <div class="field">
+          <div class="field-row" id="objOwnColorRow">
+            <label class="check" title="It stands out from the grey scene, like a person does"><input id="objHighlight" type="checkbox" /> Show in its own color</label>
+          </div>
+          <div class="field" id="objShapeRow">
+            <label id="objShapeLabel">Effect shape</label>
+            <select id="objShape"></select>
+          </div>
+          <div class="field" id="objSidesRow">
+            <label>Number of sides (64 = round)</label>
+            <input id="objSides" type="number" min="3" max="64" step="1" />
+          </div>
+          <div class="field" id="objKeyedRow">
+            <label>At the red line: sideways, height, depth (m)</label>
+            <div class="xyz">
+              <input id="objKX" type="number" step="0.05" />
+              <input id="objKY" type="number" step="0.05" />
+              <input id="objKZ" type="number" step="0.05" />
+            </div>
+            <label>Turned: tilt, around, roll (°)</label>
+            <div class="xyz">
+              <input id="objRX" type="number" step="5" />
+              <input id="objRY" type="number" step="5" />
+              <input id="objRZ" type="number" step="5" />
+            </div>
+          </div>
+          <div class="field-row">
+            <button id="btnObjPoint" class="btn btn-xs" title="Remembers where it is at the red line. Move the red line, then drag it somewhere else">+ Movement point</button>
+            <button id="btnObjStill" class="btn-link">Remove its movement</button>
+          </div>
+          <div class="field obj-line">
             <label>Starts at: sideways, height, depth (m)</label>
             <div class="xyz">
               <input id="objSX" type="number" step="0.2" />
@@ -112,7 +144,7 @@
               <input id="objSZ" type="number" step="0.2" />
             </div>
           </div>
-          <div class="field">
+          <div class="field obj-line">
             <label>Ends at: sideways, height, depth (m)</label>
             <div class="xyz">
               <input id="objEX" type="number" step="0.2" />
@@ -121,11 +153,11 @@
             </div>
           </div>
           <div class="field">
-            <label>Size: width, height, depth (m)</label>
+            <label id="objSizeLabel">Size: width, height, depth (m)</label>
             <div class="xyz">
-              <input id="objW" type="number" step="0.1" min="0.05" />
-              <input id="objH" type="number" step="0.1" min="0.05" />
-              <input id="objD" type="number" step="0.1" min="0.05" />
+              <input id="objW" type="number" step="0.05" min="0" />
+              <input id="objH" type="number" step="0.05" min="0" />
+              <input id="objD" type="number" step="0.05" min="0" />
             </div>
           </div>
           <div class="field" id="objCueRow" style="display:none;">
@@ -134,6 +166,14 @@
               <input id="objCueStart" type="number" step="0.1" min="0" />
               <input id="objCueEnd" type="number" step="0.1" min="0" />
             </div>
+          </div>
+          <div class="field pro-only" id="objShowRow">
+            <label>Shown in</label>
+            <select id="objRenderIn">
+              <option value="both">Studio and saved files</option>
+              <option value="previz">Studio only</option>
+              <option value="export">Saved files only</option>
+            </select>
           </div>
         </div>
       </div>
@@ -281,7 +321,15 @@
           </div>
           <div class="slider-row pro-only">
             <label>Black starts at <span id="valDepthFar">26m</span></label>
-            <input id="sldDepthFar" type="range" min="4" max="80" step="0.5" value="26" />
+            <input id="sldDepthFar" type="range" min="0.5" max="80" step="0.5" value="26" />
+          </div>
+          <div class="slider-row pro-only">
+            <label>White ends at <span id="valDepthNear">0.6m</span></label>
+            <input id="sldDepthNear" type="range" min="0.05" max="10" step="0.05" value="0.6" />
+          </div>
+          <div class="field-row" style="margin-top:8px;">
+            <label class="check" title="The last frame matches the first, so the video repeats without a jump"><input id="chkLoop" type="checkbox" /> Endless loop</label>
+            <label class="check" title="For products on a table: camera moves, new shapes and the camera check use small sizes"><input id="chkTabletop" type="checkbox" /> Tabletop size</label>
           </div>
         </div>
 
@@ -374,6 +422,10 @@
           <div class="field">
             <label>Moves like a… <em id="rigRegionNote" class="rig-note"></em></label>
             <select id="selRig"></select>
+            <div class="field-row pro-only" style="margin-top:8px;" title="Only if your own camera rig differs. Empty = the limits of the chosen style">
+              <label class="tiny">My limits: m/s</label><input id="limSpeed" type="number" min="0.1" step="0.5" style="width:56px;" />
+              <span class="tiny">°/s</span><input id="limTurn" type="number" min="1" step="10" style="width:56px;" />
+            </div>
           </div>
           <div class="field pro-only">
             <label>How it leaves the selected point</label>

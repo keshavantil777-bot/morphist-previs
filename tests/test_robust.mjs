@@ -68,7 +68,7 @@ try {
   });
 
   await rep.step('repairProject: sound projects stay byte-identical, broken ones become usable', async () => {
-    for (const id of ['alley_chase', 'product_comp', 'dialogue_two', 'minimal_void']) {
+    for (const id of ['alley_chase', 'product_comp', 'dialogue_two', 'minimal_void', 'product_tabletop']) {
       const a = JSON.stringify(createStarterScene(id)), b = JSON.parse(a);
       repairProject(b);
       assert(JSON.stringify(b) === JSON.stringify(repairProject(JSON.parse(JSON.stringify(b)))), `${id}: not idempotent`);

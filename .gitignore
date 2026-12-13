@@ -5,3 +5,4 @@ qa_screenshots/cycle_*/
 .live_session*.json
 .app_state.json
 FrameZero Studio.exe
+models/

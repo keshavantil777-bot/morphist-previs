@@ -5,7 +5,8 @@
 //   3. Seedance 2.5 (up to 30s)
 
 import { SENSORS, RIGS, BASIC_PALETTE } from './presets.js';
-import { evaluateCameraAt, evaluateObjectPos, len3, sub3, rigAt, trackedIdAt } from './camera_engine.js';
+import { evaluateCameraAt, evaluateObjectPos, len3, sub3, rigAt, trackedIdAt, cameraUpAt, isHero } from './camera_engine.js';
+import { evaluateObject, hasObjectKeys, hasChannel, cueWindow, inExports, objectPoint, playbackAtStory } from './object_engine.js';
 
 /** m:ss or m:ss.s — one consistent timestamp style for every beat (video models key off it). */
 export function fmtTC(t) {
@@ -23,22 +24,26 @@ export function fmtTC(t) {
 export function describeFraming(project, t) {
   const st = evaluateCameraAt(project, t, false);
   const f = sub3(st.aim, st.pos); const fl = Math.hypot(...f) || 1; const fw = f.map(v => v / fl);
-  let r = [-fw[2], 0, fw[0]]; const rl = Math.hypot(r[0], r[2]) || 1; r = [r[0] / rl, 0, r[2] / rl];
+  const top = cameraUpAt(project, t, st);   // matters when looking straight down
+  let r = [fw[1] * top[2] - fw[2] * top[1], fw[2] * top[0] - fw[0] * top[2], fw[0] * top[1] - fw[1] * top[0]]; const rl = Math.hypot(...r) || 1; r = r.map(v => v / rl);
   const u = [r[1] * fw[2] - r[2] * fw[1], r[2] * fw[0] - r[0] * fw[2], r[0] * fw[1] - r[1] * fw[0]];
   const tanV = Math.tan((st.fovV * Math.PI / 180) / 2), tanH = Math.tan((st.fovH * Math.PI / 180) / 2);
   const out = [];
-  for (const o of (project.objects || []).filter(x => x.kind === 'pill')) {
-    const p = evaluateObjectPos(o, st.clocks.storyT, project.duration);
-    const h = o.size?.[1] || 1.8;
-    const c = [p[0], p[1] + h * 0.5, p[2]];
+  for (const o of (project.objects || []).filter(isHero)) {
+    const s = hasObjectKeys(o) ? evaluateObject(o, st.clocks.storyT, project.duration) : null;
+    if (s && !s.visible) continue;
+    const h = (o.size?.[1] || 1.8) * (s?.scale || 1);
+    const c = objectPoint(o, st.clocks.storyT, project.duration, 0.5);
     const d = sub3(c, st.pos);
     const z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
-    if (z < 0.2) continue;
-    const x = (d[0] * r[0] + d[2] * r[2]) / (z * tanH);
+    if (z < (project.sceneScale === 'tabletop' ? 0.02 : 0.2)) continue;
+    const x = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / (z * tanH);
     const y = (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / (z * tanV);
-    const frac = h / (2 * z * tanV);
+    const isPill = o.kind === 'pill', wide = isPill ? 0 : Math.max(o.size?.[0] || 0, o.size?.[2] || 0) * (s?.scale || 1);
+    const frac = Math.max(h / (2 * z * tanV), wide / (2 * z * tanH));   // a product is as big in frame as its longest side
     if (Math.abs(x) > 1.15 || Math.abs(y) > 1.6) continue;
-    const size = frac > 2.6 ? 'extreme close-up' : frac > 1.6 ? 'close-up' : frac > 1.15 ? 'medium close-up'
+    const size = !isPill ? (frac > 1.3 ? 'macro detail' : frac > 0.8 ? 'tight close-up' : frac > 0.45 ? 'close product shot' : frac > 0.2 ? 'product shot' : 'wide product shot')
+      : frac > 2.6 ? 'extreme close-up' : frac > 1.6 ? 'close-up' : frac > 1.15 ? 'medium close-up'
       : frac > 0.8 ? 'medium shot' : frac > 0.55 ? 'medium-full shot' : frac > 0.3 ? 'full shot' : frac > 0.12 ? 'wide shot' : 'extreme wide shot';
     const place = x < -0.45 ? 'left third' : x > 0.45 ? 'right third' : Math.abs(x) < 0.15 ? 'dead center' : x < 0 ? 'left of center' : 'right of center';
     out.push({ id: o.id, x: +x.toFixed(3), name: o.name || o.id, size, place, frac: +frac.toFixed(2) });
@@ -76,7 +81,7 @@ export function describeCameraMove(project, t0, t1) {
     const sp = subj ? evaluateObjectPos(subj, st.clocks.storyT, project.duration) : aim0;
     samples.push({ st, sp, subj });
   }
-  const a = samples[0], b = samples[N];
+  const a = samples[0], b = samples[N], k = project.sceneScale === 'tabletop' ? 0.15 : 1;   // small sets move by centimetres
   const fwd = (st) => { const d = sub3(st.aim, st.pos); const l = Math.hypot(d[0], d[1], d[2]) || 1; return d.map(v => v / l); };
   const yaw = (st) => Math.atan2(fwd(st)[0], -fwd(st)[2]) * 180 / Math.PI;
   const pitch = (st) => Math.asin(Math.max(-1, Math.min(1, fwd(st)[1]))) * 180 / Math.PI;
@@ -109,22 +114,114 @@ export function describeCameraMove(project, t0, t1) {
   const name = a.subj?.name || 'the subject';
   const orbits = hasSubj && Math.abs(orbit) > 35;
   const parts = [];
-  if (subjTravel > 1.0 && travel > 0.8 && !orbits) parts.push([subjTravel * 0.5, `travels ${travel.toFixed(1)}m with ${name}`]);
+  if (subjTravel > 1.0 * k && travel > 0.8 * k && !orbits) parts.push([subjTravel * 0.5 / k, `travels ${metres(travel)} with ${name}`]);
   if (orbits) parts.push([100, `orbits ${Math.round(Math.abs(orbit))}° ${orbit > 0 ? 'counter-clockwise' : 'clockwise'} around ${name}`]);
-  if (Math.abs(dDist) > 0.6) parts.push([Math.abs(dDist), dDist < 0 ? `dollies in ${Math.abs(dDist).toFixed(1)}m${hasSubj ? ` toward ${name}` : ''}` : `dollies out ${dDist.toFixed(1)}m${hasSubj ? ` from ${name}` : ''}`]);
-  if (Math.abs(dY) > 0.5) parts.push([Math.abs(dY) * 1.2, dY > 0 ? `cranes up ${dY.toFixed(1)}m` : `cranes down ${Math.abs(dY).toFixed(1)}m`]);
-  if (!orbits && Math.abs(lateral) > 0.8) parts.push([Math.abs(lateral) * 0.8, `trucks ${lateral > 0 ? 'right' : 'left'} ${Math.abs(lateral).toFixed(1)}m`]);
+  if (Math.abs(dDist) > 0.6 * k) parts.push([Math.abs(dDist) / k, dDist < 0 ? `dollies in ${metres(Math.abs(dDist))}${hasSubj ? ` toward ${name}` : ''}` : `dollies out ${metres(dDist)}${hasSubj ? ` from ${name}` : ''}`]);
+  if (Math.abs(dY) > 0.5 * k) parts.push([Math.abs(dY) * 1.2 / k, dY > 0 ? `cranes up ${metres(dY)}` : `cranes down ${metres(Math.abs(dY))}`]);
+  if (!orbits && Math.abs(lateral) > 0.8 * k) parts.push([Math.abs(lateral) * 0.8 / k, `trucks ${lateral > 0 ? 'right' : 'left'} ${metres(Math.abs(lateral))}`]);
   if (!orbits && Math.abs(pan) > 12) parts.push([peakPan > 90 ? 100 : Math.abs(pan) / 20, `${peakPan > 90 ? 'whip-pans' : 'pans'} ${pan > 0 ? 'right' : 'left'} ${Math.round(Math.abs(pan))}°`]);
   if (Math.abs(tilt) > 8) parts.push([Math.abs(tilt) / 20, `tilts ${tilt > 0 ? 'up' : 'down'} ${Math.round(Math.abs(tilt))}°`]);
   if (Math.abs(roll) > 90) parts.push([100, `${Math.abs(roll) >= 300 ? 'full barrel roll' : `rolls ${Math.round(Math.abs(roll))}°`}`]);
   else if (Math.abs(roll) > 6) parts.push([Math.abs(roll) / 30, `Dutch-rolls ${Math.round(roll)}°`]);
   const dl = b.st.lens - a.st.lens;
   if (Math.abs(dl) > 4) parts.push([Math.abs(dl) / 15, `${dl > 0 ? 'zooms in' : 'zooms out'} ${Math.round(a.st.lens)}→${Math.round(b.st.lens)}mm${travel > 0.5 && Math.sign(dDist) === Math.sign(dl) ? ' (dolly-zoom / vertigo)' : ''}`]);
-  if (!parts.length) parts.push([0, travel < 0.08 ? (subjTravel > 0.5 ? `static, locked-off as ${name} moves through frame` : 'static, locked-off') : 'subtle drift, near-static']);
+  if (!parts.length) parts.push([0, travel < 0.08 * k ? (subjTravel > 0.5 * k ? `static, locked-off as ${name} moves through frame` : 'static, locked-off') : 'subtle drift, near-static']);
   parts.sort((x, y) => y[0] - x[0]);       // signature moves (orbit / whip / barrel roll) always survive the cut
   const spd = travel / Math.max(0.1, t1 - t0);
-  const pace = spd > 4 ? ' — fast, energetic' : spd < 0.4 && travel > 0.08 ? ' — slow, deliberate' : '';
+  const pace = spd > 4 * k ? ' — fast, energetic' : spd < 0.4 * k && travel > 0.08 * k ? ' — slow, deliberate' : '';
   return parts.slice(0, 4).map(p => p[1]).join(', ') + pace;
+}
+
+const metres = (v) => (v < 0.995 && v < 0.6 ? `${Math.round(v * 100)}cm` : `${v.toFixed(1)}m`);
+
+// ---------------------------------------------------------------------------
+// What keyframed objects and effects do, in words a video model understands
+// ---------------------------------------------------------------------------
+/** [{ t0, t1, text }] in playback seconds, one entry per stretch of movement. */
+export function describeObjectMotion(project, o) {
+  if (!hasObjectKeys(o) || !inExports(o)) return [];
+  const out = [], ks = o.keyframes, at = (t) => evaluateObject(o, t, project.duration), n = o.name || o.id;
+  for (let i = 0; i < ks.length - 1; i++) {
+    const a = at(ks[i].t), b = at(ks[i + 1].t - 1e-4), c = at(ks[i + 1].t), mode = ks[i].easing || 'ease';
+    const t0 = playbackAtStory(project, ks[i].t), t1 = playbackAtStory(project, ks[i + 1].t), secs = Math.max(0.05, t1 - t0);
+    if (a.visible !== c.visible) out.push({ t0: t1, t1, text: `${n} ${c.visible ? 'appears' : 'disappears'}` });
+    if (!a.visible || o.kind === 'cue' || mode === 'hold') continue;
+    const dy = b.pos[1] - a.pos[1], flat = Math.hypot(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]), v = Math.hypot(dy, flat) / secs, hit = mode === 'slam' || mode === 'robo_snap';
+    const turn = b.rot.map((r, j) => r - a.rot[j]), bits = [];
+    if (dy < -0.01 && mode === 'bounce') bits.push(`drops ${metres(-dy)} and bounces to rest`);
+    else if (dy < -0.01) bits.push(`${hit || v > 0.9 ? 'slams down' : v < 0.1 ? 'sinks slowly' : 'lowers'} ${metres(-dy)}`);
+    else if (dy > 0.01) bits.push(`${v > 1.2 || hit ? 'shoots up' : v < 0.1 ? 'floats, drifting up' : 'lifts up'} ${metres(dy)}`);
+    if (flat > 0.01) bits.push(`${v > 1.2 ? 'shoots' : 'slides'} ${metres(flat)} sideways`);
+    const yaw = Math.abs(turn[1]), tip = Math.max(Math.abs(turn[0]), Math.abs(turn[2]));
+    if (!bits.length && (yaw > 3 || tip > 3)) bits.push('stays in place');
+    if (yaw > 3) bits.push(`rotating ${Math.round(yaw)}°${yaw / secs < 25 ? ' slowly' : ''}`);
+    if (tip > 3) bits.push(`tilting ${Math.round(tip)}°`);
+    if (Math.abs(b.scale - a.scale) > 0.02) bits.push(`${b.scale > a.scale ? 'growing' : 'shrinking'} to ${(b.scale / a.scale).toFixed(1)}× size`);
+    if (bits.length) out.push({ t0, t1, text: `${n} ${bits.join(', ')} in ${secs.toFixed(1)}s${hit && dy < -0.01 ? ', stopping dead on impact' : ''}` });
+  }
+  return out;
+}
+
+/** Playback [from, to] of an effect, from its window or its visible keys. */
+function cueTimes(project, c) {
+  if (c.cueStart === undefined && c.cueEnd === undefined && hasChannel(c, 'visible')) {
+    const on = c.keyframes.find(k => k.visible === true), off = on && c.keyframes.find(k => k.visible === false && k.t > on.t);
+    return [on ? playbackAtStory(project, on.t) : 0, off ? playbackAtStory(project, off.t) : project.duration];
+  }
+  return cueWindow(c, project.duration);
+}
+const CUE_TEXT = {
+  ring: (c) => `Expanding ring "${c.name}" is a shockwave racing outward over the surface to about ${metres((c.size?.[2] || 1) * 2)} across: real dust, air and pressure, never a solid hoop`,
+  burst: (c) => `Particle burst "${c.name}" is dust and small debris thrown out about ${metres((c.size?.[0] || 1) / 2)} from the impact, never floating balls`,
+  disc: (c) => `Flat glowing disc "${c.name}" is a pool of light on the surface, never an object`,
+  strip: (c) => `Glowing strip "${c.name}" is a real light strip with a soft glow on nearby surfaces`,
+  box: (c) => `Glowing box "${c.name}" is a lit panel or practical light with natural spill`,
+  cone: (c) => `Translucent cone "${c.name}" is a volumetric light beam through haze, never a solid shape`,
+  sphere: (c) => `Glowing sphere "${c.name}" is a practical light flash / transition pulse illuminating nearby surfaces, never a floating orb`,
+};
+
+function colourWord(hex) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+  if (!m) return String(hex || 'white');
+  const [r, g, b] = m.slice(1).map(x => parseInt(x, 16) / 255), hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo;
+  if (d < 0.22) return hi < 0.35 ? 'dim' : Math.abs(r - b) < 0.03 ? 'neutral white' : r > b ? 'warm white' : 'cool white';
+  const h = ((hi === r ? (g - b) / d : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60 + 360) % 360;
+  return [[15, 'red'], [42, 'orange'], [68, 'yellow'], [165, 'green'], [200, 'cyan'], [255, 'blue'], [290, 'violet'], [340, 'magenta'], [361, 'red']].find(x => h < x[0])[1];
+}
+/** "orange strip light from behind left, low" for every light object, as seen from the first frame. */
+function lightingLine(project) {
+  const lights = (project.objects || []).filter(o => o.kind === 'light');
+  if (!lights.length) return null;
+  const st = evaluateCameraAt(project, 0, false), hero = (project.objects || []).find(o => o.id === project.trackedSubject) || (project.objects || []).find(isHero);
+  const c = hero ? objectPoint(hero, 0, project.duration, 0.5) : st.aim, f = sub3(c, st.pos), l = Math.hypot(f[0], f[2]) || 1, fx = f[0] / l, fz = f[2] / l;
+  const role = { key: 'key light', rim: 'rim light', strip: 'strip light', fill: 'soft fill light' };
+  return `Lighting: ${lights.map(o => {
+    const d = sub3(objectPoint(o, 0, project.duration, 0.5), c), ahead = d[0] * fx + d[2] * fz, side = -d[0] * fz + d[2] * fx, flat = Math.hypot(ahead, side) || 1e-6;
+    const where = [ahead > flat * 0.4 ? 'behind the subject' : ahead < -flat * 0.4 ? 'the camera side' : '', side > flat * 0.4 ? 'right' : side < -flat * 0.4 ? 'left' : ''].filter(Boolean).join(', ');
+    const steep = Math.atan2(d[1], flat) * 180 / Math.PI;
+    return `${colourWord(o.color)} ${role[o.light] || 'light'} from ${where || 'above'}${steep > 25 ? ', high' : steep < -15 ? ', low' : ''}`;
+  }).join('; ')}. The fixtures themselves are never visible in frame.`;
+}
+
+/**
+ * A take that wanders and comes back (a loop, a long product move) has no single description: start and end look alike.
+ * Returns "[0:00–0:01.5] …; [0:01.5–…] …", split at the markers, or at the camera keys when there are none.
+ */
+function cameraPath(project, t0, t1) {
+  if (!project.loop && project.sceneScale !== 'tabletop') return null;
+  const inside = (t) => t > t0 + 0.25 && t < t1 - 0.25;
+  let at = (project.markers || []).map(m => m.t).filter(inside);
+  if (!at.length) at = project.keyframes.map(k => k.t).filter(inside);
+  at = at.sort((a, b) => a - b).filter((t, i, l) => !i || t - l[i - 1] > 0.25);
+  while (at.length > 9) at = at.filter((_, i) => i % 2);
+  if (!at.length) return null;
+  const ts = [t0, ...at, t1];
+  return ts.slice(1).map((b, i) => `[${fmtTC(ts[i])}–${fmtTC(b)}] ${describeCameraMove(project, ts[i], b)}`).join('; ');
+}
+
+function viewAngle(project, st) {
+  if (project.sceneScale !== 'tabletop') return classifyHeight(st.pos[1]);
+  return st.pitchDeg < -70 ? 'straight overhead, top-down' : st.pitchDeg < -25 ? 'high-angle' : st.pitchDeg < -6 ? 'slightly above product level' : st.pitchDeg <= 6 ? 'product-level' : 'low-angle';
 }
 
 function classifyHeight(y) {
@@ -163,16 +260,20 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
   const negLock = profile?.promptRules?.negativeLock ||
     'No CGI, no 3D render, no depth map, no wireframe, no sketch, no cartoon, no plastic skin, no video game.';
 
-  const pills = (project.objects || []).filter(o => o.kind === 'pill');
-  const props = (project.objects || []).filter(o => o.kind !== 'pill' && o.kind !== 'cue');
-  const cues  = (project.objects || []).filter(o => o.kind === 'cue');
+  const shown = (project.objects || []).filter(inExports);   // planning helpers (renderIn: previz) and light markers are not in the video
+  const pills = shown.filter(o => o.kind === 'pill');
+  const products = shown.filter(o => o.kind !== 'pill' && isHero(o));
+  const props = shown.filter(o => o.kind !== 'pill' && o.kind !== 'cue' && !products.includes(o));
+  const cues  = shown.filter(o => o.kind === 'cue');
+  const lighting = lightingLine(project);
 
   const mappingLines = [];
   pills.forEach((p, idx) => {
     mappingLines.push(`- The ${colorLabel(p.color)} basic-colored capsule ("${p.name}"${p.facingDot !== false ? ', white dot = face/front direction' : ''}) is @Image${idx + 1} — one complete, real subject. No capsule/pill ever appears in the final output.`);
   });
+  products.forEach((p, i) => mappingLines.push(`- The ${colorLabel(p.color)} ${p.kind === 'mesh' ? 'stand-in model' : p.kind} "${p.name}" is @Image${pills.length + i + 1} — the one real product, with its true shape, materials and logo. No plain ${p.kind === 'mesh' ? 'untextured' : 'block'} shape ever appears in the final output.`));
   const byColor = new Map();
-  pills.forEach(p => { const c = String(p.color || '').toLowerCase(); byColor.set(c, [...(byColor.get(c) || []), p.name]); });
+  [...pills, ...products].forEach(p => { const c = String(p.color || '').toLowerCase(); byColor.set(c, [...(byColor.get(c) || []), p.name]); });
   for (const [c, names] of byColor) if (names.length > 1) mappingLines.push(`!! WARNING: ${names.join(' and ')} share the same color (${c}) — give each subject its own color in FrameZero, or the model cannot tell them apart.`);
   const hasCones = props.some(p => p.kind === 'cone');
   const hasPillars = props.some(p => p.kind === 'pillar');
@@ -180,7 +281,10 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
   if (hasCones)    mappingLines.push('- All pointed cone shapes in the background are real pine trees (never rocks, spikes, or crystals).');
   if (hasPillars)  mappingLines.push('- Upright vertical pillars/posts are real architectural bollards/lamp posts (never people).');
   if (hasVehicles) mappingLines.push('- Boxy vehicle shapes are realistic parked/moving cars with natural reflections.');
+  props.filter(p => p.kind === 'cove').forEach(p => mappingLines.push(`- The curved surface "${p.name}" is a seamless studio backdrop with no visible edge or corner.`));
+  props.filter(p => p.kind === 'cylinder').forEach(p => mappingLines.push(`- The ${(p.sides || 48) < 16 ? `${p.sides}-sided` : 'round'} block "${p.name}" is a real display plinth / solid object with a clean surface.`));
   cues.forEach(c => {
+    if (CUE_TEXT[c.shape]) { const [a, b] = cueTimes(project, c); mappingLines.push(`- ${CUE_TEXT[c.shape](c)} (${+a.toFixed(2)}s–${+b.toFixed(2)}s).`); return; }
     mappingLines.push(`- Brief glowing sphere "${c.name}" (${c.cueStart ?? 0}s–${c.cueEnd ?? 0.3}s) is a practical light flash / transition pulse illuminating nearby surfaces — never a floating orb.`);
   });
 
@@ -198,13 +302,14 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
       `- Aperture & Focus: f/${st.aperture.toFixed(1)}, focused at ${st.focusDist.toFixed(2)}m (${project.dofEnabled ? 'matching exact shallow bokeh falloff in reference' : 'deep focus'})`,
       `- Shutter / Motion Blur: ${project.shutterAngle}° shutter angle`,
       `- Framing: ${framingText(project, currentT)}`,
-      `- Camera Angle: ${classifyHeight(st.pos[1])} (height ${st.pos[1].toFixed(2)}m, pitch ${st.pitchDeg >= 0 ? '+' : ''}${st.pitchDeg.toFixed(0)}°${Math.abs(st.roll) > 1 ? `, Dutch roll ${st.roll.toFixed(0)}°` : ''})`,
+      `- Camera Angle: ${viewAngle(project, st)} (height ${st.pos[1].toFixed(2)}m, pitch ${st.pitchDeg >= 0 ? '+' : ''}${st.pitchDeg.toFixed(0)}°${Math.abs(st.roll) > 1 ? `, Dutch roll ${st.roll.toFixed(0)}°` : ''})`,
       ``,
       `[SUBJECT & GEOMETRY MAPPING]`,
       ...(mappingLines.length ? mappingLines : ['- Replace every grey depth-mask shape with realistic architectural surfaces and natural materials.']),
       ``,
       `[SCENE DIRECTION & LIGHTING]`,
       note,
+      ...(lighting ? [lighting] : []),
       `Natural cinematic lighting, rich micro-textures, authentic film grain, realistic skin pores and fabric physics.`,
       ``,
       `[NEGATIVE LOCK]`,
@@ -223,13 +328,17 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     const t0 = cuts[i], t1 = cuts[i + 1];
     const st0 = evaluateCameraAt(project, t0 + 0.02, false);
     const st1 = evaluateCameraAt(project, t1 - 0.02, false);
-    const moveTxt = describeCameraMove(project, t0, t1);
+    const path = cameraPath(project, t0, t1), moveTxt = path ? `one continuous move in stages: ${path}` : describeCameraMove(project, t0, t1);
     const shotRig = rigAt(project, (t0 + t1) / 2);
     const shotShake = shotRig.shake?.enabled ? ` + handheld shake ${Math.round((shotRig.shake.intensity || 0) * 100)}%` : '';
     const trackId = trackedIdAt(project, (t0 + t1) / 2);
     const trackName = (project.objects || []).find(o => o.id === trackId)?.name;
 
     const warps = (project.timeWarps || []).filter(w => w.t0 < t1 && w.t1 > t0);
+    const slow = (project.slowMoIntent || []).filter(w => w.t0 < t1 && w.t1 > t0);
+    const inShot = (m) => m.t0 < t1 - 1e-3 && (m.t1 > t0 + 1e-3 || m.t0 >= t0);
+    const motion = (project.objects || []).flatMap(o => describeObjectMotion(project, o)).filter(inShot).sort((x, y) => x.t0 - y.t0);
+    const effects = cues.filter(c => c.shape).map(c => { const [x, y] = cueTimes(project, c); return { t0: x, t1: y, text: `${c.name} (${c.shape})` }; }).filter(e => e.t1 - e.t0 < project.duration - 0.1 && inShot(e));
     const warpTxt = warps.map(w => ` | SPEED RAMP [${fmtTC(Math.max(t0, w.t0))}–${fmtTC(Math.min(t1, w.t1))}]: ${w.name} (subjects ${w.storyScale}x, camera ${w.camScale}x)`).join('');
     const marks = (project.markers || []).filter(m => m.t >= t0 - 1e-3 && m.t < t1 - 1e-3);
     const rack = Math.abs(st1.focusDist - st0.focusDist) > 0.35;
@@ -243,10 +352,13 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     beatLines.push(
       `[${fmtTC(t0)}–${fmtTC(t1)}] Shot ${i + 1} (${(t1 - t0).toFixed(1)}s) — CAMERA: ${moveTxt}. Rig: ${RIGS[shotRig.rigId]?.name || shotRig.rigId}${shotShake}${trackName ? `, framing locked on ${trackName}` : ''}.\n  OPTICS: ` +
       `${Math.round(st0.lens)}mm${Math.abs(st1.lens - st0.lens) > 2 ? `→${Math.round(st1.lens)}mm` : ''} ${classifyLens(st0.lens)} ` +
-      `(${st0.fovH.toFixed(0)}° H-FOV), ${apTxt}, ${focusTxt}, ${classifyHeight(st0.pos[1])} (camera height ${st0.pos[1].toFixed(2)}m, pitch ${st0.pitchDeg.toFixed(0)}°` +
+      `(${st0.fovH.toFixed(0)}° H-FOV), ${apTxt}, ${focusTxt}, ${viewAngle(project, st0)} (camera height ${st0.pos[1].toFixed(2)}m, pitch ${st0.pitchDeg.toFixed(0)}°` +
       `${Math.abs(st0.roll) > 1.5 ? `, roll ${st0.roll.toFixed(0)}°` : ''}), ~${st0.distToAim.toFixed(1)}m from subject${warpTxt}.\n` +
       `  FRAMING: opens on ${framingText(project, t0 + 0.05)}${(() => { const a = framingText(project, t0 + 0.05), b = framingText(project, t1 - 0.05); return a !== b ? ` → ends on ${b}` : ''; })()}.\n` +
       `  ACTION: ${note}` +
+      (motion.length ? `\n  OBJECT MOTION: ${motion.map(m => `[${fmtTC(m.t0)}${m.t1 > m.t0 + 0.05 ? `–${fmtTC(m.t1)}` : ''}] ${m.text}`).join('; ')}.` : '') +
+      (effects.length ? `\n  EFFECTS: ${effects.map(e => `[${fmtTC(e.t0)}–${fmtTC(e.t1)}] ${e.text}`).join('; ')}.` : '') +
+      slow.map(w => `\n  SLOW-MOTION LOOK [${fmtTC(Math.max(t0, w.t0))}–${fmtTC(Math.min(t1, w.t1))}]: ${w.text || 'shot like high-speed footage'}${w.factor ? ` (about ${w.factor}× slower than real life)` : ''}. The timing in @Video1 is already final; do not slow it down further.`).join('') +
       marks.map(m => `\n  MARK [${fmtTC(m.t)}] ${m.label}`).join('')
     );
   }
@@ -266,6 +378,7 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     `3. CAMERA RIG & OPTICAL PROFILE`,
     rigSummaryLine(project, rig, cuts),
     `- Sensor & Shutter: ${sensor.name}, ${project.shutterAngle}° shutter, ${fps}fps natural cinema motion blur`,
+    ...(lighting ? [`- ${lighting}`] : []),
     `- Film Aesthetic: Naturalistic 35mm cinematography, authentic skin texture, grounded practical lighting, zero synthetic gloss.`,
     ``,
     `4. TIMELINE BEATS & CAMERA MATH`,
@@ -275,7 +388,8 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     ...soundLines(project, cues),
     ``,
     `6. HARD CONTINUITY & NEGATIVE LOCK`,
-    `- Maintain exact subject count (${pills.length || 1}), wardrobe, hand/prop persistence, and screen direction across every cut.`,
+    `- Maintain exact subject count (${pills.length + products.length || 1}), wardrobe, hand/prop persistence, and screen direction across every cut.`,
+    ...(project.loop ? ['- Seamless loop: the last frame must match the first frame exactly (same camera, same object position, same light), so the clip can repeat without a visible jump.'] : []),
     `- ${negLock}`,
   ].join('\n');
 }
@@ -293,7 +407,7 @@ function rigSummaryLine(project, rig, cuts) {
 
 function soundLines(project, cues) {
   const out = ['- Natural diegetic location ambience; footsteps and movement synced to the subjects on screen.'];
-  for (const c of cues) out.push(`- [${fmtTC(c.cueStart ?? 0)}] ${c.name}: sharp transient hit / whoosh synced exactly to the light flash.`);
+  for (const c of cues) if (!c.shape || ['sphere', 'ring', 'burst'].includes(c.shape)) out.push(`- [${fmtTC(cueTimes(project, c)[0])}] ${c.name}: sharp transient hit / whoosh synced exactly to the light flash.`);
   for (const w of project.timeWarps || []) {
     if (w.storyScale < 0.5) out.push(`- [${fmtTC(w.t0)}–${fmtTC(w.t1)}] ${w.name}: audio slows and stretches into a low, muffled drone; snaps back to real time at ${fmtTC(w.t1)}.`);
     else if (w.storyScale > 1.5) out.push(`- [${fmtTC(w.t0)}–${fmtTC(w.t1)}] ${w.name}: accelerated whoosh / pitch rise.`);

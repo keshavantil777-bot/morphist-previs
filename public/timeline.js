@@ -5,6 +5,8 @@
 // Zoom: Ctrl+wheel (or slider) around cursor · Pan: wheel / Shift+wheel / middle-drag · Snap to frames,
 // cuts, keys and edges (toggle). Every mutation goes through host.commit(label) → undo + live sync.
 import { RIGS, activeCuts } from './presets.js';
+import { evaluateClocks } from './clocks.js';
+import { hasObjectKeys, isAnimated, evaluateObject, playbackAtStory, upsertObjectKey, startObjectKeys } from './object_engine.js';
 
 const LABEL_W = 124;
 const RULER_H = 22;
@@ -18,6 +20,7 @@ const TRACKS = [
   { id: 'subjects', label: 'People, effects', h: 34 },
   { id: 'notes',    label: 'Notes',          h: 28 },
 ];
+const OBJ_ROW_H = 20, OBJ_ROWS_MAX = 4;   // one row per object that has movement points
 export const TIMELINE_HEIGHT = RULER_H + TRACKS.reduce((s, t) => s + t.h, 0) + SCROLL_H + 1;
 
 const RIG_COLORS = {
@@ -25,6 +28,7 @@ const RIG_COLORS = {
   crane: '#9a7ac9', robo_arm: '#d05a7a', fpv_drone: '#d0b04a', car_mount: '#8a6f52', probe_macro: '#4fb3c9',
 };
 const EASING_LABELS = { catmull: 'Catmull-Rom (smooth)', ease: 'Ease In-Out', robo_snap: 'Robotic Arm Snap', linear: 'Linear', hold: 'Hold / Freeze' };
+const OBJ_EASING_LABELS = { ease: 'Soft start and stop', linear: 'Steady speed', catmull: 'Flowing through the points', slam: 'Speeds up and slams', bounce: 'Falls and bounces', robo_snap: 'Very fast snap', hold: 'Stay, then jump' };
 const WARP_PRESETS = [
   { name: 'Bullet Time', storyScale: 0.08, camScale: 1.0, len: 2.5 },
   { name: 'Hang Time', storyScale: 0.15, camScale: 0.6, len: 1.5 },
@@ -54,6 +58,8 @@ export class Timeline {
     this.simple = false;      // Simple interface: hide the tracks marked `pro`
     this.selKeys = new Set(); // keyframe object refs
     this.selShot = -1;
+    this.selObjKey = null;    // { id, t }: one movement point of an object
+    this.objRowsH = 0;
     this.hits = [];
     this.drag = null;
     this.hover = null;
@@ -72,7 +78,19 @@ export class Timeline {
   maxStart() { return Math.max(0, this.project.duration - this.laneW() / this.pps()); }
   tToX(t) { return LABEL_W + (t - this.viewStart) * this.pps(); }
   xToT(x) { return this.viewStart + (x - LABEL_W) / this.pps(); }
-  tracks() { return this.simple ? TRACKS.filter(t => !t.pro) : TRACKS; }
+  tracks() {
+    const list = this.simple ? TRACKS.filter(t => !t.pro) : TRACKS.slice(), rows = this.objRows().length;
+    if (rows) list.splice(list.findIndex(t => t.id === 'subjects') + 1, 0, { id: 'objects', h: rows * OBJ_ROW_H });
+    return list;
+  }
+  /** Objects with movement points, at most OBJ_ROWS_MAX; the selected one is always among them. */
+  objRows() {
+    const all = (this.project.objects || []).filter(hasObjectKeys), shown = all.slice(0, OBJ_ROWS_MAX), sel = all.find(o => o.id === this.host.selectedObject?.());
+    if (sel && !shown.includes(sel)) shown[OBJ_ROWS_MAX - 1] = sel;
+    return shown;
+  }
+  objRowAt(y) { const tr = this.trackY('objects'); return this.objRows()[Math.floor((y - tr.y) / OBJ_ROW_H)]; }
+  storyAt(t) { return evaluateClocks(this.project, t).storyT; }
   trackY(id) {
     let y = RULER_H;
     for (const t of this.tracks()) { if (t.id === id) return { y, h: t.h }; y += t.h; }
@@ -117,6 +135,7 @@ export class Timeline {
     for (const w of p.timeWarps || []) if (w !== excludeRef) cands.push(w.t0, w.t1);
     for (const n of p.notes || []) if (n !== excludeRef) cands.push(n.t0, n.t1);
     for (const m of p.markers || []) if (m !== excludeRef) cands.push(m.t);
+    for (const o of this.objRows()) for (const k of o.keyframes) if (k !== excludeRef) cands.push(playbackAtStory(p, k.t));
     const tolT = 7 / this.pps();
     let best = null, bestD = tolT;
     for (const c of cands) { const d = Math.abs(c - t); if (d < bestD) { best = c; bestD = d; } }
@@ -154,8 +173,10 @@ export class Timeline {
   }
 
   draw(force = false) {
+    const rowsH = this.objRows().length * OBJ_ROW_H;
+    if (rowsH !== this.objRowsH) { this.objRowsH = rowsH; this.canvas.closest('.timeline-dock')?.style.setProperty('--obj-rows', `${rowsH}px`); }
     this.resize();
-    const sig = `${this.host.version()}|${this.host.currentT().toFixed(4)}|${this.viewStart}|${this.pxPerSec}|${this.selKeys.size}|${this.host.selectedKey?.()}|${this.hover?.type}|${this.hover?.idx}|${this.drag ? 1 : 0}|${this.canvas.width}`;
+    const sig = `${this.host.version()}|${this.host.currentT().toFixed(4)}|${this.viewStart}|${this.pxPerSec}|${this.selKeys.size}|${this.host.selectedKey?.()}|${this.host.selectedObject?.()}|${this.selObjKey?.id}${this.selObjKey?.t}|${this.hover?.type}|${this.hover?.idx}|${this.drag ? 1 : 0}|${this.canvas.width}`;
     if (!force && !this.dirty && sig === this.lastDrawSig) return;
     this.lastDrawSig = sig;
     this.dirty = false;
@@ -195,6 +216,7 @@ export class Timeline {
     if (!this.simple) { this.drawOptics(ctx); this.drawRig(ctx, cuts); }
     this.drawSpeed(ctx);
     this.drawSubjects(ctx);
+    if (rowsH) this.drawObjects(ctx);
     this.drawNotes(ctx);
 
     // Cut lines through all tracks
@@ -236,7 +258,11 @@ export class Timeline {
     y = RULER_H;
     for (const tr of this.tracks()) {
       ctx.fillStyle = '#b4bccf';
-      ctx.fillText(tr.label, 10, y + tr.h / 2);
+      if (tr.id === 'objects') this.objRows().forEach((o, i) => {
+        ctx.fillStyle = o.id === this.host.selectedObject?.() ? '#ffffff' : '#b4bccf';
+        ctx.fillText(fitText(ctx, o.name, LABEL_W - 18), 10, y + (i + 0.5) * OBJ_ROW_H);
+      });
+      else ctx.fillText(tr.label, 10, y + tr.h / 2);
       y += tr.h;
     }
     ctx.fillStyle = '#5d6478';
@@ -476,7 +502,7 @@ export class Timeline {
     const { y, h } = this.trackY('subjects');
     const p = this.project;
     this.hits.push({ type: 'subjectsLane', x0: LABEL_W, x1: 1e6, y0: y, y1: y + h, z: 0 });
-    const movers = p.objects.filter(o => o.kind !== 'cue' && o.posEnd && o.posStart && o.posEnd.some((v, i) => Math.abs(v - o.posStart[i]) > 1e-3));
+    const movers = p.objects.filter(o => o.kind !== 'cue' && !hasObjectKeys(o) && o.posEnd && o.posStart && o.posEnd.some((v, i) => Math.abs(v - o.posStart[i]) > 1e-3));
     const laneH = Math.max(4, Math.min(7, (h - 14) / Math.max(1, movers.length)));
     const laneNames = [];
     movers.forEach((o, i) => {
@@ -509,6 +535,36 @@ export class Timeline {
       this.hits.push({ type: 'cue', id: o.id, ref: o, x0, x1, y0: y + 1, y1: y + 14, z: 2 });
       this.hits.push({ type: 'cueEdgeL', id: o.id, ref: o, x0: x0 - 3, x1: x0 + 3, y0: y + 1, y1: y + 14, z: 3 });
       this.hits.push({ type: 'cueEdgeR', id: o.id, ref: o, x0: x1 - 3, x1: x1 + 4, y0: y + 1, y1: y + 14, z: 3 });
+    });
+  }
+
+  drawObjects(ctx) {
+    const p = this.project, { y: y0 } = this.trackY('objects');
+    ctx.font = '600 10px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
+    this.objRows().forEach((o, row) => {
+      const y = y0 + row * OBJ_ROW_H, cy = y + OBJ_ROW_H / 2, col = /^#[0-9a-f]{6}$/i.test(o.color || '') ? o.color : '#8b92a6';
+      this.hits.push({ type: 'objRow', id: o.id, x0: LABEL_W, x1: 1e6, y0: y, y1: y + OBJ_ROW_H, z: 0 });
+      ctx.fillStyle = '#1b1f2a'; ctx.fillRect(LABEL_W, y + OBJ_ROW_H - 1, 1e5, 1);
+      const xs = o.keyframes.map(k => this.tToX(playbackAtStory(p, k.t)));
+      let shown = o.keyframes[0].visible !== false;
+      o.keyframes.forEach((k, i) => {
+        if (k.visible !== undefined) shown = k.visible;
+        if (i === o.keyframes.length - 1) return;
+        const same = (f) => o.keyframes[i + 1][f] === undefined || JSON.stringify(o.keyframes[i + 1][f]) === JSON.stringify(o.keyframes.slice(0, i + 1).filter(q => q[f] !== undefined).pop()?.[f]);
+        const still = ['pos', 'rot', 'scale', 'opacity', 'emission'].every(same) || k.easing === 'hold';
+        ctx.fillStyle = col + (!shown ? '20' : still ? '50' : 'b0');   // thin = resting, bar = moving, faint = hidden
+        const h = still || !shown ? 3 : 9, w = xs[i + 1] - xs[i];
+        ctx.fillRect(xs[i], cy - h / 2, w, h);
+        const label = shown && !still && OBJ_EASING_LABELS[k.easing || 'ease'];
+        if (label && ctx.measureText(label).width < w - 20) { ctx.fillStyle = '#ffffff'; ctx.fillText(label, xs[i] + 9, cy + 0.5); }
+      });
+      o.keyframes.forEach((k, i) => {
+        const on = this.selObjKey?.id === o.id && Math.abs(this.selObjKey.t - k.t) < 1e-4;
+        ctx.save(); ctx.translate(xs[i], cy); ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = on ? '#ffffff' : col; ctx.strokeStyle = '#0b0d12'; ctx.lineWidth = 1.5;
+        ctx.fillRect(-4.5, -4.5, 9, 9); ctx.strokeRect(-4.5, -4.5, 9, 9); ctx.restore();
+        this.hits.push({ type: 'objKey', id: o.id, idx: i, ref: k, x0: xs[i] - 7, x1: xs[i] + 7, y0: cy - 8, y1: cy + 8, z: 3 });
+      });
     });
   }
 
@@ -603,6 +659,17 @@ export class Timeline {
     if (hit?.type === 'scroll') { this.drag = { type: 'scroll', x, start: this.viewStart }; return; }
     if (x < LABEL_W) return;
 
+    this.selObjKey = null;
+    if (hit?.type === 'objKey') {
+      this.selKeys.clear();
+      this.selObjKey = { id: hit.id, t: hit.ref.t };
+      const at = playbackAtStory(this.project, hit.ref.t);
+      this.drag = { type: 'objKey', id: hit.id, ref: hit.ref, a: at, t0: t, moved: false };
+      this.host.seek(at);
+      this.host.selectObject?.(hit.id);
+      this.dirty = true; return;
+    }
+    if (hit?.type === 'objRow') this.host.selectObject?.(hit.id);
     if (hit?.type === 'key' || hit?.type === 'lensDot') {
       const k = hit.ref;
       if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -674,10 +741,12 @@ export class Timeline {
       this.hover = hit ? { type: hit.type, idx: hit.idx } : null;
       const cur = !hit ? (this.trackAt(y) === 'ruler' ? 'ew-resize' : 'default')
         : /Edge|cut/.test(hit.type) ? 'ew-resize'
-        : ['key', 'warp', 'rigRegion', 'note', 'cue'].includes(hit.type) ? 'grab'
+        : ['key', 'objKey', 'warp', 'rigRegion', 'note', 'cue'].includes(hit.type) ? 'grab'
         : hit.type === 'lensDot' ? 'ns-resize' : hit.type === 'scroll' ? 'grab' : 'default';
       this.canvas.style.cursor = cur;
       this.canvas.title = hit?.type === 'key' ? `Key @ ${hit.ref.t.toFixed(2)}s · ${hit.ref.lens}mm · f/${hit.ref.aperture ?? 2.8} · ${EASING_LABELS[hit.ref.easing || 'catmull']}\nDrag to retime · Double-click to edit · Right-click for easing`
+        : hit?.type === 'objKey' ? `Movement point at ${hit.ref.t.toFixed(2)}s · then: ${OBJ_EASING_LABELS[hit.ref.easing || 'ease']}\nDrag to change the time · Double-click to edit · Right-click for more`
+        : hit?.type === 'objRow' ? 'Double-click to add a movement point'
         : hit?.type === 'cut' ? 'Drag to move the cut · Double-click to merge shots'
         : hit?.type === 'warp' ? `${hit.ref.name}: people ${hit.ref.storyScale}× / camera ${hit.ref.camScale}×\nDrag edges to resize · Double-click to edit`
         : hit?.type === 'note' ? 'Double-click to edit beat / dialogue' : hit?.type === 'lensDot' ? 'Drag up/down: focal length · Shift+drag: aperture' : '';
@@ -711,6 +780,17 @@ export class Timeline {
       this.host.selectKey(p.keyframes.indexOf(lead[0]));
       this.host.seek(lead[0].t);
       this.host.live('Retimed keyframes');
+      this.autoScroll(x); return;
+    }
+    if (d.type === 'objKey') {
+      const o = p.objects.find(x => x.id === d.id), i = o ? o.keyframes.indexOf(d.ref) : -1;
+      if (i < 0) return;
+      const to = clamp(this.snapT(d.a + (t - d.t0), d.ref), 0, p.duration), gap = 0.5 / this.fps();   // points never pass each other
+      d.ref.t = r3(clamp(this.storyAt(to), i ? o.keyframes[i - 1].t + gap : 0, i < o.keyframes.length - 1 ? o.keyframes[i + 1].t - gap : Infinity));
+      this.selObjKey = { id: d.id, t: d.ref.t };
+      d.moved = true;
+      this.host.seek(playbackAtStory(p, d.ref.t));
+      this.host.live('Moved movement point');
       this.autoScroll(x); return;
     }
     if (d.type === 'lens') {
@@ -775,7 +855,7 @@ export class Timeline {
       if (d.type === 'block' && d.kind === 'rig') this.project.rigRegions.sort((a, b) => a.t0 - b.t0);
       if (d.type === 'cut') this.project.cuts.sort((a, b) => a - b);
       if (d.type === 'marker') this.project.markers.sort((a, b) => a.t - b.t);
-      const label = { marker: 'Moved marker', keys: `Retimed ${d.origin?.length || 1} key${(d.origin?.length || 1) > 1 ? 's' : ''}`, lens: 'Edited lens key', cut: 'Moved cut',
+      const label = { marker: 'Moved marker', objKey: 'Moved movement point', keys: `Retimed ${d.origin?.length || 1} key${(d.origin?.length || 1) > 1 ? 's' : ''}`, lens: 'Edited lens key', cut: 'Moved cut',
         block: { warp: 'Resized speed warp', rig: 'Moved rig region', note: 'Moved beat', cue: 'Retimed VFX cue' }[d.kind] }[d.type];
       this.host.commit(label || 'Timeline edit');
     }
@@ -789,6 +869,8 @@ export class Timeline {
     const p = this.project;
     if (x < LABEL_W) return;
     if (hit?.type === 'key' || hit?.type === 'lensDot') return this.editKey(hit.ref, e.clientX, e.clientY);
+    if (hit?.type === 'objKey') return this.editObjKey(hit.id, hit.ref, e.clientX, e.clientY);
+    if (hit?.type === 'objRow') { this.addObjectPoint(hit.id, this.snapScrub(t)); return; }
     if (hit?.type === 'marker') return this.editMarker(hit.ref, e.clientX, e.clientY);
     if (track === 'ruler') { const m = this.addMarker(this.snapScrub(t)); return this.editMarker(m, e.clientX, e.clientY); }
     if (hit?.type === 'cut') {
@@ -838,6 +920,25 @@ export class Timeline {
       if (this.clipboard) items.push({ label: 'Paste at playhead  (Ctrl+V)', action: () => this.pasteKeys() });
       items.push({ label: `Delete ${sel.length} key${sel.length > 1 ? 's' : ''}  (Del)`, danger: true, action: () => this.deleteSelectedKeys() });
       return showMenu(items, e.clientX, e.clientY);
+    }
+    if (hit?.type === 'objKey') {
+      const o = p.objects.find(x => x.id === hit.id), k = hit.ref;
+      this.selObjKey = { id: o.id, t: k.t }; this.host.selectObject?.(o.id); this.dirty = true;
+      return showMenu([
+        { label: 'How it moves to the next point:', disabled: true },
+        ...Object.entries(OBJ_EASING_LABELS).map(([id, label]) => ({ label: `${(k.easing || 'ease') === id ? '● ' : '   '}${label}`, action: () => { k.easing = id; this.host.commit(`${o.name}: ${label}`); } })),
+        { sep: true },
+        { label: 'Edit values…', action: () => this.editObjKey(o.id, k, e.clientX, e.clientY) },
+        { label: 'Delete movement point  (Del)', danger: true, action: () => this.deleteObjectPoint() },
+      ], e.clientX, e.clientY);
+    }
+    if (hit?.type === 'objRow' || hit?.type === 'mover') {
+      const o = p.objects.find(x => x.id === hit.id);
+      this.host.selectObject?.(o.id);
+      return showMenu([
+        { label: 'Add a movement point here', action: () => this.addObjectPoint(o.id, this.snapScrub(t)) },
+        ...(hasObjectKeys(o) ? [{ label: 'Remove all its movement', danger: true, action: () => { this.clearObjectPoints(o.id); } }] : []),
+      ], e.clientX, e.clientY);
     }
     if (hit?.type === 'warp' || hit?.type === 'warpEdgeL' || hit?.type === 'warpEdgeR') {
       const w = hit.ref;
@@ -891,6 +992,65 @@ export class Timeline {
     const track = this.trackAt(y);
     if (track === 'speed') return this.warpMenu(t, e.clientX, e.clientY);
     if (track === 'keys' && this.clipboard) return showMenu([{ label: 'Paste keys at playhead', action: () => this.pasteKeys() }], e.clientX, e.clientY);
+  }
+
+  // ---------------------------------------------------------------- movement points of objects
+  /** Remembers where the object is at playback time t as a new point. */
+  addObjectPoint(id, t) {
+    const p = this.project, o = p.objects.find(x => x.id === id);
+    if (!o) return;
+    const storyT = r3(this.storyAt(t)), first = !hasObjectKeys(o), s = evaluateObject(o, storyT, p.duration);
+    const i = first ? -1 : o.keyframes.filter(k => k.t <= storyT).length - 1;
+    startObjectKeys(o, p.duration);
+    const near = o.keyframes.find(k => Math.abs(k.t - storyT) <= 0.5 / this.fps());
+    if (!near) upsertObjectKey(o, { t: storyT, pos: s.pos.map(r3), ...(o.keyframes.some(k => k.rot) ? { rot: s.rot.map(r3) } : {}), ...(o.keyframes.some(k => k.scale !== undefined) ? { scale: r3(s.scale) } : {}), ...(i >= 0 && o.keyframes[i].easing ? { easing: o.keyframes[i].easing } : {}) }, 1e-3);
+    this.selKeys.clear(); this.selObjKey = { id, t: near ? near.t : storyT };
+    this.host.seek(playbackAtStory(p, this.selObjKey.t));
+    this.host.selectObject?.(id);
+    this.host.commit(`${o.name}: added movement point`);
+  }
+  deleteObjectPoint() {
+    const o = this.project.objects.find(x => x.id === this.selObjKey?.id), i = o?.keyframes?.findIndex(k => Math.abs(k.t - this.selObjKey.t) < 1e-4) ?? -1;
+    this.selObjKey = null;
+    if (i < 0) return false;
+    if (o.keyframes.length === 1) { this.clearObjectPoints(o.id); return true; }
+    o.keyframes.splice(i, 1);
+    this.host.commit(`${o.name}: deleted movement point`);
+    return true;
+  }
+  /** Back to a still object, standing where it is at the red line. */
+  clearObjectPoints(id) {
+    const p = this.project, o = p.objects.find(x => x.id === id), pos = evaluateObject(o, this.storyAt(this.host.currentT()), p.duration).pos.map(r3);
+    if (o.keyframes.some(k => k.pos)) { o.posStart = [...pos]; o.posEnd = [...pos]; }
+    delete o.keyframes; this.selObjKey = null;
+    this.host.commit(`${o.name}: removed movement`);
+  }
+  editObjKey(id, k0, cx, cy) {
+    const t0 = k0.t, o0 = this.project.objects.find(x => x.id === id), s = evaluateObject(o0, t0, this.project.duration), fx = o0.kind === 'cue';
+    showForm(`${o0.name}: point at ${t0.toFixed(2)}s`, [
+      { id: 't', label: 'Time (s)', value: t0, step: r3(1 / this.fps()) },
+      { id: 'pos', label: 'Sideways, height, depth (m)', value: s.pos, vec: true },
+      { id: 'rot', label: 'Turn: tilt, around, roll (°)', value: s.rot, vec: true },
+      { id: 'scale', label: 'Size (1 = normal)', value: r3(s.scale), step: 0.05 },
+      ...(fx ? [{ id: 'opacity', label: 'Strength (0 to 1)', value: r3(s.opacity), step: 0.05 }] : []),
+      { id: 'visible', label: 'Visible from here', value: s.visible ? 'yes' : 'no', options: { yes: 'Yes', no: 'No' } },
+      { id: 'easing', label: 'Moves to the next point', value: k0.easing || 'ease', options: OBJ_EASING_LABELS },
+    ], (v) => {
+      const o = this.project.objects.find(x => x.id === id), k = o?.keyframes?.find(x => Math.abs(x.t - t0) < 1e-4);
+      if (!k) return this.host.toast?.('That point no longer exists');
+      const num = (a) => a.every(Number.isFinite), changed = (a, b) => a.some((x, i) => Math.abs(x - b[i]) > 5e-4);
+      // only what was changed is written: a key that leaves a field out keeps following the key before it
+      if (num(v.pos) && changed(v.pos, s.pos)) { startObjectKeys(o, this.project.duration); k.pos = v.pos; }
+      if (num(v.rot) && changed(v.rot, s.rot)) k.rot = v.rot;
+      if (v.scale > 0 && Math.abs(v.scale - s.scale) > 5e-4) k.scale = v.scale;
+      if (fx && Math.abs(v.opacity - s.opacity) > 5e-4) k.opacity = clamp(v.opacity, 0, 1);
+      if ((v.visible === 'yes') !== s.visible) k.visible = v.visible === 'yes';
+      k.easing = v.easing;
+      if (Number.isFinite(v.t)) k.t = r3(clamp(v.t, 0, this.project.duration));
+      o.keyframes = o.keyframes.filter(x => x === k || Math.abs(x.t - k.t) > 1e-3).sort((a, b) => a.t - b.t);
+      this.selObjKey = { id, t: k.t };
+      this.host.commit(`${o.name}: edited movement point`);
+    }, cx, cy);
   }
 
   // ---------------------------------------------------------------- editors
@@ -1056,6 +1216,7 @@ export class Timeline {
     return true;
   }
   deleteSelectedKeys() {
+    if (this.selObjKey) return this.deleteObjectPoint();
     const p = this.project;
     const ks = this.selectedOrPrimary();
     if (!ks.length) return false;
@@ -1066,7 +1227,7 @@ export class Timeline {
     this.host.commit(`Deleted ${ks.length} key${ks.length > 1 ? 's' : ''}`);
     return true;
   }
-  resetSelection() { this.selKeys.clear(); this.selShot = -1; this.dirty = true; }
+  resetSelection() { this.selKeys.clear(); this.selObjKey = null; this.selShot = -1; this.dirty = true; }
 }
 
 // ============================================================================
@@ -1125,7 +1286,7 @@ export function showForm(title, fields, onApply, cx, cy) {
       el = document.createElement('textarea'); el.value = fd.value; el.rows = 3;
     } else if (fd.vec) {
       el = document.createElement('div'); el.className = 'fz-vec';
-      el._inputs = fd.value.map((v) => { const i = document.createElement('input'); i.type = 'number'; i.step = '0.05'; i.value = (+v).toFixed(3); el.appendChild(i); return i; });
+      el._inputs = fd.value.map((v) => { const i = document.createElement('input'); i.type = 'number'; i.step = '0.05'; i.value = +(+v).toFixed(3); el.appendChild(i); return i; });
     } else {
       el = document.createElement('input');
       el.type = fd.text ? 'text' : 'number';
@@ -1175,6 +1336,12 @@ export function showForm(title, fields, onApply, cx, cy) {
   return f;
 }
 
+function fitText(ctx, text, w) {
+  let s = String(text);
+  if (ctx.measureText(s).width <= w) return s;
+  while (s.length > 1 && ctx.measureText(s + '…').width > w) s = s.slice(0, -1);
+  return s + '…';
+}
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);

@@ -1,4 +1,5 @@
-// FrameZero Studio — Cinema Sensors, Rigs, Basic Palette, 12 Camera Moves & Starter Scenes
+// FrameZero Studio — Cinema Sensors, Rigs, Basic Palette, 13 Camera Moves & Starter Scenes
+import { OBJECT_KINDS, CUE_SHAPES, LIGHT_ROLES, RENDER_IN, OBJECT_EASINGS } from './object_engine.js';
 
 export const SENSORS = {
   full_frame:    { name: 'Full Frame (36×24mm)',  width: 36.0,  height: 24.0,  squeeze: 1.0 },
@@ -122,6 +123,7 @@ export const CAMERA_MOVES = [
   { id: 'crash_zoom',       name: 'Crash Zoom',       rig: 'robo_arm',  desc: 'Sudden fast zoom onto the person' },
   { id: 'bolt_whip',        name: 'Bolt Whip & Stop', rig: 'robo_arm',  desc: 'Fast swing that stops dead on the person' },
   { id: 'crane_up',         name: 'Crane Up',         rig: 'crane',     desc: 'Rise from eye level to high above' },
+  { id: 'overhead',         name: 'Straight Overhead', rig: 'robo_arm', desc: 'Rise over the subject and look straight down' },
   { id: 'fpv_dive',         name: 'FPV Dive & Bank',  rig: 'fpv_drone', desc: 'Dive from above like a racing drone' },
   { id: 'bullet_time',      name: 'Bullet Time 180°', rig: 'robo_arm',  desc: 'People freeze while the camera circles them' },
   { id: 'low_chase',        name: 'Low-Angle Chase',  rig: 'handheld',  desc: 'Run along close to the ground' },
@@ -236,6 +238,16 @@ export function buildMoveKeyframes(moveId, tStart, tEnd, getTargetPos, baseLens 
         mk(tEnd,   [s1[0] + 3.0, 7.2, s1[2] + 7.2], eye(s1, 0.9), 24, 0, 5.6, 'catmull'),
       ];
       break;
+    case 'overhead': {   // arrives exactly above and holds there for the last fifth
+      const steps = 6, top = lerp(tStart, tEnd, 0.8);
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps, e = u * u * (3 - 2 * u), tt = lerp(tStart, top, u), s = getTargetPos(tt), tilt = lerp(0.2, Math.PI / 2, e), r = lerp(4.2, 4.6, e);
+        kfs.push(mk(tt, [s[0] + Math.cos(tilt) * r * 0.35, 1.2 + Math.sin(tilt) * r, s[2] + Math.cos(tilt) * r], eye(s, lerp(1.2, 0.9, e)), lerp(baseLens, 35, e), 0, lerp(baseAperture, 4, e)));
+      }
+      kfs.push(mk(tEnd, [s1[0], 1.2 + 4.6, s1[2]], eye(s1, 0.9), 35, 0, 4));
+      kfs[kfs.length - 2].easing = 'ease';
+      break;
+    }
     case 'fpv_dive':
       kfs = [
         mk(tStart, [s0[0] + 6.5, 9.5, s0[2] + 9.0], eye(s0, 1.0), 16, 22, 4.0, 'catmull'),
@@ -289,6 +301,31 @@ export function createStarterScene(id = 'alley_chase') {
     timeWarps: [],
     notes: [],
   };
+
+  if (id === 'product_tabletop') {
+    return {
+      ...baseMeta, version: 2,
+      name: 'product_tabletop',
+      duration: 10,
+      rig: 'robo_arm',
+      sceneScale: 'tabletop',
+      depthNear: 0.1, depthFar: 5.0,
+      trackedSubject: 'HERO_PRODUCT',
+      objects: [
+        { id: 'HERO_PRODUCT', name: 'Hero product', kind: 'box', color: '#c96a5b', size: [0.11, 0.12, 0.30], highlight: true, posStart: [0, 0.35, 0], posEnd: [0, 0.35, 0], rotY: 0 },
+        { id: 'PLINTH', name: 'Plinth', kind: 'cylinder', sides: 48, color: '#8a8a8c', size: [0.60, 0.35, 0.60], posStart: [0, 0, 0], posEnd: [0, 0, 0], rotY: 0 },
+        { id: 'BACKDROP', name: 'Seamless backdrop', kind: 'cove', color: '#6c6f76', size: [8, 3, 6], posStart: [0, 0, 0], posEnd: [0, 0, 0], rotY: 0 },
+        { id: 'KEY_LIGHT', name: 'Key light', kind: 'light', light: 'key', color: '#fff1dc', size: [0.4, 0.4, 0.05], posStart: [0.9, 1.3, 0.9], posEnd: [0.9, 1.3, 0.9], rotY: 0 },
+        { id: 'RIM_LIGHT', name: 'Rim light', kind: 'light', light: 'rim', color: '#cfe0ff', size: [0.15, 0.6, 0.05], posStart: [-0.9, 0.7, -0.9], posEnd: [-0.9, 0.7, -0.9], rotY: 0 },
+      ],
+      keyframes: [
+        { t: 0.0, pos: [0.72, 0.56, 0.86], aim: [0, 0.41, 0], lens: 50, roll: 0, aperture: 4.0, focusDist: null, easing: 'catmull' },
+        { t: 5.0, pos: [0.08, 0.50, 0.92], aim: [0, 0.41, 0], lens: 70, roll: 0, aperture: 4.0, focusDist: null, easing: 'catmull' },
+        { t: 10.0, pos: [-0.62, 0.54, 0.72], aim: [0, 0.41, 0], lens: 85, roll: 0, aperture: 4.0, focusDist: null, easing: 'catmull' },
+      ],
+      notes: [{ t0: 0, t1: 10, text: 'Slow arc around the product on its plinth, soft studio light.' }],
+    };
+  }
 
   if (id === 'product_comp') {
     return {
@@ -508,6 +545,17 @@ export function repairProject(p) {
   known('look', { hybrid: 1, depth: 1, greybox: 1, sketch: 1 }, 'hybrid');
   if (p.shake !== undefined && !isObj(p.shake)) delete p.shake;
 
+  if (p.sceneScale !== undefined && !['human', 'tabletop'].includes(p.sceneScale)) delete p.sceneScale;
+  for (const k of p.keyframes || []) if (isObj(k) && k.snap !== undefined) {
+    if (!isObj(k.snap)) delete k.snap;
+    else for (const f of Object.keys(k.snap)) if (!['peakSpeed', 'brakeTime', 'settleOvershoot'].includes(f) || !(k.snap[f] >= 0)) delete k.snap[f];
+  }
+  if (p.loop !== undefined && typeof p.loop !== 'boolean') p.loop = Boolean(p.loop);
+  if (p.rigLimits !== undefined) {
+    if (!isObj(p.rigLimits)) delete p.rigLimits;
+    else for (const k of Object.keys(p.rigLimits)) if (!['maxSpeed', 'maxDegPerS', 'minDist'].includes(k) || !(p.rigLimits[k] > 0)) delete p.rigLimits[k];
+  }
+  if (p.slowMoIntent !== undefined) p.slowMoIntent = Array.isArray(p.slowMoIntent) ? p.slowMoIntent.filter(s => isObj(s) && Number.isFinite(s.t0) && Number.isFinite(s.t1) && s.t1 > s.t0) : [];
   for (const k of ['cuts', 'timeWarps', 'notes', 'rigRegions', 'objects', 'keyframes']) if (!Array.isArray(p[k])) p[k] = [];
   if (p.markers !== undefined && !Array.isArray(p.markers)) p.markers = [];
   const keep = (k, test) => { if (!p[k].every(test)) p[k] = p[k].filter(test); };
@@ -524,7 +572,7 @@ export function repairProject(p) {
   for (const o of p.objects) {
     if (o.id == null || o.id === '' || ids.has(String(o.id))) { let n = 1; while (ids.has(`OBJ_${n}`) || p.objects.some(x => x.id === `OBJ_${n}`)) n++; o.id = `OBJ_${n}`; }
     ids.add(String(o.id));
-    if (!['pill', 'box', 'pillar', 'cone', 'vehicle', 'cue'].includes(o.kind)) o.kind = 'box';
+    if (!OBJECT_KINDS.includes(o.kind)) o.kind = 'box';
     if (typeof o.name !== 'string') o.name = String(o.name ?? o.id);
     if (o.color !== undefined && !/^#[0-9a-f]{6}$/i.test(o.color)) o.color = o.kind === 'pill' ? '#c96a5b' : '#888888';
     vec(o, 'size', [0.5, 1.8, 0.36]);
@@ -532,6 +580,14 @@ export function repairProject(p) {
     vec(o, 'posStart', [0, 0, 0]);
     vec(o, 'posEnd', o.posStart);
     if (o.rotY !== undefined) num(o, 'rotY', 0);
+    if (o.shape !== undefined && !CUE_SHAPES.includes(o.shape)) delete o.shape;
+    if (o.renderIn !== undefined && !RENDER_IN.includes(o.renderIn)) delete o.renderIn;
+    if (o.light !== undefined && !LIGHT_ROLES.includes(o.light)) o.light = 'key';
+    if (o.anchor !== undefined && !['base', 'center'].includes(o.anchor)) delete o.anchor;
+    if (o.sides !== undefined && !(Number.isInteger(o.sides) && o.sides >= 3 && o.sides <= 96)) o.sides = 48;
+    if (o.model !== undefined && typeof o.model !== 'string') delete o.model;
+    for (const k of ['cueStart', 'cueEnd']) if (o[k] !== undefined && !Number.isFinite(o[k])) delete o[k];
+    if (o.keyframes !== undefined) repairObjectKeys(o);
   }
 
   keep('keyframes', k => isObj(k) && k.t !== null && k.t !== '' && Number.isFinite(Number(k.t)));
@@ -545,6 +601,21 @@ export function repairProject(p) {
   if (!p.keyframes.length) p.keyframes.push({ t: 0, pos: [2.2, 1.55, 6.2], aim: [0, 1.25, 0], lens: 35, roll: 0, aperture: 2.8, focusDist: null, easing: 'catmull' });
   if (p.keyframes.some((k, i) => i && k.t < p.keyframes[i - 1].t)) p.keyframes.sort((a, b) => a.t - b.t);
   return p;
+}
+
+/** Object keys with a missing time or unusable values never reach the engine. Sound keys stay untouched. */
+function repairObjectKeys(o) {
+  if (!Array.isArray(o.keyframes)) { delete o.keyframes; return; }
+  const okVec = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  if (!o.keyframes.every(k => isObj(k) && Number.isFinite(k.t))) o.keyframes = o.keyframes.filter(k => isObj(k) && Number.isFinite(k.t));
+  for (const k of o.keyframes) {
+    for (const f of ['pos', 'rot']) if (k[f] !== undefined && !okVec(k[f])) delete k[f];
+    for (const f of ['scale', 'opacity', 'emission']) if (k[f] !== undefined && !(Number.isFinite(k[f]) && k[f] >= 0)) delete k[f];
+    if (k.visible !== undefined && typeof k.visible !== 'boolean') delete k.visible;
+    if (k.easing !== undefined && !OBJECT_EASINGS.includes(k.easing)) delete k.easing;
+  }
+  if (o.keyframes.some((k, i) => i && k.t < o.keyframes[i - 1].t)) o.keyframes.sort((a, b) => a.t - b.t);
+  if (!o.keyframes.length) delete o.keyframes;
 }
 
 /** The camera keys, warps and rig inside [t0, t1], ready to store as a signature move. */

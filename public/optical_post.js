@@ -26,6 +26,8 @@ export function createDepthMaterial(near = 0.6, far = 28.0) {
     uniforms: {
       uDepthNear: { value: near },
       uDepthFar:  { value: far },
+      uCurve:     { value: 0 },                        // 0 = linear, 1 = 1/distance (detail up close: tabletop and macro)
+      uTint:      { value: new THREE.Color(1, 1, 1) },
     },
     vertexShader: `
       varying float vViewZ;
@@ -38,14 +40,20 @@ export function createDepthMaterial(near = 0.6, far = 28.0) {
     fragmentShader: `
       uniform float uDepthNear;
       uniform float uDepthFar;
+      uniform float uCurve;
+      uniform vec3 uTint;
       varying float vViewZ;
       ${GLSL_SRGB}
       void main() {
         float d = clamp(1.0 - (vViewZ - uDepthNear) / max(uDepthFar - uDepthNear, 0.1), 0.0, 1.0);
+        if (uCurve > 0.0) {
+          float n = max(uDepthNear, 0.001), z = clamp(vViewZ, n, uDepthFar);
+          d = mix(d, (1.0 / z - 1.0 / uDepthFar) / (1.0 / n - 1.0 / uDepthFar), uCurve);
+        }
         // Gentle gamma curve keeps mid-ground architecture super legible
         d = pow(d, 0.92);
         // d is the DISPLAY grey value; store linear so the final sRGB encode reproduces it exactly.
-        gl_FragColor = vec4(fzSrgbToLinear(vec3(d)), 1.0);
+        gl_FragColor = vec4(fzSrgbToLinear(vec3(d)) * uTint, 1.0);
       }
     `,
   });
@@ -98,6 +106,7 @@ const GLSL_COC = `
   uniform float uFocusDistance;
   uniform float uSensorHeight;
   uniform float uMaxBlur;
+  uniform float uDepthEps;   // metres that still count as the same surface
   float linearizeDepth(float d) {
     float z = d * 2.0 - 1.0;
     return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
@@ -107,7 +116,7 @@ const GLSL_COC = `
   float cocRadiusPx(float distM) {
     float f = uFocalLength * 0.001;
     float S = max(uFocusDistance, f + 0.05);
-    float d = max(distM, 0.05);
+    float d = max(distM, min(0.05, uDepthEps));
     // Thin-lens Circle of Confusion diameter on the sensor (mm): (f/N) * |d-S|/d * f/(S-f)
     float cocMm = abs(f * (d - S) / max(d * (S - f), 0.001)) * (f / max(uAperture, 1.0)) * 1000.0;
     // sensor mm -> frame pixels (uSensorHeight is the height of the gate actually used by this aspect)
@@ -182,6 +191,7 @@ export class CinemaOpticalPipeline {
         uSensorHeight:  { value: 24.0 },
         uDofEnabled:    { value: 1.0 },
         uMaxBlur:       { value: 18.0 },
+        uDepthEps:      { value: 0.05 },
       },
       vertexShader: FS_VERT,
       fragmentShader: `
@@ -234,16 +244,16 @@ export class CinemaOpticalPipeline {
               // Samples at/behind the center always contribute (they show through a blurred edge).
               // Samples IN FRONT only contribute if their own blur actually reaches this pixel, so a
               // sharp in-focus subject never leaks a halo onto the blurred background behind it.
-              float w = (sDepth >= centerDepth - 0.05) ? 1.0 : clamp(cocRadiusPx(sDepth) - r + 1.0, 0.0, 1.0);
+              float w = (sDepth >= centerDepth - uDepthEps) ? 1.0 : clamp(cocRadiusPx(sDepth) - r + 1.0, 0.0, 1.0);
               // Blurred foreground is layer 2's job.
               if (centerNear <= 0.0) w *= 1.0 - nearness(sDepth);
               acc += sCol * w;  wSum += w;
-              float fw = step(centerDepth * 1.05 + 0.1, sDepth) / (1.0 + r * r);
+              float fw = step(centerDepth * 1.05 + uDepthEps * 2.0, sDepth) / (1.0 + r * r);
               fill += sCol * fw;  fSum += fw;
             }
             vec3 blurred = acc / wSum;
             // Silhouette pixel of a sharper surface in front: keep its anti-aliased mix instead of blurring it away.
-            float edge = frontDepth < centerDepth - max(0.05, 0.02 * centerDepth) ? 1.0 - smoothstep(0.5, 1.5, cocRadiusPx(frontDepth)) : 0.0;
+            float edge = frontDepth < centerDepth - max(uDepthEps, 0.02 * centerDepth) ? 1.0 - smoothstep(0.5, 1.5, cocRadiusPx(frontDepth)) : 0.0;
             back = mix(blurred, center.rgb, edge);
             if (centerNear > 0.0) back = mix(center.rgb, fSum > 0.0 ? fill / fSum : blurred, centerNear);
           }
@@ -286,7 +296,7 @@ export class CinemaOpticalPipeline {
     const du = this.dofMat.uniforms;
     this.nearMaxMat = new THREE.ShaderMaterial({
       uniforms: { tDepth: du.tDepth, uTile: du.uTile, uResolution: du.uResolution, uNear: du.uNear, uFar: du.uFar, uFocalLength: du.uFocalLength,
-        uAperture: du.uAperture, uFocusDistance: du.uFocusDistance, uSensorHeight: du.uSensorHeight, uMaxBlur: du.uMaxBlur },
+        uAperture: du.uAperture, uFocusDistance: du.uFocusDistance, uSensorHeight: du.uSensorHeight, uMaxBlur: du.uMaxBlur, uDepthEps: du.uDepthEps },
       vertexShader: FS_VERT,
       fragmentShader: `
         precision highp float;
@@ -455,6 +465,7 @@ export class CinemaOpticalPipeline {
     u.uFocusDistance.value = optics.focusDistance;
     u.uSensorHeight.value = optics.sensorHeight;
     u.uDofEnabled.value = optics.dofEnabled ? 1.0 : 0.0;
+    u.uDepthEps.value = optics.depthEps ?? 0.05;
     // Max blur radius as a fixed FRACTION of frame height => preview, 2K and 4K exports look identical.
     u.uMaxBlur.value = Math.max(4, h * 0.02);
     const tile = Math.ceil(u.uMaxBlur.value) + 1, tw = Math.ceil(this.width / tile), th = Math.ceil(this.height / tile);

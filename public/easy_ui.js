@@ -9,6 +9,7 @@ const store = {   // private windows can refuse storage; the studio must still o
 const STARTER_CARDS = [
   { id: 'alley_chase', name: 'Chase scene', text: 'Someone runs through an alley. 3 shots with bullet time.' },
   { id: 'dialogue_two', name: 'Two people talking', text: 'A conversation, filmed over the shoulder.' },
+  { id: 'product_tabletop', name: 'Product video', text: 'A product on a plinth, filmed up close. For ads and loops.' },
   { id: 'product_comp', name: 'Product photo', text: 'One object on a stand, for a picture or an ad.' },
   { id: 'minimal_void', name: 'Empty stage', text: 'One person and nothing else. Build your own.' },
 ];
@@ -17,6 +18,7 @@ const CLAUDE_EXAMPLES = [
   'In FrameZero, make a slow orbit around the person and blur the background.',
   'In FrameZero, create a 10 second chase with 3 shots and bullet time at the end.',
   'In FrameZero, make the camera move calmer and check that a real camera could do it.',
+  'In FrameZero, start a product video: the sneaker lifts off the plinth, floats, then slams down with dust.',
   'In FrameZero, save the video and give me the Seedance prompt.',
 ];
 
@@ -147,12 +149,14 @@ export function initEasyUI(host) {
   // ---------------------------------------------------------------- camera check
   let audit = null;
   /** The check speaks in limits and units; say what to do about it instead. */
-  const plain = (t) => t
+  const plain = (t) => t.replace(/ at [\d.]+s( \((between|at) .*\))?$/, '')
     .replace(/^Shot (\d+) is ([\d.]+)s \(<0\.7s too short\)/, 'Shot $1 lasts only $2 s, too short to see. Make it longer.')
     .replace(/^Shot (\d+) is ([\d.]+)s \(<2\.0s.*/, 'Shot $1 lasts $2 s. AI video tools do better with 2 s or more.')
     .replace(/^Rotation (\d+)°\/s exceeds (.+) limit \((\d+)°\/s\)/, 'The camera turns too fast for “$2” ($1° per second, the limit is $3°). Give the move more time.')
     .replace(/^Speed ([\d.]+)m\/s exceeds (.+) limit \(([\d.]+)m\/s\)/, 'The camera travels too fast for “$2” ($1 m per second, the limit is $3). Give the move more time.')
     .replace(/^Min subject distance ([\d.]+)m < (.+) min ([\d.]+)m/, 'The camera comes closer ($1 m) than “$2” can ($3 m). Move it back a little.')
+    .replace(/^Passing over the subject turns the picture (\d+)°\/s.*/, 'Passing straight above turns the whole picture too fast ($1° per second). Give that part more time.')
+    .replace(/^Loop seam: /, 'The end does not flow into the start: ').replace(/;/g, ',')
     .replace(/subject hidden behind/, 'the person is hidden behind').replace(/with the subject hidden/, 'with the person hidden')
     .replace(/: (\d+) words in ([\d.]+)s \(.*\)/, ': $1 words in $2 s is faster than people talk. Give it more time or fewer words.');
   function drawAudit() {
@@ -163,10 +167,14 @@ export function initEasyUI(host) {
     if (!isOpen('auditPanel')) return;
     $('auditBody').innerHTML = (audit.pass
       ? '<p>A real camera could make this move, and the person stays visible.</p>'
-      : `<p>You can still save everything. These are the spots a real camera crew would struggle with:</p><ul class="audit-list">${audit.issues.map(i => `<li>${host.escapeHtml(plain(i))}</li>`).join('')}</ul><p>Giving the move more time, or choosing it again from “2 Camera”, usually fixes it.</p>`)
+      : `<p>You can still save everything. These are the spots a real camera crew would struggle with:</p><ul class="audit-list">${audit.details.map(d => `<li>${host.escapeHtml(plain(d.message))}${Number.isFinite(d.t) ? ` <button class="btn-link" data-seek="${+d.t}">Show second ${(+d.t).toFixed(1)}</button>` : ''}</li>`).join('')}</ul>${audit.details.some(d => ['rotation', 'speed', 'image_spin'].includes(d.type)) ? '<button id="btnFitRig" class="btn btn-primary btn-sm" title="Keeps every camera position and only changes the timing">Fix the speed for me</button>' : '<p>Giving the move more time, or choosing it again from “2 Camera”, usually fixes it.</p>'}`)
       + `<p style="color:var(--muted);margin-top:8px;">Fastest turn ${audit.maxRot}° per second, top speed ${audit.maxSpeed} m per second${audit.minDist != null ? `, closest distance ${audit.minDist} m` : ''}.</p>`;
   }
   $('auditBadge').addEventListener('click', () => { show('activityPanel', false); show('auditPanel', !isOpen('auditPanel')); drawAudit(); });
+  $('auditBody').addEventListener('click', (e) => {
+    if (e.target.id === 'btnFitRig') host.toast(host.fitRig(), 'ok');
+    else if (e.target.dataset.seek) host.seek(+e.target.dataset.seek);
+  });
   $('btnCloseAudit').addEventListener('click', () => show('auditPanel', false));
 
   // ---------------------------------------------------------------- saved files

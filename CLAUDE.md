@@ -9,7 +9,7 @@ Not built: storyboard→project, external model API dispatch — ask before addi
 
 ## Run / Test
 ```
-npm test                  # tests/run_all.mjs → test_robust + test_studio (UI, headless Chrome) + test_mcp (real stdio)
+npm test                  # tests/run_all.mjs → app, robust, studio (UI), mcp (stdio), previz (objects, loops, fit), acceptance (sneaker loop, ≤ 8 calls)
 npm run qa -- qa_screenshots/<dir>   # stress variations A–E via MCP → stills, sheets, MP4s, UI shots
 claude mcp add framezero -- node "<repo>/mcp.mjs"   # MCP (auto-starts serve.mjs if it is not running)
 npm run install-app       # builds "FrameZero Studio.exe" (csc) + desktop shortcut; node app/make_assets.mjs remakes the icon
@@ -34,7 +34,7 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   profile, projects, ping). REST: `/api/health`, `/api/live` GET/POST, `/api/live/undo|redo`,
   `/api/live/activity`, `/api/profile`, `/api/projects[/:name]` (atomic write; DELETE → `projects/.trash/`),
   `/api/projects/:name/duplicate`, `/api/export-file`, `/api/render-offline` (mp4|still|depth|sheet), `/api/exports`.
-- `mcp.mjs` — MCP stdio server (official SDK; logs to stderr only). 24 tools (`studio_*`) + resources
+- `mcp.mjs` — MCP stdio server (official SDK; logs to stderr only). 29 tools (`studio_*`, strict shapes in `lib/mcp_shapes.mjs`) + resources
   `framezero://profile`, `framezero://project/live`. Reads live state, mutates via `lib/studio_ops.mjs`,
   POSTs back with `source:'mcp'`; the browser applies it within ~30 ms and shows a toast + activity entry.
 - `app/` — `FrameZero.cs` (windowless starter exe) → `launch.mjs` (server up? outdated? connect Claude, open window), `install.mjs`.
@@ -43,6 +43,8 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
 - `public/easy_ui.js` — Simple / Pro, start screen, help, Claude panel, camera check wording. Expert controls carry `pro-only`.
 - `lib/studio_ops.mjs` — pure, non-mutating project ops built on the browser's own engine modules
   (camfix, applyMove, setCuts/Optics/RigAndShake/TimeWarp/Notes/Markers, telemetry, stateSummary).
+- `lib/picture_engine.mjs` — one warm hidden page for stills / depth / sheets / previews (closes after 4 idle minutes);
+  `lib/model_import.mjs` — GLB / glTF / OBJ → `models/<name>.bin` (unit box, ≤ 20k triangles); `lib/chrome.mjs` — finding Chrome.
 - `render.mjs` — headless Chrome flipbook: calls `window.FRAMEZERO_API.renderFrameDataURL` per frame,
   FFmpeg → 24 fps H.264 MP4, or a single PNG still.
 - `studio.profile.json` — personal defaults, `savedMoves`, `promptRules.negativeLock`.
@@ -50,6 +52,8 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
 - `public/index.html`, `public/styles.css` — 3-viewport UI + timeline dock + Prompt Compiler modal.
 - `public/presets.js` — `SENSORS`, `ASPECTS`, `BASIC_PALETTE`, `RIGS` (10), `CAMERA_MOVES` (12),
   `buildMoveKeyframes`, `createStarterScene` (alley_chase, product_comp, dialogue_two, minimal_void).
+- `public/clocks.js` — time warps. `public/object_engine.js` — where / how turned / how visible every object is (pure, shared by all).
+  `public/object_mesh.js` — its Three.js bodies. `public/fit_rig.js` — retimes camera keys until the rig limits hold.
 - `public/camera_engine.js` — 3-clock solver (`evaluateClocks`), `sensorGate`, segment-aware
   interpolation (`evaluateBase`: catmull / ease / robo_snap / linear / hold), tracking, FPV banking,
   non-destructive shake, `evaluateCameraAt`, `runPhysicsAudit`.
@@ -133,6 +137,13 @@ never leaks into later shots); story time carries across cuts.
 - Style / shake / follow controls edit the rig region at the playhead when there is one, else the project.
 - `animate()` redraws at 4 fps when idle; anything that changes the picture must go through `project`, `currentT` or `wake()`.
 - MCP opens the window through `explorer.exe`, so Chrome does not inherit the Claude app's sandbox. Tests set `FRAMEZERO_NO_OPEN`.
+- **Object motion:** never read `posStart` / `posEnd` directly for "where is it now"; use `evaluateObject()` / `evaluateObjectPos()`.
+  Object keys are on the STORY clock, camera keys on the CAMERA clock, everything else (cues, cuts, notes, markers) on PLAYBACK.
+  `pos` is the middle of the underside for every kind (only shapeless older cues use their centre, `anchorOf()`).
+- **Loop:** `cameraKeys()` makes the last key equal the first; after changing keys or length call `syncLoopKeys()`.
+- **No silent ok:** an MCP field that would do nothing must be an error naming it (strict zod shapes + per-kind checks in studio_ops).
+- Effects: `renderStateAt(…, pass)` decides visibility per pass ('director' | 'final' | 'export'); lights are never exported.
+- Depth: close-ups < 1 m and tabletop scenes use a 1/distance curve (`depthRange()` in app.js); farther shots must stay pixel-identical.
 - **Never overwrite a saved project:** starters, new, import, rename and MCP save-as take their name from `/api/free-name`.
   Saves are queued (`saveQueue`). `safeName()` / `repairProject()` in presets.js are the only name and validation rules
   (shared by browser, server, render.mjs, MCP); `repairProject` must leave sound projects unchanged.
@@ -142,6 +153,8 @@ never leaks into later shots); story time carries across cuts.
 `name, fps, duration, aspect, look (hybrid|depth|greybox|sketch), sensor, shutterAngle, dofEnabled,
 motionBlurPreview, autoFocus, autoNormalizeDepth, depthNear, depthFar, overlay, rig, shake{enabled,
 intensity,frequency,breathing,walkBob,seed}, fpvBank, cuts[], timeWarps[], notes[{t0,t1,text}],
-trackedSubject, objects[{id,name,kind(pill|box|pillar|cone|vehicle|cue),color,size[w,h,d],posStart,
-posEnd,rotY,facingDot,cueStart,cueEnd}], keyframes[{t,pos,aim,lens,roll,aperture,focusDist|null,easing}],
+trackedSubject, objects[{id,name,kind(pill|box|pillar|cone|vehicle|cue|cylinder|sphere|plane|cove|mesh|light),color,size[w,h,d],posStart,
+posEnd,rotY,facingDot,cueStart,cueEnd, keyframes?[{t,pos?,rot?(deg),scale?,visible?,opacity?,emission?,easing?}], shape?, sides?,
+highlight?, renderIn?, light?, model?, anchor?}], keyframes[{t,pos,aim,lens,roll,aperture,focusDist|null,easing,snap?}],
+sceneScale?('tabletop'), loop?, rigLimits?{maxSpeed,maxDegPerS,minDist}, slowMoIntent?[{t0,t1,factor,text}],
 rigRegions[{t0,t1,rig,shake?,fpvBank?,track?}], markers[{t,label,color}]`

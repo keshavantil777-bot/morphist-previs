@@ -11,6 +11,7 @@ import { ROOT, startServer, launchBrowser, openStudio, waitFor, makeReporter, as
 
 const PORT = Number(process.env.TEST_PORT || 5899);
 const EXPECTED_TOOLS = [
+  'studio_set_object_keys', 'studio_import_model', 'studio_apply_scene', 'studio_fit_to_rig', 'studio_preview',
   'studio_open', 'studio_get_profile', 'studio_update_profile', 'studio_list_projects', 'studio_new_project',
   'studio_load_project', 'studio_save_project', 'studio_get_state', 'studio_set_objects', 'studio_set_camera',
   'studio_set_keyframes', 'studio_set_cuts', 'studio_set_optics', 'studio_apply_move', 'studio_camfix',
@@ -50,7 +51,7 @@ try {
     return { out, ms: Date.now() - t0, pollMs: ms };
   };
 
-  await rep.step('tools/list exposes all 24 tools', async () => {
+  await rep.step('tools/list exposes all 29 tools', async () => {
     const { tools } = await client.listTools();
     const names = tools.map(t => t.name);
     const missing = EXPECTED_TOOLS.filter(n => !names.includes(n));
@@ -299,7 +300,7 @@ try {
     const s = await call('studio_save_project', { name: 'mcp_e2e_saved' });
     assert(s.ok && fs.existsSync(path.join(srv.dataDir, 'projects', 'mcp_e2e_saved.json')), 'save');
     const l = await call('studio_list_projects', {});
-    assert(l.saved.some(x => x.name === 'mcp_e2e_saved') && l.starters.length === 4, 'list');
+    assert(l.saved.some(x => x.name === 'mcp_e2e_saved') && l.starters.length === 5, 'list');
     await callLive('studio_load_project', { name: 'mcp_e2e' }, p => p.name === 'mcp_e2e');
     await callLive('studio_load_project', { name: 'mcp_e2e_saved' }, p => p.name === 'mcp_e2e_saved');
     return `${l.saved.length} saved`;

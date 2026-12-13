@@ -24,7 +24,7 @@ fs.writeFileSync(path.join(ROOT, 'app/framezero.ico'), Buffer.concat([head, ...p
 
 const { page: studio } = await openStudio(browser, srv.base);
 fs.mkdirSync(path.join(ROOT, 'public/starters'), { recursive: true });
-for (const [id, t] of [['alley_chase', 1.2], ['product_comp', 2], ['dialogue_two', 1.5], ['minimal_void', 1]]) {
+for (const [id, t] of [['alley_chase', 1.2], ['product_comp', 2], ['product_tabletop', 2.5], ['dialogue_two', 1.5], ['minimal_void', 1]]) {
   const scene = createStarterScene(id); scene.aspect = '16:9';
   const url = await studio.evaluate((p, at) => { window.FRAMEZERO_API.loadProject(p); return window.FRAMEZERO_API.renderFrameDataURL(at, 480, 270); }, scene, t);
   const jpg = await studio.evaluate(async (u) => { const i = new Image(); i.src = u; await i.decode(); const c = document.createElement('canvas'); c.width = 480; c.height = 270; c.getContext('2d').drawImage(i, 0, 0); return c.toDataURL('image/jpeg', 0.85); }, url);

@@ -205,3 +205,9 @@ D pixel-identical to cycle 9.
 ## App release
 Desktop app, automatic Claude connection, Simple / Pro interface, start screen, help, plain-language camera check, idle throttling,
 per-shot style controls. 115/115 tests. Details: MORNING_REPORT.md.
+
+---
+## Product previz (fix spec, 14 Dec 2026)
+Object animation, effect shapes, inline pictures, tabletop scale, loops, fit to rig, whole-scene tool, model import, strict fields,
+and the same controls in the window. Old scenes: 93 of 96 comparison pictures pixel-identical; the other 3 are close-ups under 1 m
+that used to be flat white. Prompts of the old scenes unchanged. New tests: test_previz, test_acceptance. Details: README, CLAUDE.md.

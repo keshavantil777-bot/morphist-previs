@@ -23,7 +23,7 @@ const proj = () => page.evaluate(() => window.FRAMEZERO_API.getProject());
 
 await rep.step('First visit shows the start screen with pictures', async () => {
   assert(await shown('#welcome'), 'no start screen');
-  const ok = await page.$$eval('.starter img', els => els.length === 4 && els.every(i => i.complete && i.naturalWidth > 0));
+  const ok = await page.$$eval('.starter img', els => els.length === 5 && els.every(i => i.complete && i.naturalWidth > 0));
   assert(ok, 'starter pictures missing');
   await shot('1_welcome');
 });

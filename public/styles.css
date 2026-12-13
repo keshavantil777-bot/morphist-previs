@@ -414,8 +414,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .move-item, .obj-item { padding: 8px 9px; }
 .move-list { max-height: none; }
 .obj-kind { font-family: var(--font); text-align: right; }
-.timeline-dock { height: 308px; min-height: 308px; }
-body.simple .timeline-dock { height: 238px; min-height: 238px; }
+.timeline-dock { height: calc(308px + var(--obj-rows, 0px)); min-height: calc(308px + var(--obj-rows, 0px)); }
+body.simple .timeline-dock { height: calc(238px + var(--obj-rows, 0px)); min-height: calc(238px + var(--obj-rows, 0px)); }
 .tl-toolbar { height: 44px; min-height: 44px; }
 #btnPlay { min-width: 74px; }
 .toasts { bottom: 320px; }
@@ -435,7 +435,7 @@ body.simple .timeline-dock { height: 238px; min-height: 238px; }
 .welcome { height: auto; max-height: 94vh; width: min(880px, 94vw); padding: 28px 32px; overflow-y: auto; display: block; }
 .welcome h1 { font-size: 26px; font-weight: 700; }
 .welcome .lead { font-size: 15px; color: #c3cada; margin: 6px 0 20px; line-height: 1.5; max-width: 62ch; }
-.starter-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.starter-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
 .starter { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; color: var(--text); text-align: left; cursor: pointer; padding: 0; font: inherit; display: flex; flex-direction: column; }
 .starter:hover { border-color: var(--accent); }
 .starter img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; }

@@ -16,30 +16,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { repairProject } from './public/presets.js';
+import { findChrome, CHROME_ARGS } from './lib/chrome.mjs';
 
 function arg(flag, fallback = null) {
   const i = process.argv.indexOf(flag);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback;
-}
-
-function findChrome() {
-  if (process.env.CHROME_PATH && fs.existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
-  const candidates = [
-    // Windows
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    path.join(os.homedir(), 'AppData\\Local\\Google\\Chrome\\Application\\chrome.exe'),
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    // macOS
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    // Linux
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ];
-  for (const c of candidates) if (fs.existsSync(c)) return c;
-  throw new Error('Chrome/Chromium not found. Set CHROME_PATH env var or install Google Chrome.');
 }
 
 async function main() {
@@ -77,7 +58,7 @@ async function main() {
   const browser = await puppeteer.default.launch({
     executablePath: findChrome(),
     headless: true,
-    args: ['--use-gl=angle', '--enable-webgl', '--ignore-gpu-blocklist', '--no-sandbox'],
+    args: CHROME_ARGS,
   });
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'framezero_'));
@@ -93,7 +74,7 @@ async function main() {
     }
     await page.waitForFunction(() => Boolean(window.FRAMEZERO_API), { timeout: 20000 })
       .catch(() => { throw new Error(`Studio failed to boot in headless Chrome: ${pageErrors.join(' | ') || 'timeout'}`); });
-    await page.evaluate((proj) => window.FRAMEZERO_API.loadProject(proj), project);
+    await page.evaluate(async (proj) => { window.FRAMEZERO_API.loadProject(proj); await window.FRAMEZERO_API.ready(); }, project);
 
     if (mode === 'still' || mode === 'depth' || mode === 'sheet') {
       const dataUrl = await page.evaluate((m, t, w, h) => {

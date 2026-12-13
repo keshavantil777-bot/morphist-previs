@@ -9,7 +9,9 @@
  *    Claude MCP server (mcp.mjs). Changes arrive by POST /api/live and fan out over Server-Sent
  *    Events (GET /api/live/events) in milliseconds. Server-side undo/redo history covers BOTH
  *    UI edits and MCP edits.
- *  - Spawns render.mjs (headless Chrome + FFmpeg) for MP4 / still / depth / frames-sheet renders.
+ *  - Pictures (still / depth / sheet / preview) come from one hidden browser page that stays open
+ *    (lib/picture_engine.mjs); MP4 renders spawn render.mjs (headless Chrome + FFmpeg).
+ *  - /api/models: imported GLB / OBJ shapes (lib/model_import.mjs), stored in models/.
  *
  * Env: FRAMEZERO_IDLE_MIN (stop after N minutes without a window or a request; unset = run until stopped),
  *      PORT (default 5811), FRAMEZERO_DATA_DIR (projects/, exports/, studio.profile.json; default = here)
@@ -22,7 +24,9 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { claudeStatus } from './lib/claude_connect.mjs';
 import { codeStamp, openFolder } from './lib/app_window.mjs';
-import { safeName, repairProject } from './public/presets.js';   // dependency-free module shared with the browser
+import { takePicture, warmUp } from './lib/picture_engine.mjs';
+import { parseModel } from './lib/model_import.mjs';
+import { safeName, repairProject, ASPECTS } from './public/presets.js';   // dependency-free module shared with the browser
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5811);
@@ -33,6 +37,7 @@ const DATA_DIR = path.resolve(process.env.FRAMEZERO_DATA_DIR || __dirname);
 const PROJECTS_DIR = path.join(DATA_DIR, 'projects');
 const TRASH_DIR = path.join(PROJECTS_DIR, '.trash');
 const EXPORTS_DIR = path.join(DATA_DIR, 'exports');
+const MODELS_DIR = path.join(DATA_DIR, 'models');       // imported 3D shapes, made on first import
 const PROFILE_PATH = path.join(DATA_DIR, 'studio.profile.json');
 const LIVE_PATH = path.join(DATA_DIR, '.live_session.json');
 const APP_STATE_PATH = path.join(DATA_DIR, '.app_state.json');
@@ -103,6 +108,7 @@ function writeFileAtomic(fp, text) {
 const live = {
   project: null,
   rev: 0,
+  revs: [0],     // every revision number the current state has had (undo brings an old one back under a new number)
   source: 'none',
   label: '',
   updatedAt: 0,
@@ -117,7 +123,7 @@ let sseSeq = 0;
 try {
   if (fs.existsSync(LIVE_PATH)) {
     const saved = JSON.parse(fs.readFileSync(LIVE_PATH, 'utf8'));
-    if (saved?.project) { live.project = repairProject(saved.project); live.rev = 1; live.source = 'restore'; }
+    if (saved?.project) { live.project = repairProject(saved.project); live.rev = 1; live.revs = [1]; live.source = 'restore'; }
   }
 } catch (err) {   // start fresh, but keep the unreadable file: it may hold unsaved work
   const kept = path.join(DATA_DIR, `.live_session.corrupt_${Date.now()}.json`);
@@ -173,15 +179,16 @@ function liveSummary() {
 function setLiveProject(project, { source = 'ui', label = 'Edit', clientId = '', history = true } = {}) {
   const now = Date.now();
   const lp = live.lastPush;
-  const coalesce = source === lp.source && label === lp.label && clientId === lp.clientId && now - lp.at < 1200;
+  const coalesce = source === lp.source && label === lp.label && clientId === lp.clientId && now - lp.at < 1200 && source !== 'mcp';   // each of Claude's calls is its own step, so every rev it got can be undone to
   if (history && live.project && !coalesce) {
-    live.undo.push({ project: live.project, label, source });
+    live.undo.push({ project: live.project, label, source, revs: live.revs });
     if (live.undo.length > 150) live.undo.shift();
     live.redo = [];
   }
   live.lastPush = { source, label, clientId, at: now };
   live.project = project;
   live.rev += 1;
+  live.revs = [live.rev];
   live.source = source;
   live.label = label;
   live.updatedAt = now;
@@ -190,14 +197,25 @@ function setLiveProject(project, { source = 'ui', label = 'Edit', clientId = '',
   if (source !== 'ui') logActivity(source, label);
 }
 
+/** Back to exactly how the project was at revision `rev` (as returned by earlier edits). Null when that is no longer possible. */
+function undoToRev(rev, source, clientId) {
+  if (live.revs.includes(rev)) return [];
+  const at = live.undo.findLastIndex(e => e.revs.includes(rev));
+  if (at < 0) return null;
+  const reverted = [];
+  while (live.undo.length > at) reverted.push(stepHistory('undo', source, clientId).label);
+  return reverted;
+}
+
 function stepHistory(dir, source, clientId) {
   const from = dir === 'undo' ? live.undo : live.redo;
   const to = dir === 'undo' ? live.redo : live.undo;
   const entry = from.pop();
   if (!entry) return null;
-  to.push({ project: live.project, label: entry.label, source: entry.source });
+  to.push({ project: live.project, label: entry.label, source: entry.source, revs: live.revs });
   live.project = entry.project;
   live.rev += 1;
+  live.revs = [...(entry.revs || []), live.rev];
   live.source = source;
   live.label = `${dir === 'undo' ? 'Undo' : 'Redo'}: ${entry.label}`;
   live.updatedAt = Date.now();
@@ -251,15 +269,50 @@ function projectPath(name) {
 // ============================================================================
 // OFFLINE RENDER (render.mjs)
 // ============================================================================
+/** Long edge 2048 (stills) in the project's aspect, unless a size is given. */
+function pictureSize(project, { width, height }, longEdge) {
+  const ar = (ASPECTS[project.aspect] || ASPECTS['16:9']).ratio;
+  if (width && height) return [width, height];
+  if (width) return [width, Math.round(width / ar)];
+  if (height) return [Math.round(height * ar), height];
+  return ar >= 1 ? [longEdge, Math.round(longEdge / ar)] : [Math.round(longEdge * ar), longEdge];
+}
+
+async function runPicture(payload) {
+  const project = payload.project || live.project, mode = payload.mode;
+  if (!project) return { ok: false, error: 'No project to render (open the studio or load a project first).' };
+  try {
+    const [width, height] = pictureSize(project, payload, mode === 'preview' ? 640 : 2048), t = payload.t ?? payload.start ?? 0;
+    const r = await takePicture(PORT, repairProject(structuredClone(project)), { mode, t, width, height, times: payload.times, inlineWidth: payload.inlineWidth, file: mode !== 'preview' });
+    const out = { ok: true, mode, width: r.width, height: r.height, ...(r.panels ? { panels: r.panels } : {}), ...(r.jpeg ? { image: r.jpeg } : {}) };
+    if (!r.png) return out;
+    const tag = payload.tag ? `_${safeName(payload.tag)}` : '', outName = `${safeName(project.name || 'shot')}_${mode}${tag}_${Date.now()}.png`, outPath = path.join(EXPORTS_DIR, outName);
+    fs.writeFileSync(outPath, Buffer.from(r.png, 'base64'));
+    return { ...out, output: `exports/${outName}`, path: outPath, bytes: fs.statSync(outPath).size };
+  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+}
+
+/** Six frames from the finished video side by side, so it can be judged without opening it. */
+function videoStrip(file, frames) {
+  return new Promise((resolve) => {
+    const picks = [...new Set([0, 1, 2, 3, 4, 5].map(i => Math.round(i * (frames - 1) / 5)))];
+    const c = spawn('ffmpeg', ['-v', 'error', '-i', file, '-vf', `select='${picks.map(n => `eq(n,${n})`).join('+')}',scale=320:320:force_original_aspect_ratio=decrease,tile=${picks.length}x1:padding=4`, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '4', '-'], { windowsHide: true });
+    const parts = [];
+    c.stdout.on('data', d => parts.push(d)); c.on('error', () => resolve(null));
+    c.on('close', () => resolve(parts.length ? { image: Buffer.concat(parts).toString('base64'), frames: picks } : null));
+  });
+}
+
 function runRender(payload) {
+  if (['still', 'depth', 'sheet', 'preview'].includes(payload.mode)) return runPicture(payload);
   return new Promise((resolve) => {
     const project = payload.project || live.project;
     if (!project) return resolve({ ok: false, error: 'No project to render (open the studio or load a project first).' });
-    const mode = ['mp4', 'still', 'depth', 'sheet'].includes(payload.mode) ? payload.mode : 'mp4';
+    const mode = 'mp4';
     const name = safeName(project.name || 'shot');
     const tmpProj = path.join(os.tmpdir(), `framezero_render_${name}_${Date.now()}.json`);
     fs.writeFileSync(tmpProj, JSON.stringify(project, null, 2), 'utf8');
-    const ext = mode === 'mp4' ? 'mp4' : 'png';
+    const ext = 'mp4';
     const tag = payload.tag ? `_${safeName(payload.tag)}` : '';
     const outName = `${name}_${mode}${tag}_${Date.now()}.${ext}`;
     const outPath = path.join(EXPORTS_DIR, outName);
@@ -280,10 +333,11 @@ function runRender(payload) {
       if (m && payload.renderId) broadcast('render', { id: payload.renderId, done: Number(m[1]), total: Number(m[2]) });
     });
     child.stderr.on('data', d => { stderr += d.toString(); });
-    child.on('close', code => {
+    child.on('close', async code => {
       fs.rmSync(tmpProj, { force: true });
       if (code === 0 && fs.existsSync(outPath)) {
-        resolve({ ok: true, mode, output: `exports/${outName}`, path: outPath, bytes: fs.statSync(outPath).size, log: stdout.trim() });
+        const count = Number(/Rendering (\d+) frames/.exec(stdout)?.[1] || 0), strip = payload.strip && count ? await videoStrip(outPath, count) : null;
+        resolve({ ...(strip ? { image: strip.image, stripFrames: strip.frames } : {}), ok: true, mode, output: `exports/${outName}`, path: outPath, bytes: fs.statSync(outPath).size, log: stdout.trim() });
       } else {
         resolve({ ok: false, error: (stderr || stdout || `render.mjs exited ${code}`).trim() });
       }
@@ -381,10 +435,15 @@ const server = http.createServer(async (req, res) => {
       setLiveProject(next, {
         source: body.source || 'ui', label: body.label || 'Edit', clientId: body.clientId || '', history: body.history !== false,
       });
+      if (body.source === 'mcp' && !process.env.FRAMEZERO_NO_WARMUP) warmUp(PORT);   // Claude usually looks at a picture next
       return sendJSON(res, 200, { ok: true, ...liveSummary() });
     }
     if ((p === '/api/live/undo' || p === '/api/live/redo') && req.method === 'POST') {
       const body = await readJSON(req);
+      if (body.toRev !== undefined) {
+        const reverted = undoToRev(Number(body.toRev), body.source || 'ui', body.clientId || '');
+        return sendJSON(res, 200, { ok: Boolean(reverted), reverted, ...(reverted ? {} : { error: `Revision ${body.toRev} is not in the undo history (reachable: ${live.undo.slice(-20).flatMap(e => e.revs).join(', ') || 'none'})` }), ...liveSummary() });
+      }
       const entry = stepHistory(p.endsWith('undo') ? 'undo' : 'redo', body.source || 'ui', body.clientId || '');
       return sendJSON(res, 200, { ok: Boolean(entry), reverted: entry?.label || null, project: live.project, ...liveSummary() });
     }
@@ -458,6 +517,25 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // --- Imported 3D shapes: raw triangles (Float32, 9 numbers each) in a 1x1x1 box ---
+    if (p === '/api/models' && req.method === 'POST') {
+      const { filename, data, upAxis } = await readJSON(req);
+      let m;
+      try { m = parseModel(filename, Buffer.from(String(data || ''), 'base64'), { upAxis }); } catch (err) { return sendJSON(res, 400, { ok: false, error: err instanceof SyntaxError || err instanceof RangeError ? 'The model file is damaged or incomplete' : err.message }); }
+      fs.mkdirSync(MODELS_DIR, { recursive: true });
+      const stem = safeName(path.basename(String(filename), path.extname(String(filename)))), raw = Buffer.from(m.positions.buffer);
+      let name = stem;   // the same file again keeps its name; another file with that name gets its own
+      for (let n = 2; fs.existsSync(path.join(MODELS_DIR, `${name}.bin`)) && !fs.readFileSync(path.join(MODELS_DIR, `${name}.bin`)).equals(raw); n++) name = `${stem}_${n}`;
+      fs.writeFileSync(path.join(MODELS_DIR, `${name}.bin`), raw);
+      return sendJSON(res, 200, { ok: true, model: name, proportions: m.proportions, fileSize: m.fileSize, triangles: m.triangles, sourceTriangles: m.sourceTriangles });
+    }
+    if (p.startsWith('/api/models/') && req.method === 'GET') {
+      const fp = path.join(MODELS_DIR, `${safeName(decodeURIComponent(p.slice('/api/models/'.length)))}.bin`);
+      if (!fs.existsSync(fp)) return sendJSON(res, 404, { ok: false, error: 'Not found' });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+      return fs.createReadStream(fp).on('error', () => res.destroy()).pipe(res);
+    }
+
     // --- Save client-rendered PNG/dataURL into exports/ ---
     if (p === '/api/export-file' && req.method === 'POST') {
       const { filename, dataUrl } = await readJSON(req);
@@ -484,7 +562,7 @@ const server = http.createServer(async (req, res) => {
       }, 20000);
       let out;
       try { out = await runRender(payload); } finally { clearInterval(beat); }
-      if (out.ok) logActivity(payload.source || 'ui', `Rendered ${out.mode.toUpperCase()} → ${out.output}`);
+      if (out.ok && out.output) logActivity(payload.source || 'ui', `Rendered ${out.mode.toUpperCase()} → ${out.output}`);
       if (res.headersSent) return res.end(JSON.stringify(out));
       return sendJSON(res, out.ok ? 200 : 500, out);
     }

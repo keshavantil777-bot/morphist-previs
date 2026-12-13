@@ -55,6 +55,17 @@ The **Claude** button in the studio shows the connection, and can connect or dis
 
 ---
 
+## Product videos
+
+Start from **Product video**. Everything is sized for a table top.
+- **Make something move:** pick it, press **+ Movement point**, move the red line, then drag the object (or type its height).
+  Every object with points has its own row on the timeline: drag points, double-click to edit, right-click to choose how it
+  moves (soft, slam, bounce, snap…).
+- **+ More shapes:** hexagon block, ball, studio backdrop, lights (guides only), your own GLB / glTF / OBJ model.
+  **+ More effects:** shockwave ring, particle burst, glowing strip, light beam.
+- **Endless loop** makes the last frame flow into the first. **Camera check → Fix the speed for me** keeps the camera path and
+  only changes its timing.
+
 ## Essential Shortcuts
 
 | Key / Action | What It Does |
@@ -72,9 +83,7 @@ The **Claude** button in the studio shows the connection, and can connect or dis
 
 ---
 
-## Ready for Phase 2 (Claude MCP Bridge)
+## For developers
 
-All project state is pure JSON (`projects/<name>.json`), personal preferences
-live in `studio.profile.json`, and the live studio exposes `window.FRAMEZERO_API`
-and local REST endpoints on `127.0.0.1:5811`. In Phase 2, connecting Claude via
-MCP drops cleanly alongside `serve.mjs` with zero changes to the 3D engine.
+Claude's tools (29) live in `mcp.mjs`; see `CLAUDE.md` for the code map and rules. All state is plain JSON
+(`projects/<name>.json`, `studio.profile.json`); imported models are stored in `models/`.
