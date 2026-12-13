@@ -19,11 +19,11 @@ export function findChrome() {
   return hit;
 }
 
-export async function startServer(port) {
+export async function startServer(port, env = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'framezero_test_'));
   fs.copyFileSync(path.join(ROOT, 'studio.profile.json'), path.join(dataDir, 'studio.profile.json'));
   const child = spawn(process.execPath, [path.join(ROOT, 'serve.mjs')], {
-    cwd: ROOT, env: { ...process.env, PORT: String(port), FRAMEZERO_DATA_DIR: dataDir }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: ROOT, env: { ...process.env, PORT: String(port), FRAMEZERO_DATA_DIR: dataDir, FRAMEZERO_NO_OPEN: '1', FRAMEZERO_CLAUDE_DESKTOP_DIR: path.join(dataDir, 'claude'), FRAMEZERO_CLAUDE_JSON: path.join(dataDir, 'claude', '.claude.json'), FRAMEZERO_CLAUDE_CLI: '', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
   child.stdout.on('data', d => { log += d; });
@@ -52,8 +52,10 @@ export async function launchBrowser(width = 1920, height = 1080) {
 }
 
 /** Opens the studio and collects every console error / warning / page error / failed request. */
-export async function openStudio(browser, base, { width = 1920, height = 1080, query = '' } = {}) {
+export async function openStudio(browser, base, { width = 1920, height = 1080, query = '', ui = 'pro' } = {}) {
   const page = await browser.newPage();
+  // ui: 'pro' = every control, no welcome screen · null = a first visit
+  if (ui) await page.evaluateOnNewDocument((m) => { localStorage.setItem('framezero_ui', m); localStorage.setItem('framezero_welcomed', '1'); }, ui);
   await page.setViewport({ width, height });
   const problems = [];
   page.on('console', m => {

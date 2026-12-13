@@ -471,8 +471,11 @@ try {
 
   // ---------------------------------------------------------------- panels
   await rep.step('Right panel: rig, shake, sensor, aspect, overlay, aperture, focus, shutter, roll', async () => {
+    // the panel edits the style in effect at the playhead: the shot's own one if it has one
+    const at = await api(() => window.FRAMEZERO_API.getState().t);
+    const styleOf = (p) => (p.rigRegions || []).find(r => at >= r.t0 - 1e-6 && at < r.t1) || p;
     await page.select('#selRig', 'handheld');
-    assert((await proj()).shake.enabled === true, 'handheld rig did not enable shake');
+    assert(styleOf(await proj()).rig === 'handheld' && await page.$eval('#chkShake', el => el.checked), 'handheld rig did not enable shake');
     await page.select('#selSensor', 'anamorphic_2x');
     await page.select('#selAspect', '9:16');
     await page.select('#selOverlay', 'golden');
@@ -481,7 +484,7 @@ try {
     }
     await page.click('#shutterChips .chip[data-shutter="360"]');
     const p = await proj();
-    assert(p.sensor === 'anamorphic_2x' && p.aspect === '9:16' && p.overlay === 'golden' && p.shutterAngle === 360 && p.fpvBank === 0.3, 'panel bindings');
+    assert(p.sensor === 'anamorphic_2x' && p.aspect === '9:16' && p.overlay === 'golden' && p.shutterAngle === 360 && styleOf(p).fpvBank === 0.3 && styleOf(p).shake.intensity === 0.4, 'panel bindings');
     await shot(page, 'ui_panels_9x16_anamorphic');
     await settle();
     for (let i = 0; i < 12; i++) await undo();
@@ -558,11 +561,11 @@ try {
     });
     await click(); await click();
     assert(await page.$eval('#btnExpOfflineMP4', el => el.disabled), 'button stays clickable while rendering');
-    await waitFor(async () => /MP4 ready|Error|needs/.test(await status()), { timeout: 60000, label: 'mp4' });
+    await waitFor(async () => /Video ready|Error|could not/.test(await status()), { timeout: 60000, label: 'mp4' });
     const seen = await api(() => window.__st);
-    assert(/MP4 ready/.test(seen.at(-1)), seen.at(-1));
-    assert(seen.some(s => /frame \d+ \/ 60/.test(s)), 'no progress shown: ' + seen.join(' | '));
-    assert(seen.filter(s => /Starting/.test(s)).length === 1, 'double click started two renders');
+    assert(/Video ready/.test(seen.at(-1)), seen.at(-1));
+    assert(seen.some(s => /picture \d+ of 60/.test(s)), 'no progress shown: ' + seen.join(' | '));
+    assert(seen.filter(s => /Preparing/.test(s)).length === 1, 'double click started two renders');
     assert(!(await page.$eval('#btnExpOfflineMP4', el => el.disabled)), 'button not re-enabled');
     await set('0', end0);
     return seen.at(-1);
@@ -677,7 +680,7 @@ try {
 
   await rep.step('Export: headless MP4 via render.mjs (0.5s window)', async () => {
     await page.click('#btnExpOfflineMP4');
-    await waitFor(() => page.$eval('#exportStatus', el => /MP4 ready/.test(el.textContent)), { timeout: 120000, label: 'mp4' });
+    await waitFor(() => page.$eval('#exportStatus', el => /Video ready/.test(el.textContent)), { timeout: 120000, label: 'mp4' });
     const f = newest(/\.mp4$/);
     assert(fs.statSync(f).size > 5000, 'mp4 empty');
     return path.basename(f);

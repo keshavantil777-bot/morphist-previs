@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FrameZero Studio — 3D Optical Previs & Image Comp</title>
-  <link rel="icon" href="data:," />
+  <title>FrameZero Studio</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <meta name="theme-color" content="#13151a" />
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
   {
@@ -15,19 +16,18 @@
   }
   </script>
 </head>
-<body>
+<body class="simple">
   <!-- TOP HEADER BAR -->
   <header class="topbar">
     <div class="brand">
-      <span class="brand-dot"></span>
-      <span class="brand-name">FRAMEZERO</span>
-      <span class="brand-tag">OPTICAL 3D STUDIO</span>
+      <img class="brand-icon" src="icon.svg" alt="" width="24" height="24" />
+      <span class="brand-name">FrameZero</span>
     </div>
 
     <div class="top-group">
-      <button id="btnProjects" class="btn btn-sm" title="Project manager (P)">☰ Projects</button>
+      <button id="btnProjects" class="btn btn-sm" title="Open, create or copy a project (P)">☰ Projects</button>
       <input id="projectName" class="input-title" type="text" value="alley_chase_hybrid" title="Project name. Renaming saves a new file; the old one stays in Projects" />
-      <button id="btnSaveProject" class="btn btn-sm" title="Save to projects/ folder (Ctrl+S)">Save</button>
+      <button id="btnSaveProject" class="btn btn-sm pro-only" title="Save now (Ctrl+S). FrameZero also saves by itself">Save</button>
       <span id="saveState" class="save-state" title="Project save status">—</span>
       <div class="seg-group">
         <button id="btnUndo" class="seg" title="Undo (Ctrl+Z) — covers your edits AND Claude's MCP edits">↶</button>
@@ -37,15 +37,20 @@
 
     <div class="top-group">
       <div class="seg-group" id="layoutBtns">
-        <button class="seg active" data-layout="studio" title="3-Viewport Studio (1)">3-View</button>
-        <button class="seg" data-layout="split" title="Final + 3D Split (2)">Split</button>
-        <button class="seg" data-layout="final" title="Full Final Shot / Image Comp (3)">Final</button>
+        <button class="seg active" data-layout="studio" title="Final shot, 3D view and map together (1)">All views</button>
+        <button class="seg" data-layout="split" title="Final shot next to the 3D view (2)">Shot + 3D</button>
+        <button class="seg" data-layout="final" title="Only the final shot (3)">Shot only</button>
       </div>
-      <button id="btnImageComp" class="btn btn-sm" title="Distraction-free Image Comp mode (I)">◳ Image Comp</button>
-      <div id="auditBadge" class="audit-badge pass" title="Live 6-gate camera physics audit">PHYSICS PASS</div>
-      <button id="mcpBadge" class="mcp-badge off" title="Live sync with the Claude MCP server — click for the activity log">● OFFLINE</button>
-      <button id="btnOpenPrompt" class="btn btn-accent">Prompt Compiler</button>
-      <button id="btnQuickStill" class="btn btn-primary" title="Export 2K Still PNG (with DOF & Motion Blur)">2K Still PNG</button>
+      <button id="btnImageComp" class="btn btn-sm pro-only" title="Photo mode: compose one still image without distractions (I)">Photo mode</button>
+      <button id="auditBadge" class="audit-badge pass" title="Checks that a real camera could make this move. Click for details">Camera OK</button>
+      <button id="mcpBadge" class="mcp-badge off" title="Claude connection. Click for details">Connecting…</button>
+      <button id="btnHelp" class="btn btn-sm" title="How it works and keyboard shortcuts (?)">Help</button>
+      <div class="seg-group" id="uiModeBtns" title="Simple shows the everyday controls. Pro shows every control.">
+        <button class="seg" data-ui="simple">Simple</button>
+        <button class="seg" data-ui="pro">Pro</button>
+      </div>
+      <button id="btnOpenPrompt" class="btn btn-accent" title="Turn this shot into a text prompt for an AI image or video tool">Get AI prompt</button>
+      <button id="btnQuickStill" class="btn btn-primary" title="Save the final shot at this moment as a 2K picture">Save image</button>
     </div>
   </header>
 
@@ -54,36 +59,36 @@
     <!-- LEFT PANEL: SCENE / MOVES / EXPORT -->
     <aside class="sidebar sidebar-left">
       <div class="tabs">
-        <button class="tab active" data-tab="scene">Scene</button>
-        <button class="tab" data-tab="moves">Moves</button>
-        <button class="tab" data-tab="export">Export</button>
+        <button class="tab active" data-tab="scene" title="Put people and things in the scene">1 Scene</button>
+        <button class="tab" data-tab="moves" title="Choose how the camera moves">2 Camera</button>
+        <button class="tab" data-tab="export" title="Save pictures and video">3 Export</button>
       </div>
 
       <!-- TAB: SCENE -->
       <div class="tab-pane active" id="pane-scene">
         <div class="section">
-          <div class="section-title">Add Placeholder Proxy</div>
+          <div class="section-title">Add to the scene</div>
           <div class="btn-grid">
-            <button class="btn btn-sm" data-add="pill">+ Hero Pill</button>
-            <button class="btn btn-sm" data-add="box">+ Box / Wall</button>
+            <button class="btn btn-sm" data-add="pill">+ Person</button>
+            <button class="btn btn-sm" data-add="box">+ Wall / box</button>
             <button class="btn btn-sm" data-add="pillar">+ Pillar</button>
-            <button class="btn btn-sm" data-add="cone">+ Pine Cone</button>
+            <button class="btn btn-sm" data-add="cone">+ Tree</button>
             <button class="btn btn-sm" data-add="vehicle">+ Vehicle</button>
-            <button class="btn btn-sm" data-add="cue">+ VFX Cue</button>
+            <button class="btn btn-sm" data-add="cue" title="A short flash, such as an impact or explosion">+ Flash effect</button>
           </div>
         </div>
 
         <div class="section">
           <div class="section-title">
-            <span>Scene Objects</span>
-            <button id="btnClearTrack" class="btn-link" title="Unlock subject tracking">Free Aim</button>
+            <span>In the scene</span>
+            <button id="btnClearTrack" class="btn-link" title="The camera stops following anyone and keeps its own aim">Stop following</button>
           </div>
           <div id="objectList" class="object-list"></div>
         </div>
 
         <div class="section" id="objectInspector" style="display:none;">
           <div class="section-title">
-            <span>Selected Object</span>
+            <span>Selected</span>
             <button id="btnDeleteObj" class="btn-link danger">Delete</button>
           </div>
           <div class="field">
@@ -91,16 +96,16 @@
             <input id="objName" type="text" />
           </div>
           <div class="field" id="objColorRow">
-            <label>Basic Color (Hero Pill)</label>
+            <label>Color</label>
             <div class="palette-row" id="paletteSwatches"></div>
             <input id="objColor" type="color" value="#c96a5b" />
           </div>
           <div class="field-row" id="objDotRow">
-            <label class="check"><input id="objFacingDot" type="checkbox" checked /> White Facing Dot</label>
-            <button id="btnTrackSelected" class="btn btn-xs">Track Target</button>
+            <label class="check"><input id="objFacingDot" type="checkbox" checked /> Show face direction</label>
+            <button id="btnTrackSelected" class="btn btn-xs" title="Keep the camera aimed at this">Camera follows this</button>
           </div>
           <div class="field">
-            <label>Start Position (X, Y, Z)</label>
+            <label>Starts at: sideways, height, depth (m)</label>
             <div class="xyz">
               <input id="objSX" type="number" step="0.2" />
               <input id="objSY" type="number" step="0.2" />
@@ -108,7 +113,7 @@
             </div>
           </div>
           <div class="field">
-            <label>End Position (X, Y, Z)</label>
+            <label>Ends at: sideways, height, depth (m)</label>
             <div class="xyz">
               <input id="objEX" type="number" step="0.2" />
               <input id="objEY" type="number" step="0.2" />
@@ -116,7 +121,7 @@
             </div>
           </div>
           <div class="field">
-            <label>Size (W, H, D)</label>
+            <label>Size: width, height, depth (m)</label>
             <div class="xyz">
               <input id="objW" type="number" step="0.1" min="0.05" />
               <input id="objH" type="number" step="0.1" min="0.05" />
@@ -124,7 +129,7 @@
             </div>
           </div>
           <div class="field" id="objCueRow" style="display:none;">
-            <label>VFX Cue Window (Start s / End s)</label>
+            <label>Flash visible from / until (seconds)</label>
             <div class="xyz">
               <input id="objCueStart" type="number" step="0.1" min="0" />
               <input id="objCueEnd" type="number" step="0.1" min="0" />
@@ -136,14 +141,14 @@
       <!-- TAB: CAMERA MOVES -->
       <div class="tab-pane" id="pane-moves">
         <div class="section">
-          <div class="section-title">Apply Move to Current Shot</div>
-          <p class="hint">Generates keyframes around your tracked subject for the active shot window.</p>
+          <div class="section-title">Choose a camera move</div>
+          <p class="hint">Click one. It moves the camera around the person it follows, for the shot you are in.</p>
           <div id="moveList" class="move-list"></div>
         </div>
         <div class="section">
-          <div class="section-title">Personal Saved Moves</div>
+          <div class="section-title">My own moves</div>
           <div class="field-row">
-            <input id="saveMoveName" type="text" placeholder="My signature move..." />
+            <input id="saveMoveName" type="text" placeholder="Name this camera move…" />
             <button id="btnSaveMove" class="btn btn-sm">Save</button>
           </div>
           <div id="savedMoveList" class="move-list"></div>
@@ -153,37 +158,38 @@
       <!-- TAB: EXPORT -->
       <div class="tab-pane" id="pane-export">
         <div class="section">
-          <div class="section-title">Image Comp Exports (Instant)</div>
-          <p class="hint">Exports exact Final Shot with Hybrid Depth + Basic Color Pill + DOF + adaptive Shutter Motion Blur (9–64 samples) (overlays hidden).</p>
+          <div class="section-title">Pictures</div>
+          <p class="hint">Saves the final shot at the red line on the timeline, without guide lines.</p>
           <div class="btn-stack">
-            <button id="btnExpStill2K" class="btn btn-primary">Export 2K Still PNG</button>
-            <button id="btnExpStill4K" class="btn">Export 4K Still PNG</button>
-            <button id="btnExpPureDepth" class="btn">Export Pure B&amp;W Depth PNG</button>
+            <button id="btnExpStill2K" class="btn btn-primary">Save image (2K)</button>
+            <button id="btnExpStill4K" class="btn">Save large image (4K)</button>
+            <button id="btnExpPureDepth" class="btn" title="Black and white distance picture for AI tools that accept a depth image">Save depth map</button>
           </div>
         </div>
 
         <div class="section">
-          <div class="section-title">Video &amp; Storyboard Exports</div>
+          <div class="section-title">Video and storyboard</div>
           <div class="btn-stack">
-            <button id="btnExpSheet" class="btn btn-accent">Export 12-Panel Frames Sheet PNG</button>
-            <button id="btnExpWebM" class="btn">Record Video (In-Browser WebM)</button>
-            <button id="btnExpOfflineMP4" class="btn" title="Headless Chrome flipbook + FFmpeg H.264, full shutter motion blur (9–64 samples)">Render MP4 (Headless + FFmpeg)</button>
+            <button id="btnExpOfflineMP4" class="btn btn-primary" title="Best quality, with real motion blur. Takes a few minutes">Save video (MP4)</button>
+            <button id="btnExpSheet" class="btn">Save storyboard (12 pictures)</button>
+            <button id="btnExpWebM" class="btn pro-only" title="Quick recording inside the browser (WebM)">Quick video (WebM)</button>
           </div>
           <div class="field-row" style="margin-top:8px;">
-            <label class="tiny">Window (s):</label>
+            <label class="tiny">From second</label>
             <input id="expStart" type="number" step="0.5" min="0" value="0" style="width:58px;" />
             <span class="tiny">to</span>
             <input id="expEnd" type="number" step="0.5" min="0.5" value="12" style="width:58px;" />
           </div>
-          <div id="exportStatus" class="export-status"></div>
+          <div id="exportStatus" class="export-status" role="status"></div>
+          <button id="btnOpenExports" class="btn" style="width:100%;">Open my saved files</button>
         </div>
 
-        <div class="section">
-          <div class="section-title">Project JSON</div>
+        <div class="section pro-only">
+          <div class="section-title">Project file</div>
           <div class="btn-grid">
-            <button id="btnDownloadJSON" class="btn btn-sm">Download JSON</button>
+            <button id="btnDownloadJSON" class="btn btn-sm">Download</button>
             <label class="btn btn-sm" style="text-align:center;cursor:pointer;">
-              Import JSON <input id="fileImportJSON" type="file" accept=".json" hidden />
+              Import <input id="fileImportJSON" type="file" accept=".json" hidden />
             </label>
           </div>
         </div>
@@ -195,19 +201,19 @@
       <!-- VIEW 1: FINAL SHOT (OPTICAL CAMERA OUTPUT) -->
       <section class="vp-card vp-final">
         <div class="vp-header">
-          <span class="vp-title">FINAL SHOT <span class="badge" id="badgeLook">HYBRID DEPTH</span></span>
+          <span class="vp-title">Final shot <span class="badge" id="badgeLook">Hybrid</span></span>
           <div class="vp-actions">
-            <button id="btnOnion" class="btn btn-xs" title="Onion skin: ghost frames ±6 (O) — red = before, green = after">Onion</button>
-            <button id="btnPickFocus" class="btn btn-xs" title="Click anywhere in Final Shot to focus lens">Pick Focus</button>
-            <button id="btnLookAt" class="btn btn-xs" title="Aim camera at tracked subject (T)">Look At (T)</button>
-            <button id="btnLevelRoll" class="btn btn-xs" title="Reset camera roll to 0°">Level</button>
+            <button id="btnOnion" class="btn btn-xs pro-only" title="Show where things were (red) and will be (green) (O)">Ghost frames</button>
+            <button id="btnPickFocus" class="btn btn-xs" title="Then click in the picture on what should be sharp">Click to focus</button>
+            <button id="btnLookAt" class="btn btn-xs" title="Turn the camera toward the person it follows (T)">Aim at person</button>
+            <button id="btnLevelRoll" class="btn btn-xs pro-only" title="Remove the camera tilt">Level</button>
           </div>
         </div>
         <div class="vp-body" id="finalWrap">
           <canvas id="finalCanvas"></canvas>
-          <div class="hud-telemetry" id="hudTelemetry">35mm · f/2.8 · 180° · Focus 4.0m</div>
-          <div class="hud-hint">Drag: Pan/Tilt · Right-drag: Truck · Scroll: Dolly · Shift+Scroll: Zoom · Alt+Click: Focus</div>
-          <div class="hud-dyn" id="hudDynamics"></div>
+          <div class="hud-telemetry pro-only" id="hudTelemetry">35mm · f/2.8 · 180° · Focus 4.0m</div>
+          <div class="hud-hint">Drag: look around · Right-drag: slide · Scroll: closer / farther · Shift+scroll: zoom</div>
+          <div class="hud-dyn pro-only" id="hudDynamics"></div>
           <div class="comp-bar" id="compBar">
             <div class="seg-group" id="compAspects">
               <button class="seg" data-asp="16:9">16:9</button><button class="seg" data-asp="9:16">9:16</button>
@@ -229,27 +235,27 @@
       <!-- VIEW 2: 3D DIRECTOR VIEWPORT (GIZMOS & FRUSTUM) -->
       <section class="vp-card vp-director">
         <div class="vp-header">
-          <span class="vp-title">DIRECTOR 3D VIEW</span>
+          <span class="vp-title">3D view</span>
           <div class="vp-actions">
-            <button id="btnGizmoMove" class="btn btn-xs active" title="Move Gizmo (W)">Move (W)</button>
-            <button id="btnGizmoRot" class="btn btn-xs" title="Rotate Gizmo (E)">Rot (E)</button>
-            <button id="btnGizmoCam" class="btn btn-xs active" title="Attach gizmo to active camera">Cam</button>
-            <button id="btnFrameSel" class="btn btn-xs" title="Frame the selection (.)">Frame</button>
+            <button id="btnGizmoMove" class="btn btn-xs active" title="Arrows to move the selected thing (W)">Move</button>
+            <button id="btnGizmoRot" class="btn btn-xs" title="Rings to turn the selected thing (E)">Turn</button>
+            <button id="btnGizmoCam" class="btn btn-xs active" title="Select the camera">Camera</button>
+            <button id="btnFrameSel" class="btn btn-xs" title="Bring the selected thing into view (.)">Find</button>
           </div>
         </div>
         <div class="vp-body" id="directorWrap">
           <canvas id="directorCanvas"></canvas>
-          <div class="hud-hint">Click to select · "." frame selection · Orbit: Left Drag · Pan: Right Drag · W/E: Gizmo</div>
+          <div class="hud-hint">Click: select · Drag: turn the view · Right-drag: slide · Scroll: zoom</div>
         </div>
       </section>
 
       <!-- VIEW 3: TOP-DOWN PLAN VIEW -->
       <section class="vp-card vp-plan">
         <div class="vp-header">
-          <span class="vp-title">TOP-DOWN FLOOR PLAN</span>
+          <span class="vp-title">Map from above</span>
           <div class="vp-actions">
-            <span class="tiny plan-hint">Drag keys/pills · Wheel zoom · Right-drag pan</span>
-            <button id="btnPlanFit" class="btn btn-xs" title="Frame camera path + scene">Fit</button>
+            <span class="tiny plan-hint">Drag people and camera points</span>
+            <button id="btnPlanFit" class="btn btn-xs" title="Show everything">Show all</button>
           </div>
         </div>
         <div class="vp-body" id="planWrap">
@@ -263,28 +269,28 @@
       <div class="scroll-panel">
         <!-- LOOK & DEPTH -->
         <div class="section">
-          <div class="section-title">Render Look ("Middle Gap")</div>
+          <div class="section-title">Look</div>
           <div class="seg-group full" id="lookBtns">
-            <button class="seg active" data-look="hybrid">Hybrid</button>
+            <button class="seg active" data-look="hybrid" title="Colored people in a black and white distance picture. Best for AI tools">Hybrid</button>
             <button class="seg" data-look="depth">Depth</button>
             <button class="seg" data-look="greybox">Grey</button>
             <button class="seg" data-look="sketch">Sketch</button>
           </div>
-          <div class="field-row" style="margin-top:8px;">
-            <label class="check"><input id="chkAutoDepth" type="checkbox" checked /> Auto-Normalize Depth Range</label>
+          <div class="field-row pro-only" style="margin-top:8px;">
+            <label class="check"><input id="chkAutoDepth" type="checkbox" checked /> Automatic depth range</label>
           </div>
-          <div class="slider-row">
-            <label>Depth Far <span id="valDepthFar">26m</span></label>
+          <div class="slider-row pro-only">
+            <label>Black starts at <span id="valDepthFar">26m</span></label>
             <input id="sldDepthFar" type="range" min="4" max="80" step="0.5" value="26" />
           </div>
         </div>
 
         <!-- LENS & SENSOR -->
         <div class="section">
-          <div class="section-title">Cinema Optics &amp; Framing</div>
+          <div class="section-title">Frame and lens</div>
           <div class="field-2">
             <div class="field">
-              <label>Aspect Ratio</label>
+              <label>Picture shape</label>
               <select id="selAspect">
                 <option value="16:9">16:9 Cinema</option>
                 <option value="9:16">9:16 Vertical</option>
@@ -295,7 +301,7 @@
               </select>
             </div>
             <div class="field">
-              <label>Overlay Guide</label>
+              <label>Guide lines</label>
               <select id="selOverlay">
                 <option value="thirds">Rule of Thirds</option>
                 <option value="golden">Golden Ratio</option>
@@ -305,8 +311,8 @@
               </select>
             </div>
           </div>
-          <div class="field">
-            <label>Sensor Format</label>
+          <div class="field pro-only">
+            <label>Camera sensor</label>
             <select id="selSensor">
               <option value="full_frame">Full Frame (36×24mm)</option>
               <option value="super35">Super 35 (24.9×14mm)</option>
@@ -315,7 +321,7 @@
             </select>
           </div>
           <div class="slider-row">
-            <label>Focal Length <span id="valLens">35mm</span></label>
+            <label title="Low = wide view. High = zoomed in">Zoom (lens) <span id="valLens">35mm</span></label>
             <input id="sldLens" type="range" min="12" max="200" step="1" value="35" />
           </div>
           <div class="chip-row" id="primeChips">
@@ -331,60 +337,60 @@
         <!-- DEPTH OF FIELD & FOCUS -->
         <div class="section">
           <div class="section-title">
-            <span>Depth of Field &amp; Focus</span>
+            <span>Blurry background</span>
             <label class="check"><input id="chkDof" type="checkbox" checked /> On</label>
           </div>
           <div class="slider-row">
-            <label>Aperture <span id="valAperture">f/2.8</span></label>
+            <label title="Lower f-number = blurrier background">Amount (low f = more blur) <span id="valAperture">f/2.8</span></label>
             <input id="sldAperture" type="range" min="1.2" max="22" step="0.1" value="2.8" />
           </div>
           <div class="field-row">
-            <label class="check"><input id="chkAutoFocus" type="checkbox" checked /> Auto-Focus Tracked Hero</label>
+            <label class="check"><input id="chkAutoFocus" type="checkbox" checked /> Keep the followed person sharp</label>
           </div>
-          <div class="slider-row">
-            <label>Focus Distance <span id="valFocusDist">4.0m</span></label>
+          <div class="slider-row pro-only">
+            <label>Focus distance <span id="valFocusDist">4.0m</span></label>
             <input id="sldFocusDist" type="range" min="0.3" max="40" step="0.1" value="4.0" />
           </div>
         </div>
 
         <!-- SHUTTER & MOTION BLUR -->
         <div class="section">
-          <div class="section-title">Shutter &amp; Motion Blur</div>
+          <div class="section-title">Motion blur</div>
           <div class="chip-row" id="shutterChips">
-            <button class="chip" data-shutter="0">0° Crisp</button>
-            <button class="chip" data-shutter="90">90°</button>
-            <button class="chip active" data-shutter="180">180° Cine</button>
-            <button class="chip" data-shutter="360">360°</button>
+            <button class="chip" data-shutter="0">Off</button>
+            <button class="chip" data-shutter="90" title="90° shutter">Low</button>
+            <button class="chip active" data-shutter="180" title="180° shutter, the cinema standard">Film</button>
+            <button class="chip" data-shutter="360" title="360° shutter">High</button>
           </div>
-          <div class="field-row" style="margin-top:6px;">
-            <label class="check"><input id="chkMbPreview" type="checkbox" /> Live Preview Motion Blur (3×)</label>
+          <div class="field-row pro-only" style="margin-top:6px;">
+            <label class="check"><input id="chkMbPreview" type="checkbox" /> Show while editing (slower)</label>
           </div>
-          <p class="hint">Exports automatically render full sub-frame optical (9–64 samples, by speed) motion blur.</p>
+          <p class="hint">Saved pictures and videos always get full-quality blur.</p>
         </div>
 
         <!-- RIG, ROLL & EASING -->
         <div class="section">
-          <div class="section-title">Camera Rig &amp; Dynamics</div>
+          <div class="section-title">Camera style</div>
           <div class="field">
-            <label>Global Rig Profile <em id="rigRegionNote" class="rig-note"></em></label>
+            <label>Moves like a… <em id="rigRegionNote" class="rig-note"></em></label>
             <select id="selRig"></select>
           </div>
-          <div class="field">
-            <label>Active Keyframe Easing</label>
+          <div class="field pro-only">
+            <label>How it leaves the selected point</label>
             <select id="selEasing">
-              <option value="catmull">Catmull-Rom (Smooth Cinema)</option>
-              <option value="ease">Ease In-Out (Human)</option>
-              <option value="robo_snap">Robotic Arm Snap (Zero Overshoot)</option>
-              <option value="linear">Linear (Constant)</option>
-              <option value="hold">Hold / Freeze</option>
+              <option value="catmull">Smooth</option>
+              <option value="ease">Slow start and stop</option>
+              <option value="robo_snap">Robot snap (hard stop)</option>
+              <option value="linear">Constant speed</option>
+              <option value="hold">Hold still</option>
             </select>
           </div>
           <div class="slider-row">
-            <label>Camera Roll (Dutch) <span id="valRoll">0°</span></label>
+            <label>Tilt <span id="valRoll">0°</span></label>
             <input id="sldRoll" type="range" min="-180" max="180" step="1" value="0" />
           </div>
-          <div class="slider-row">
-            <label>FPV Turn Banking <span id="valFpvBank">0%</span></label>
+          <div class="slider-row pro-only">
+            <label>Lean into turns (drone) <span id="valFpvBank">0%</span></label>
             <input id="sldFpvBank" type="range" min="0" max="1" step="0.05" value="0" />
           </div>
         </div>
@@ -392,23 +398,23 @@
         <!-- NON-DESTRUCTIVE HANDHELD / CAMERA SHAKE -->
         <div class="section">
           <div class="section-title">
-            <span>Handheld / Camera Shake</span>
+            <span>Handheld shake</span>
             <label class="check"><input id="chkShake" type="checkbox" /> On</label>
           </div>
           <div class="slider-row">
-            <label>Intensity <span id="valShakeInt">14%</span></label>
+            <label>Strength <span id="valShakeInt">14%</span></label>
             <input id="sldShakeInt" type="range" min="0" max="1" step="0.02" value="0.14" />
           </div>
-          <div class="slider-row">
-            <label>Frequency <span id="valShakeFreq">1.4 Hz</span></label>
+          <div class="slider-row pro-only">
+            <label>Speed <span id="valShakeFreq">1.4 Hz</span></label>
             <input id="sldShakeFreq" type="range" min="0.3" max="5" step="0.1" value="1.4" />
           </div>
-          <div class="slider-row">
-            <label>Breathing Sway <span id="valShakeBreath">8%</span></label>
+          <div class="slider-row pro-only">
+            <label>Breathing <span id="valShakeBreath">8%</span></label>
             <input id="sldShakeBreath" type="range" min="0" max="0.4" step="0.01" value="0.08" />
           </div>
-          <div class="slider-row">
-            <label>Walk Bob <span id="valShakeBob">5%</span></label>
+          <div class="slider-row pro-only">
+            <label>Walking bounce <span id="valShakeBob">5%</span></label>
             <input id="sldShakeBob" type="range" min="0" max="0.3" step="0.01" value="0.05" />
           </div>
         </div>
@@ -421,24 +427,25 @@
     <div class="tl-toolbar">
       <div class="tl-group">
         <button id="btnPlay" class="btn btn-primary btn-sm" title="Play / Pause (Space) · J/L shuttle">Play</button>
-        <button id="btnPrevF" class="btn btn-xs" title="Previous frame (←)">&lt;</button>
-        <button id="btnNextF" class="btn btn-xs" title="Next frame (→)">&gt;</button>
+        <button id="btnPrevF" class="btn btn-xs" title="Previous frame (←)" aria-label="Previous frame">&lt;</button>
+        <button id="btnNextF" class="btn btn-xs" title="Next frame (→)" aria-label="Next frame">&gt;</button>
         <span id="timecode" class="timecode">00:00.00 / 00:12.00 · f001</span>
       </div>
 
       <div class="tl-group">
-        <label class="check" title="Auto-key: camera edits create keys at the playhead"><input id="chkAutoKey" type="checkbox" checked /> Auto-Key</label>
-        <button id="btnAddKey" class="btn btn-sm" title="Set camera keyframe at playhead (K)">+ Key (K)</button>
-        <button id="btnDelKey" class="btn btn-xs danger" title="Delete selected keyframes (Del)">Del Key</button>
-        <button id="btnAddCut" class="btn btn-sm" title="Split shot with a hard cut at playhead (C)">Cut (C)</button>
-        <button id="btnClearCuts" class="btn btn-xs" title="Remove cut nearest the playhead">Del Cut</button>
+        <label class="check pro-only" title="Moving the camera saves its position at the red line"><input id="chkAutoKey" type="checkbox" checked /> Auto-save moves</label>
+        <button id="btnAddKey" class="btn btn-sm" title="Remember the camera position at the red line (K)">+ Camera point</button>
+        <button id="btnDelKey" class="btn btn-sm danger" title="Delete the selected camera points (Del)">Delete point</button>
+        <button id="btnAddCut" class="btn btn-sm" title="Start a new shot at the red line (C)">Cut here</button>
+        <button id="btnClearCuts" class="btn btn-sm pro-only" title="Remove the cut nearest to the red line">Remove cut</button>
       </div>
 
       <div class="tl-group">
-        <button id="btnAddBullet" class="btn btn-xs" title="Add 2.5s Bullet Time at playhead">+ Bullet Time</button>
-        <button id="btnAddSlowMo" class="btn btn-xs" title="Add 2s Slow-Mo at playhead">+ Slow-Mo</button>
-        <button id="btnAddHoldCam" class="btn btn-xs" title="Freeze camera while action continues">+ Hold Cam</button>
-        <select id="selDuration" class="select-sm" title="Timeline duration">
+        <button id="btnAddBullet" class="btn btn-sm" title="People freeze while the camera keeps moving (2.5 s)">+ Bullet time</button>
+        <button id="btnAddSlowMo" class="btn btn-sm" title="Slow everything down for 2 s">+ Slow motion</button>
+        <button id="btnAddHoldCam" class="btn btn-sm pro-only" title="The camera stops while people keep moving">+ Hold camera</button>
+        <span class="tiny">Length</span>
+        <select id="selDuration" class="select-sm" title="Length of the whole video">
           <option value="8">8s</option>
           <option value="12" selected>12s</option>
           <option value="15">15s</option>
@@ -448,7 +455,7 @@
         </select>
       </div>
 
-      <div class="tl-group">
+      <div class="tl-group pro-only">
         <span class="tiny">Zoom</span>
         <input id="tlZoom" type="range" min="0" max="100" step="1" value="0" style="width:90px;" title="Timeline zoom (Ctrl+Scroll)" />
         <button id="btnTlFit" class="btn btn-xs" title="Fit whole timeline (F)">Fit</button>
@@ -466,29 +473,69 @@
         <button id="btnCloseDrawer" class="btn btn-xs">✕</button>
       </div>
       <div class="drawer-new">
-        <input id="newProjName" type="text" placeholder="new_project_name" />
+        <input id="newProjName" type="text" placeholder="New project name" />
         <select id="newProjStarter" class="select-sm">
-          <option value="minimal_void">Minimal Void</option>
-          <option value="alley_chase">Night Alley Chase</option>
-          <option value="product_comp">Product Pedestal 4:5</option>
-          <option value="dialogue_two">Dialogue Two-Shot</option>
+          <option value="minimal_void">Empty stage</option>
+          <option value="alley_chase">Chase scene</option>
+          <option value="product_comp">Product photo</option>
+          <option value="dialogue_two">Two people talking</option>
         </select>
         <button id="btnNewProject" class="btn btn-primary btn-sm">+ New</button>
       </div>
-      <div class="drawer-section-title">Saved in projects/</div>
+      <div class="drawer-section-title">Your projects</div>
       <div id="projectList" class="project-list"></div>
-      <div class="drawer-section-title">Starter templates</div>
+      <div class="drawer-section-title">Start from an example</div>
       <div id="starterList" class="project-list starters"></div>
     </aside>
   </div>
 
-  <!-- LIVE MCP ACTIVITY PANEL -->
+  <!-- CLAUDE PANEL: connection + example requests + what changed -->
   <div class="activity-panel" id="activityPanel" style="display:none;">
     <div class="activity-header">
-      <span>Live Sync · Agent Activity</span>
-      <button id="btnCloseActivity" class="btn btn-xs">✕</button>
+      <span>Claude</span>
+      <button id="btnCloseActivity" class="btn btn-xs" aria-label="Close">✕</button>
     </div>
+    <div class="claude-box">
+      <div id="claudeState" class="claude-state"></div>
+      <div class="field-row">
+        <button id="btnClaudeConnect" class="btn btn-primary btn-sm">Connect Claude</button>
+        <button id="btnClaudeOff" class="btn-link">Disconnect</button>
+      </div>
+      <div class="section-title" style="margin-top:10px;">Say this in a Claude chat (click to copy)</div>
+      <div id="claudeExamples" class="claude-examples"></div>
+    </div>
+    <div class="section-title" style="padding:8px 12px 0;margin:0;">Recent changes</div>
     <div id="activityList" class="activity-list"></div>
+  </div>
+
+  <!-- CAMERA CHECK -->
+  <div class="activity-panel" id="auditPanel" style="display:none;">
+    <div class="activity-header"><span>Camera check</span><button id="btnCloseAudit" class="btn btn-xs" aria-label="Close">✕</button></div>
+    <div id="auditBody" class="claude-box"></div>
+  </div>
+
+  <!-- WELCOME -->
+  <div class="modal-backdrop" id="welcome" style="display:none;">
+    <div class="modal welcome" role="dialog" aria-labelledby="welcomeTitle">
+      <h1 id="welcomeTitle">Plan a camera shot</h1>
+      <p class="lead">Set up a simple 3D scene, choose how the camera moves, then save it as a picture, a video or an AI prompt.</p>
+      <div class="section-title">Start from an example</div>
+      <div class="starter-grid" id="welcomeStarters"></div>
+      <div class="welcome-claude"><b>Or just ask Claude.</b> Keep this window open and type in a Claude chat: <q>In FrameZero, make the camera circle the person.</q></div>
+      <div class="welcome-foot">
+        <button id="btnWelcomeProjects" class="btn">Open one of my projects</button>
+        <button id="btnWelcomeContinue" class="btn btn-primary">Continue where I left off</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HELP -->
+  <div class="modal-backdrop" id="helpModal" style="display:none;">
+    <div class="modal help" role="dialog" aria-label="Help">
+      <div class="modal-header"><span>How FrameZero works</span><button id="btnCloseHelp" class="btn btn-xs" aria-label="Close">✕</button></div>
+      <div class="help-body" id="helpBody"></div>
+      <div class="modal-footer"><button id="btnHelpWelcome" class="btn">Show the start screen</button></div>
+    </div>
   </div>
   <div class="toasts" id="toasts"></div>
 
@@ -496,9 +543,9 @@
   <div class="modal-backdrop" id="promptModal" style="display:none;">
     <div class="modal">
       <div class="modal-header">
-        <span>Zero-Drift Prompt Compiler</span>
+        <span>AI prompt for this shot</span>
         <div class="seg-group" id="promptModeBtns">
-          <button class="seg active" data-pmode="image">Image Comp</button>
+          <button class="seg active" data-pmode="image">Picture</button>
           <button class="seg" data-pmode="happywan">HappyWan 4.0</button>
           <button class="seg" data-pmode="seedance">Seedance 2.5</button>
         </div>
@@ -508,8 +555,8 @@
         <textarea id="promptOutput" readonly></textarea>
       </div>
       <div class="modal-footer">
-        <span class="hint">Compiled live from exact camera optics, focal length, aperture, DOF focus, cuts &amp; speed ramps.</span>
-        <button id="btnCopyPrompt" class="btn btn-primary">Copy Prompt</button>
+        <span class="hint">Written from your scene. Copy it into your AI tool together with the saved picture or video.</span>
+        <button id="btnCopyPrompt" class="btn btn-primary">Copy prompt</button>
       </div>
     </div>
   </div>

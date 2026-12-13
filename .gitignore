@@ -2,4 +2,6 @@ node_modules/
 exports/
 qa_screenshots/cycle_*/
 *.log
-.live_session.json
+.live_session*.json
+.app_state.json
+FrameZero Studio.exe

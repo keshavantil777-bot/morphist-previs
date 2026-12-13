@@ -71,6 +71,12 @@ Per-cycle details, bugs and evidence are in `OVERNIGHT_LOG.md`.
    test_studio passed 8 runs in a row.
 6. "Auto-saved" status text was clipped in the top bar.
 
+## App release — double-click app, Claude connection, simpler interface
+See README "Open it". Tests: test_app **19/19**, test_robust 20/20, test_studio 41/41, test_mcp 35/35. Checked for real on this
+computer: desktop shortcut → window in 1.9 s; second double-click reuses the window; Claude's own config entry starts the closed
+studio and opens its window in 1.3 s. Pictures: `qa_screenshots/app/`.
+Also fixed: style / follow controls had no visible effect after a camera move; idle window redrew at full speed (27% → 3% load).
+
 ## Cycle 10 — physics accuracy, take length, speed
 1. **The physics audit missed fast peaks.** It averaged over 83 ms: a 90° whip in 0.3 s read 822°/s, now 1186°/s
    (instantaneous peak about 1500). Moves that passed before can now fail. Variation B did (9.5 m/s on an 8 m/s arm), so

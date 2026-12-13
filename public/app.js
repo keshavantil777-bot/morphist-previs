@@ -4,10 +4,11 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene, safeName, repairProject, captureMoveFrom, applySavedMoveTo, activeCuts, setDuration } from './presets.js';
-import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
+import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, rigAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
+import { initEasyUI } from './easy_ui.js';
 
 // ============================================================================
 // STATE
@@ -28,6 +29,7 @@ const URLQ = new URLSearchParams(location.search);
 const HEADLESS = URLQ.has('headless');            // render.mjs / automated renders: no sync, no autosave
 const CLIENT_ID = 'ui_' + Math.random().toString(36).slice(2, 10);
 let projVersion = 0;          // bumps on every project mutation (drives caches + timeline redraw)
+let awakeUntil = 0;            // full frame rate until this moment, see animate()
 let lastSnap = '';            // JSON snapshot of the project as last seen
 let syncedSnap = '';          // JSON snapshot last confirmed by the live server
 let savedSnap = '';           // JSON snapshot last written to projects/<name>.json
@@ -559,8 +561,25 @@ let hudSig = '';
 let lastRigNote = '';
 function updateRigNote() {
   const r = rigRegionAt(project, currentT);
-  const txt = r ? `· playhead in ${RIGS[r.rig]?.name || r.rig} region` : '';
-  if (txt !== lastRigNote) { lastRigNote = txt; const el = document.getElementById('rigRegionNote'); if (el) el.textContent = txt; }
+  const txt = r ? `${project.rigRegions.indexOf(r)}|${r.rig}` : '';
+  if (txt !== lastRigNote) { lastRigNote = txt; syncRigUI(); }
+}
+/** Camera style + shake controls show (and edit) what is in effect at the playhead: the shot's own style, else the project's. */
+function syncRigUI() {
+  const { rigId, shake: sh = {}, fpvBank, region } = rigAt(project, currentT);
+  document.getElementById('rigRegionNote').textContent = region ? '(this part of the timeline)' : '';
+  document.getElementById('selRig').value = rigId;
+  document.getElementById('sldFpvBank').value = fpvBank || 0;
+  document.getElementById('valFpvBank').textContent = `${Math.round((fpvBank || 0) * 100)}%`;
+  document.getElementById('chkShake').checked = Boolean(sh.enabled);
+  document.getElementById('sldShakeInt').value = sh.intensity ?? 0.14;
+  document.getElementById('valShakeInt').textContent = `${Math.round((sh.intensity ?? 0.14) * 100)}%`;
+  document.getElementById('sldShakeFreq').value = sh.frequency ?? 1.4;
+  document.getElementById('valShakeFreq').textContent = `${(sh.frequency ?? 1.4).toFixed(1)} Hz`;
+  document.getElementById('sldShakeBreath').value = sh.breathing ?? 0.08;
+  document.getElementById('valShakeBreath').textContent = `${Math.round((sh.breathing ?? 0.08) * 100)}%`;
+  document.getElementById('sldShakeBob').value = sh.walkBob ?? 0.05;
+  document.getElementById('valShakeBob').textContent = `${Math.round((sh.walkBob ?? 0.05) * 100)}%`;
 }
 function updateHud(st) {
   updateRigNote();
@@ -593,7 +612,7 @@ function updateHud(st) {
     `<span>H-FOV ${st.fovH.toFixed(1)}°</span>`,
     `<span>${rig.name}</span>`,
     (Math.abs(st.clocks.storyScale - 1) > 0.01 || Math.abs(st.clocks.camScale - 1) > 0.01)
-      ? `<span class="warp">story ${st.clocks.storyScale.toFixed(2)}× · cam ${st.clocks.camScale.toFixed(2)}×</span>` : '',
+      ? `<span class="warp">people ${st.clocks.storyScale.toFixed(2)}× · camera ${st.clocks.camScale.toFixed(2)}×</span>` : '',
   ];
   document.getElementById('hudDynamics').innerHTML = chips.join('');
 }
@@ -978,6 +997,7 @@ const timeline = new Timeline(document.getElementById('tlCanvas'), {
 
 function bumpVersion() {
   projVersion++;
+  wake();
   if (timeline) timeline.dirty = true;
 }
 
@@ -1096,7 +1116,7 @@ async function triggerDownload(dataUrl, filename) {
 }
 
 function reportSaved(filename, savedPath) {
-  if (savedPath) { setExportStatus(`Saved ${savedPath}`); toast(`Saved ${savedPath}`, 'ok'); }
+  if (savedPath) { setExportStatus(`Saved ${savedPath}`); toast('Saved. Press “Open my saved files” in 3 Export to see it', 'ok'); }
   else { setExportStatus(`Downloaded ${filename} (could not save a copy in exports/)`); toast('Downloaded, but could not save a copy in exports/', 'warn'); }
 }
 
@@ -1106,7 +1126,7 @@ function exportStill(scale = 2, overrideLook = null) {
   const w = asp.ratio >= 1 ? longEdge : Math.round(longEdge * asp.ratio);
   const h = asp.ratio >= 1 ? Math.round(longEdge / asp.ratio) : longEdge;
   const pureDepth = overrideLook === 'depth';
-  setExportStatus(pureDepth ? `Rendering ${w}×${h} pure depth (crisp, no DOF / blur)...` : `Rendering ${w}×${h} with DOF + shutter blur...`);
+  setExportStatus(pureDepth ? `Making the depth map (${w}×${h})…` : `Making the picture (${w}×${h})…`);
   requestAnimationFrame(async () => {
     const t = currentT;
     const url = pureDepth
@@ -1119,7 +1139,7 @@ function exportStill(scale = 2, overrideLook = null) {
 }
 
 function exportFramesSheet() {
-  setExportStatus('Rendering 12-panel Frames Sheet...');
+  setExportStatus('Making the storyboard…');
   return buildFramesSheetDataURL().then(async (url) => {
     const fname = exportName('frames_sheet_12', 'png');
     reportSaved(fname, await triggerDownload(url, fname));
@@ -1246,7 +1266,7 @@ let mp4RenderId = null;   // set while this tab waits for its own MP4 render
 
 function showRenderProgress({ id, done, total }) {
   if (id !== mp4RenderId) return;
-  setExportStatus(done < total ? `Rendering MP4: frame ${done} / ${total} (${Math.floor((done / total) * 100)}%)` : 'Encoding MP4...');
+  setExportStatus(done < total ? `Making your video: ${Math.floor((done / total) * 100)}% (picture ${done} of ${total})` : 'Finishing the video file…');
 }
 
 async function triggerOfflineFlipbookMP4() {
@@ -1258,7 +1278,7 @@ async function triggerOfflineFlipbookMP4() {
   const btn = document.getElementById('btnExpOfflineMP4');
   mp4RenderId = `${CLIENT_ID}-${Date.now()}`;
   btn.disabled = true;
-  setExportStatus('Starting MP4 render (headless Chrome + FFmpeg)...');
+  setExportStatus('Preparing your video. This can take a few minutes; you can keep working…');
   try {
     const res = await fetch('/api/render-offline', {
       method: 'POST',
@@ -1266,10 +1286,10 @@ async function triggerOfflineFlipbookMP4() {
       body: JSON.stringify({ project, mode: 'mp4', start: t0, end: t1, width: asp.w, height: asp.h, source: 'ui', renderId: mp4RenderId }),
     });
     const data = await res.json();
-    if (data.ok) { setExportStatus(`MP4 ready: ${data.output}`); toast(`MP4 ready: ${data.output}`, 'ok'); }
+    if (data.ok) { setExportStatus(`Video ready: ${data.output}`); toast('Video ready. Press “Open my saved files” to see it', 'ok'); }
     else setExportStatus(`Error: ${data.error}`);
   } catch (err) {
-    setExportStatus(`Offline render needs \`npm start\` + \`npm install\` (${err.message})`);
+    setExportStatus(`The video could not be made: the studio did not answer (${err.message})`);
   } finally {
     mp4RenderId = null;
     btn.disabled = false;
@@ -1283,6 +1303,8 @@ function setExportStatus(msg) {
   document.getElementById('exportStatus').textContent = msg;
 }
 
+let easyUI = null;   // easy_ui.js: start screen, help, Claude panel, camera check
+const KIND_NAMES = { pill: 'Person', box: 'Wall / box', pillar: 'Pillar', cone: 'Tree', vehicle: 'Vehicle', cue: 'Effect' };
 function fmtTime(s) {
   const m = Math.floor(s / 60);
   const sec = (s % 60).toFixed(2).padStart(5, '0');
@@ -1291,12 +1313,14 @@ function fmtTime(s) {
 
 function refreshAudit() {
   const a = runPhysicsAudit(project);
-  const badge = document.getElementById('auditBadge');
-  badge.className = 'audit-badge ' + (a.pass ? 'pass' : 'warn');
-  badge.textContent = a.pass ? `PHYSICS PASS (${a.maxRot}°/s)` : `AUDIT: ${a.issues.length} NOTE${a.issues.length === 1 ? '' : 'S'}`;
-  badge.title = a.pass
-    ? `Max rot ${a.maxRot}°/s · Max speed ${a.maxSpeed}m/s · Min dist ${a.minDist ?? '-'}m`
-    : a.issues.join('\n');
+  easyUI?.onAudit(a);
+}
+
+/** Shots can follow their own person; change what is in effect at the playhead, or the click would seem to do nothing. */
+function followSubject(id) {
+  const region = rigRegionAt(project, currentT);
+  if (region && region.track !== undefined) region.track = id; else project.trackedSubject = id;
+  rebuildObjectListUI();
 }
 
 function rebuildObjectListUI() {
@@ -1305,11 +1329,11 @@ function rebuildObjectListUI() {
   for (const obj of project.objects) {
     const row = document.createElement('div');
     row.className = 'obj-item' + (obj.id === selectedObjId ? ' active' : '');
-    const isTracked = project.trackedSubject === obj.id;
+    const isTracked = trackedIdAt(project, currentT) === obj.id;
     row.innerHTML = `
       <span class="obj-dot" style="background:${obj.kind === 'pill' || obj.kind === 'cue' ? obj.color : '#8b92a6'}"></span>
-      <span class="obj-name">${escapeHtml(obj.name)}${isTracked ? ' 🎯' : ''}</span>
-      <span class="obj-kind">${obj.kind}</span>
+      <span class="obj-name">${escapeHtml(obj.name)}${isTracked ? ' <span title="The camera follows this">🎯</span>' : ''}</span>
+      <span class="obj-kind">${KIND_NAMES[obj.kind] || obj.kind}</span>
     `;
     row.addEventListener('click', () => {
       selectedObjId = obj.id;
@@ -1320,8 +1344,7 @@ function rebuildObjectListUI() {
       syncObjectInspector();
     });
     row.addEventListener('dblclick', () => {
-      project.trackedSubject = obj.id;
-      rebuildObjectListUI();
+      followSubject(obj.id);
     });
     list.appendChild(row);
   }
@@ -1376,7 +1399,7 @@ function syncOpticsUI() {
   document.getElementById('selAspect').value = project.aspect;
   document.getElementById('selOverlay').value = project.overlay || 'thirds';
   document.getElementById('selSensor').value = project.sensor || 'full_frame';
-  document.getElementById('selRig').value = project.rig || 'gimbal';
+  syncRigUI();
   const durEl = document.getElementById('selDuration'), dur = String(project.duration);
   if (durEl.value !== dur) {
     if (![...durEl.options].some(o => o.value === dur)) {   // lengths set by Claude or a file are not all in the list
@@ -1395,8 +1418,6 @@ function syncOpticsUI() {
   document.getElementById('valFocusDist').textContent = `${st.focusDist.toFixed(2)}m`;
   document.getElementById('sldRoll').value = Math.round(st.keyRoll ?? st.roll);
   document.getElementById('valRoll').textContent = `${Math.round(st.keyRoll ?? st.roll)}°`;
-  document.getElementById('sldFpvBank').value = project.fpvBank || 0;
-  document.getElementById('valFpvBank').textContent = `${Math.round((project.fpvBank || 0) * 100)}%`;
 
   document.getElementById('chkDof').checked = project.dofEnabled !== false;
   document.getElementById('chkAutoFocus').checked = project.autoFocus !== false;
@@ -1405,23 +1426,12 @@ function syncOpticsUI() {
   document.getElementById('valDepthFar').textContent = `${project.depthFar ?? 26}m`;
   document.getElementById('chkMbPreview').checked = Boolean(project.motionBlurPreview);
 
-  const sh = project.shake || {};
-  document.getElementById('chkShake').checked = Boolean(sh.enabled);
-  document.getElementById('sldShakeInt').value = sh.intensity ?? 0.14;
-  document.getElementById('valShakeInt').textContent = `${Math.round((sh.intensity ?? 0.14) * 100)}%`;
-  document.getElementById('sldShakeFreq').value = sh.frequency ?? 1.4;
-  document.getElementById('valShakeFreq').textContent = `${(sh.frequency ?? 1.4).toFixed(1)} Hz`;
-  document.getElementById('sldShakeBreath').value = sh.breathing ?? 0.08;
-  document.getElementById('valShakeBreath').textContent = `${Math.round((sh.breathing ?? 0.08) * 100)}%`;
-  document.getElementById('sldShakeBob').value = sh.walkBob ?? 0.05;
-  document.getElementById('valShakeBob').textContent = `${Math.round((sh.walkBob ?? 0.05) * 100)}%`;
-
   if (project.keyframes[selectedKfIndex]) {
     document.getElementById('selEasing').value = project.keyframes[selectedKfIndex].easing || 'catmull';
   }
 
   document.querySelectorAll('#lookBtns .seg').forEach(b => b.classList.toggle('active', b.dataset.look === project.look));
-  document.getElementById('badgeLook').textContent = project.look.toUpperCase() + (project.look === 'hybrid' ? ' DEPTH' : '');
+  document.getElementById('badgeLook').textContent = { hybrid: 'Hybrid', depth: 'Depth', greybox: 'Grey', sketch: 'Sketch' }[project.look] || project.look;
   document.querySelectorAll('#shutterChips .chip').forEach(c => c.classList.toggle('active', Number(c.dataset.shutter) === project.shutterAngle));
 }
 
@@ -1454,7 +1464,7 @@ function initStaticUI() {
   CAMERA_MOVES.forEach(m => {
     const item = document.createElement('div');
     item.className = 'move-item';
-    item.innerHTML = `<div><strong>${m.name}</strong><span class="move-meta">${m.desc}</span></div><span class="obj-kind">${m.rig}</span>`;
+    item.innerHTML = `<div><strong>${m.name}</strong><span class="move-meta">${m.desc}</span></div><span class="obj-kind">${RIGS[m.rig]?.name.replace(/ \(.*/, '') || m.rig}</span>`;
     item.addEventListener('click', () => applyBuiltInMove(m));
     moveList.appendChild(item);
   });
@@ -1532,10 +1542,10 @@ function initStaticUI() {
     rebuildWorldMeshes();
   });
   document.getElementById('btnTrackSelected').addEventListener('click', () => {
-    if (selectedObjId) { project.trackedSubject = selectedObjId; rebuildObjectListUI(); }
+    if (selectedObjId) followSubject(selectedObjId);
   });
   document.getElementById('btnClearTrack').addEventListener('click', () => {
-    project.trackedSubject = null; rebuildObjectListUI();
+    followSubject(null);
   });
 
   // Optics & Rig bindings
@@ -1583,9 +1593,10 @@ function initStaticUI() {
   document.getElementById('chkMbPreview').addEventListener('change', (e) => { project.motionBlurPreview = e.target.checked; });
 
   document.getElementById('selRig').addEventListener('change', (e) => {
-    const r = RIGS[e.target.value];
-    project.rig = e.target.value;
-    if (r) {
+    const r = RIGS[e.target.value], region = rigRegionAt(project, currentT);
+    if (region) { region.rig = e.target.value; delete region.shake; delete region.fpvBank; }   // the style's own shake and banking apply
+    else project.rig = e.target.value;
+    if (r && !region) {
       project.shake = { ...project.shake, ...r.shake };
       project.fpvBank = r.fpvBank;
     }
@@ -1604,14 +1615,15 @@ function initStaticUI() {
     document.getElementById('valRoll').textContent = `${e.target.value}°`;
   });
   document.getElementById('sldFpvBank').addEventListener('input', (e) => {
-    project.fpvBank = +e.target.value;
-    document.getElementById('valFpvBank').textContent = `${Math.round(project.fpvBank * 100)}%`;
+    (rigRegionAt(project, currentT) || project).fpvBank = +e.target.value;
+    document.getElementById('valFpvBank').textContent = `${Math.round(+e.target.value * 100)}%`;
   });
 
   // Shake sliders
   const bindShake = (id, key, fmt) => document.getElementById(id).addEventListener('input', (e) => {
-    project.shake[key] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
-    if (fmt) fmt(project.shake[key]);
+    const region = rigRegionAt(project, currentT), v = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
+    if (region) region.shake = { ...(region.shake || {}), [key]: v }; else project.shake[key] = v;
+    if (fmt) fmt(v);
   });
   bindShake('chkShake', 'enabled');
   bindShake('sldShakeInt', 'intensity', v => { document.getElementById('valShakeInt').textContent = `${Math.round(v * 100)}%`; });
@@ -1679,8 +1691,6 @@ function initStaticUI() {
   document.getElementById('btnUndo').addEventListener('click', () => liveHistory('undo'));
   document.getElementById('btnRedo').addEventListener('click', () => liveHistory('redo'));
   document.getElementById('btnImageComp').addEventListener('click', () => setImageComp(!document.body.classList.contains('image-comp')));
-  document.getElementById('mcpBadge').addEventListener('click', toggleActivityPanel);
-  document.getElementById('btnCloseActivity').addEventListener('click', toggleActivityPanel);
   document.getElementById('tlZoom').addEventListener('input', (e) => timeline.setZoom(timeline.fitPx() * Math.pow(40, +e.target.value / 100), currentT));
   document.getElementById('btnTlFit').addEventListener('click', () => { timeline.fit(); document.getElementById('tlZoom').value = '0'; });
   document.getElementById('chkSnap').addEventListener('change', (e) => { timeline.snap = e.target.checked; timeline.dirty = true; });
@@ -1736,7 +1746,7 @@ function initStaticUI() {
   document.getElementById('btnCopyPrompt').addEventListener('click', () => {
     copyText(document.getElementById('promptOutput').value, 'Prompt copied');
     document.getElementById('btnCopyPrompt').textContent = 'Copied!';
-    setTimeout(() => { document.getElementById('btnCopyPrompt').textContent = 'Copy Prompt'; }, 1200);
+    setTimeout(() => { document.getElementById('btnCopyPrompt').textContent = 'Copy prompt'; }, 1200);
   });
 
   // Generic undo labels for every sidebar control (captured before the control's own handler runs)
@@ -1887,7 +1897,7 @@ function applyBuiltInMove(moveDef) {
     lens: Number(document.getElementById('sldLens').value || 35),
     aperture: Number(document.getElementById('sldAperture').value || 2.8),
   });
-  if (r.fit < 0.98) toast(`${moveDef.name} scaled to ${Math.round(r.fit * 100)}% travel to stay within ${RIGS[moveDef.rig]?.name} limits`);
+  if (r.fit < 0.98) toast(`${moveDef.name}: made ${Math.round((1 - r.fit) * 100)}% smaller so a real camera could do it in this time`);
   noteAction(`Applied move: ${moveDef.name}`);
   syncOpticsUI(); renderTimeline(); refreshAudit();
 }
@@ -1897,14 +1907,14 @@ function saveCustomMove() {
   if (!name) return;
   const [t0, t1] = shotAtPlayhead();
   const item = { name, ...captureMoveFrom(project, t0, t1) };
-  if (!item.keyframes.length) { toast('This shot has no camera keys to save', 'warn'); return; }
+  if (!item.keyframes.length) { toast('This shot has no camera points to save', 'warn'); return; }
   profile = profile || { savedMoves: [] };
   profile.savedMoves = [...(profile.savedMoves || []).filter(m => m.name !== name), item];
   localStorage.setItem('framezero_saved_moves', JSON.stringify(profile.savedMoves));
   fetch('/api/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(profile) }).catch(() => {});
   document.getElementById('saveMoveName').value = '';
   renderSavedMovesUI();
-  toast(`Saved move "${escapeHtml(name)}" (${item.keyframes.length} keys of this shot)`, 'ok');
+  toast(`Saved move "${escapeHtml(name)}" (${item.keyframes.length} camera points)`, 'ok');
 }
 
 function renderSavedMovesUI() {
@@ -1978,8 +1988,7 @@ async function writeProject(auto) {
     const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const current = JSON.stringify(project) === snap;
     setSaveState(current ? 'saved' : 'dirty', current ? `${auto ? 'Auto-saved' : 'Saved'} ${hhmm}` : '● Unsaved');
-    setExportStatus(`Saved -> ${d.file}`);
-    if (!auto) toast(`Project saved → ${d.file}`, 'ok');
+    if (!auto) toast(`Project “${escapeHtml(project.name)}” saved`, 'ok');
     if (document.getElementById('projectDrawer').style.display !== 'none') refreshProjectList();
     return true;
   } catch (err) {
@@ -2038,6 +2047,7 @@ function connectLive() {
   });
   eventSource.addEventListener('activity', (e) => addActivity(JSON.parse(e.data), true));
   eventSource.addEventListener('render', (e) => showRenderProgress(JSON.parse(e.data)));
+  eventSource.addEventListener('claude', (e) => easyUI?.onClaudeInfo(JSON.parse(e.data)));
   eventSource.addEventListener('presence', (e) => setLiveStatus(true, JSON.parse(e.data)));
   eventSource.addEventListener('profile', (e) => { profile = JSON.parse(e.data); renderSavedMovesUI(); });
   eventSource.addEventListener('projects', () => { if (document.getElementById('projectDrawer').style.display !== 'none') refreshProjectList(); });
@@ -2062,8 +2072,9 @@ function applyRemoteProject(next, meta, announce) {
   setSaveState(lastSnap === savedSnap ? 'saved' : 'dirty', lastSnap === savedSnap ? 'Saved' : '● Unsaved');
   if (lastSnap !== savedSnap) scheduleAutosave();
   if (announce && meta) {
-    const who = meta.source === 'mcp' ? 'Claude MCP' : meta.source === 'ui' ? 'Other tab' : 'Studio';
+    const who = meta.source === 'mcp' ? 'Claude' : meta.source === 'ui' ? 'Other window' : 'Studio';
     toast(`<b>${who}:</b> ${escapeHtml(meta.label || 'Updated project')}`, meta.source === 'mcp' ? 'mcp' : '');
+    if (meta.source === 'mcp') easyUI?.onClaudeWork();
     pulseBadge();
   }
 }
@@ -2105,18 +2116,14 @@ async function liveHistory(dir) {
     if (d.project && JSON.stringify(d.project) !== lastSnap) applyRemoteProject(d.project, null, false);
     setLiveStatus(true, d);
     toast(`${dir === 'undo' ? 'Undo' : 'Redo'}: ${escapeHtml(d.reverted || '')}`);
-  } catch { toast('Undo needs the studio server (npm start)', 'warn'); }
+  } catch { toast('The studio is not running. Open FrameZero Studio from the desktop again', 'warn'); }
 }
 
 let liveInfo = {};
 function setLiveStatus(on, info = null) {
   liveConnected = on;
   if (info) liveInfo = { ...liveInfo, ...info };
-  const b = document.getElementById('mcpBadge');
-  b.className = `mcp-badge ${on ? 'live' : 'off'}`;
-  b.textContent = on ? '● MCP LIVE' : '● OFFLINE';
-  b.title = on ? `Live sync connected (rev ${liveInfo.rev ?? '-'}, ${liveInfo.clients ?? 1} studio tab${(liveInfo.clients ?? 1) === 1 ? '' : 's'}). Claude's MCP edits appear here instantly. Click for the activity log.`
-    : 'Live sync disconnected — is `npm start` running? Retrying…';
+  easyUI?.onServer(on);
   document.getElementById('btnUndo').disabled = on && liveInfo.canUndo === false;
   document.getElementById('btnRedo').disabled = on && liveInfo.canRedo === false;
   if (info?.undoLabel !== undefined) document.getElementById('btnUndo').title = `Undo${info.undoLabel ? `: ${info.undoLabel}` : ''} (Ctrl+Z)`;
@@ -2136,17 +2143,12 @@ function addActivity(item, live) {
   const el = document.createElement('div');
   el.className = 'act-item';
   const src = item.source === 'mcp' ? 'mcp' : item.source === 'ui' ? 'ui' : 'sys';
-  el.innerHTML = `<time>${new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time><span class="src ${src}">${src === 'mcp' ? 'Claude MCP' : src === 'ui' ? 'Studio' : 'System'}</span>${escapeHtml(item.text)}`;
+  el.innerHTML = `<time>${new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time><span class="src ${src}">${src === 'mcp' ? 'Claude' : src === 'ui' ? 'You' : 'System'}</span>${escapeHtml(item.text)}`;
   list.prepend(el);
   while (list.children.length > 120) list.lastChild.remove();
   if (live && item.source === 'mcp' && !/^(Objects|Camera|Optics|Applied|Camfix|Rig|Time warps|Notes|Cuts|Keyframes|New project|Loaded|Undo|Redo)/.test(item.text)) {
-    toast(`<b>Claude MCP:</b> ${escapeHtml(item.text)}`, 'mcp');
+    toast(`<b>Claude:</b> ${escapeHtml(item.text)}`, 'mcp');
   }
-}
-
-function toggleActivityPanel() {
-  const p = document.getElementById('activityPanel');
-  p.style.display = p.style.display === 'none' ? 'flex' : 'none';
 }
 
 function toast(html, kind = '') {
@@ -2177,11 +2179,13 @@ function fallbackCopy(text, done) {
 // PROJECT MANAGER DRAWER
 // ============================================================================
 const STARTERS = [
-  { id: 'alley_chase', name: 'Night Alley Chase', meta: '12s · 3 shots · bullet time · 16:9' },
-  { id: 'product_comp', name: 'Product Pedestal', meta: '4:5 image comp · rack focus' },
-  { id: 'dialogue_two', name: 'Dialogue Two-Shot', meta: 'OTS coverage · hard cut' },
-  { id: 'minimal_void', name: 'Minimal Void', meta: 'one hero pill, empty stage' },
+  { id: 'alley_chase', name: 'Chase scene', meta: '12 s, 3 shots, bullet time' },
+  { id: 'product_comp', name: 'Product photo', meta: 'Portrait picture (4:5)' },
+  { id: 'dialogue_two', name: 'Two people talking', meta: 'Over the shoulder, 2 shots' },
+  { id: 'minimal_void', name: 'Empty stage', meta: 'One person, nothing else' },
 ];
+
+const startFromExample = (id, name) => switchToProject(createStarterScene(id), `Opened example: ${name}`, 'untouched');
 
 function openProjectDrawer() {
   document.getElementById('projectDrawer').style.display = 'block';
@@ -2192,7 +2196,7 @@ function openProjectDrawer() {
     const c = document.createElement('div');
     c.className = 'proj-card';
     c.innerHTML = `<span class="pname">${st.name}</span><span class="pmeta">${st.meta}</span><span class="pact"><button class="btn btn-xs">Load</button></span>`;
-    c.addEventListener('click', () => { switchToProject(createStarterScene(st.id), `Loaded starter: ${st.name}`, 'untouched'); closeProjectDrawer(); });
+    c.addEventListener('click', () => { startFromExample(st.id, st.name); closeProjectDrawer(); });
     sl.appendChild(c);
   }
 }
@@ -2215,7 +2219,7 @@ async function refreshProjectList() {
       c.className = 'proj-card' + (it.name === project.name ? ' current' : '');
       const when = new Date(it.mtime).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
       c.innerHTML = `<span class="pname">${escapeHtml(it.name)}</span>
-        <span class="pmeta">${it.corrupt ? '⚠ unreadable JSON' : `${it.duration}s · ${it.aspect} · ${it.shots} shot${it.shots === 1 ? '' : 's'} · ${it.keyframes} keys · ${when}`}</span>
+        <span class="pmeta">${it.corrupt ? '⚠ unreadable JSON' : `${it.duration} s · ${it.aspect} · ${it.shots} shot${it.shots === 1 ? '' : 's'} · ${when}`}</span>
         <span class="pact"><button class="btn btn-xs" data-a="open">Open</button><button class="btn btn-xs" data-a="dup" title="Duplicate">⧉</button><button class="btn btn-xs danger" data-a="del" title="Move to projects/.trash">🗑</button></span>`;
       c.addEventListener('click', async (e) => {
         const act = e.target.dataset.a || 'open';
@@ -2233,7 +2237,7 @@ async function refreshProjectList() {
         } else if (act === 'del') {
           if (c.dataset.armed !== '1') { c.dataset.armed = '1'; e.target.textContent = 'Sure?'; setTimeout(() => { c.dataset.armed = ''; e.target.textContent = '🗑'; }, 2500); return; }
           const r = await (await fetch(`/api/projects/${encodeURIComponent(it.name)}`, { method: 'DELETE' })).json();
-          toast(r.ok ? `Moved "${it.name}" to projects/.trash` : `Delete failed: ${r.error}`, r.ok ? '' : 'warn');
+          toast(r.ok ? `Deleted "${it.name}". A copy is kept in projects/.trash` : `Delete failed: ${r.error}`, r.ok ? '' : 'warn');
           refreshProjectList();
         }
       });
@@ -2242,7 +2246,7 @@ async function refreshProjectList() {
   } catch {
     if (seq !== projListSeq) return;
     projListSig = '';
-    list.innerHTML = '<div class="empty-hint">Project list needs the studio server (npm start).</div>';
+    list.innerHTML = '<div class="empty-hint">The studio is not running. Open FrameZero Studio from the desktop again.</div>';
   }
 }
 
@@ -2318,7 +2322,7 @@ directorCanvas.addEventListener('pointerup', (e) => {
   }
   if (camHitDist < Math.max(0.35, camDist * 0.025) && (!objHits.length || camDist < objHits[0].distance)) {
     gizmoTarget = 'camera'; document.getElementById('btnGizmoCam').classList.add('active'); updateGizmoAttachment();
-    toast('Camera selected — W move · E rotate/roll');
+    toast('Camera selected. W: move, E: turn');
     return;
   }
   if (objHits.length) {
@@ -2419,6 +2423,7 @@ window.FRAMEZERO_DEBUG = {
 // ============================================================================
 // BOOT & MAIN LOOP
 // ============================================================================
+easyUI = HEADLESS ? null : initEasyUI({ toast, copyText, escapeHtml, startFrom: startFromExample, openProjects: openProjectDrawer, timeline });
 initStaticUI();
 fetch('/api/profile')
   .then(r => r.ok ? r.json() : null)
@@ -2431,6 +2436,15 @@ syncedSnap = HEADLESS ? lastSnap : '';
 setSaveState('dirty', '● Unsaved');
 setLiveStatus(false);
 connectLive();
+easyUI?.maybeWelcome();
+
+// Full frame rate while something can change, 4 redraws a second otherwise: an idle window must not heat the laptop or
+// slow down a video render on the same graphics chip.
+let lastDrawMs = 0, drawnT = -1;
+function wake() { awakeUntil = performance.now() + 1200; }   // long enough for the 3D view's damped motion to settle
+for (const ev of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'input', 'change', 'click', 'resize', 'focus']) {
+  window.addEventListener(ev, wake, { capture: true, passive: true });
+}
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -2453,7 +2467,10 @@ function animate(now) {
       if (snap !== savedSnap) { setSaveState('dirty', '● Unsaved'); scheduleAutosave(); }
     }
   }
+  if (!isPlaying && currentT === drawnT && performance.now() > awakeUntil && now - lastDrawMs < 250) return;
+  lastDrawMs = now; drawnT = currentT;
   renderFrame();
   timeline.draw();
 }
+wake();
 requestAnimationFrame(animate);

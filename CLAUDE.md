@@ -12,6 +12,7 @@ Not built: storyboard→project, external model API dispatch — ask before addi
 npm test                  # tests/run_all.mjs → test_robust + test_studio (UI, headless Chrome) + test_mcp (real stdio)
 npm run qa -- qa_screenshots/<dir>   # stress variations A–E via MCP → stills, sheets, MP4s, UI shots
 claude mcp add framezero -- node "<repo>/mcp.mjs"   # MCP (auto-starts serve.mjs if it is not running)
+npm run install-app       # builds "FrameZero Studio.exe" (csc) + desktop shortcut; node app/make_assets.mjs remakes the icon
 npm start                 # http://127.0.0.1:5811  (zero deps needed to run the studio)
 npm install               # only for render.mjs (puppeteer-core)
 node render.mjs --project <file.json> --out exports/x.mp4 [--start 0 --end 2 --width 1280 --height 720]
@@ -36,6 +37,10 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
 - `mcp.mjs` — MCP stdio server (official SDK; logs to stderr only). 24 tools (`studio_*`) + resources
   `framezero://profile`, `framezero://project/live`. Reads live state, mutates via `lib/studio_ops.mjs`,
   POSTs back with `source:'mcp'`; the browser applies it within ~30 ms and shows a toast + activity entry.
+- `app/` — `FrameZero.cs` (windowless starter exe) → `launch.mjs` (server up? outdated? connect Claude, open window), `install.mjs`.
+- `lib/claude_connect.mjs` — adds/removes ONLY the `framezero` MCP entry (desktop config file with backup; Claude Code through its
+  own CLI). `lib/app_window.mjs` — window/folder opening, `codeStamp()` (launcher replaces a server running old code).
+- `public/easy_ui.js` — Simple / Pro, start screen, help, Claude panel, camera check wording. Expert controls carry `pro-only`.
 - `lib/studio_ops.mjs` — pure, non-mutating project ops built on the browser's own engine modules
   (camfix, applyMove, setCuts/Optics/RigAndShake/TimeWarp/Notes/Markers, telemetry, stateSummary).
 - `render.mjs` — headless Chrome flipbook: calls `window.FRAMEZERO_API.renderFrameDataURL` per frame,
@@ -124,6 +129,10 @@ never leaks into later shots); story time carries across cuts.
 - Change take length only through `setDuration()` (keeps subject speed); read cuts through `activeCuts()` (cuts past a
   shortened take stay in the JSON). New keys store `keyRoll`, never `roll` (which includes automatic FPV banking).
 - Audit speed / rotation come from `peakMotion()` (48 Hz); `evaluateClocks` caches its integrals per warp set.
+- UI text is for non-experts: plain words, no 3D jargon in Simple; canvas text ≥ 10 px, layout must fit 1366 px (test_app checks).
+- Style / shake / follow controls edit the rig region at the playhead when there is one, else the project.
+- `animate()` redraws at 4 fps when idle; anything that changes the picture must go through `project`, `currentT` or `wake()`.
+- MCP opens the window through `explorer.exe`, so Chrome does not inherit the Claude app's sandbox. Tests set `FRAMEZERO_NO_OPEN`.
 - **Never overwrite a saved project:** starters, new, import, rename and MCP save-as take their name from `/api/free-name`.
   Saves are queued (`saveQueue`). `safeName()` / `repairProject()` in presets.js are the only name and validation rules
   (shared by browser, server, render.mjs, MCP); `repairProject` must leave sound projects unchanged.

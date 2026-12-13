@@ -200,3 +200,8 @@ D pixel-identical to cycle 9.
 | Stability | Timeline | Director UX | MCP | Optics | Physics |
 |---|---|---|---|---|---|
 | 9.5 | 9.4 | 9.4 | 9.6 | 9.6 | 9.5 |
+
+---
+## App release
+Desktop app, automatic Claude connection, Simple / Pro interface, start screen, help, plain-language camera check, idle throttling,
+per-shot style controls. 115/115 tests. Details: MORNING_REPORT.md.

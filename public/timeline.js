@@ -6,17 +6,17 @@
 // cuts, keys and edges (toggle). Every mutation goes through host.commit(label) → undo + live sync.
 import { RIGS, activeCuts } from './presets.js';
 
-const LABEL_W = 118;
+const LABEL_W = 124;
 const RULER_H = 22;
 const SCROLL_H = 9;
 const TRACKS = [
-  { id: 'shots',    label: 'SHOTS · CUTS',   h: 26 },
-  { id: 'keys',     label: 'CAMERA KEYS',    h: 24 },
-  { id: 'optics',   label: 'LENS · F · FOCUS', h: 46 },
-  { id: 'rig',      label: 'RIG · SHAKE',    h: 22 },
-  { id: 'speed',    label: '3-CLOCK SPEED',  h: 38 },
-  { id: 'subjects', label: 'SUBJECTS · VFX', h: 30 },
-  { id: 'notes',    label: 'BEATS · NOTES',  h: 26 },
+  { id: 'shots',    label: 'Shots',          h: 28 },
+  { id: 'keys',     label: 'Camera points',  h: 28 },
+  { id: 'optics',   label: 'Lens and focus', h: 46, pro: true },
+  { id: 'rig',      label: 'Camera style',   h: 22, pro: true },
+  { id: 'speed',    label: 'Speed',          h: 40 },
+  { id: 'subjects', label: 'People, effects', h: 34 },
+  { id: 'notes',    label: 'Notes',          h: 28 },
 ];
 export const TIMELINE_HEIGHT = RULER_H + TRACKS.reduce((s, t) => s + t.h, 0) + SCROLL_H + 1;
 
@@ -51,6 +51,7 @@ export class Timeline {
     this.pxPerSec = 0;        // 0 = fit
     this.viewStart = 0;
     this.snap = true;
+    this.simple = false;      // Simple interface: hide the tracks marked `pro`
     this.selKeys = new Set(); // keyframe object refs
     this.selShot = -1;
     this.hits = [];
@@ -71,15 +72,16 @@ export class Timeline {
   maxStart() { return Math.max(0, this.project.duration - this.laneW() / this.pps()); }
   tToX(t) { return LABEL_W + (t - this.viewStart) * this.pps(); }
   xToT(x) { return this.viewStart + (x - LABEL_W) / this.pps(); }
+  tracks() { return this.simple ? TRACKS.filter(t => !t.pro) : TRACKS; }
   trackY(id) {
     let y = RULER_H;
-    for (const t of TRACKS) { if (t.id === id) return { y, h: t.h }; y += t.h; }
+    for (const t of this.tracks()) { if (t.id === id) return { y, h: t.h }; y += t.h; }
     return { y: 0, h: 0 };
   }
   trackAt(y) {
     if (y < RULER_H) return 'ruler';
     let yy = RULER_H;
-    for (const t of TRACKS) { if (y >= yy && y < yy + t.h) return t.id; yy += t.h; }
+    for (const t of this.tracks()) { if (y >= yy && y < yy + t.h) return t.id; yy += t.h; }
     return y >= yy ? 'scroll' : null;
   }
   fps() { return this.project.fps || 24; }
@@ -168,7 +170,7 @@ export class Timeline {
 
     // Track backgrounds
     let y = RULER_H;
-    TRACKS.forEach((tr, i) => {
+    this.tracks().forEach((tr, i) => {
       ctx.fillStyle = i % 2 ? '#0d0f15' : '#0f1118';
       ctx.fillRect(LABEL_W, y, W - LABEL_W, tr.h);
       ctx.fillStyle = 'rgba(255,255,255,0.045)';
@@ -190,8 +192,7 @@ export class Timeline {
     this.drawRuler(ctx, W);
     this.drawShots(ctx, cuts);
     this.drawKeys(ctx);
-    this.drawOptics(ctx);
-    this.drawRig(ctx, cuts);
+    if (!this.simple) { this.drawOptics(ctx); this.drawRig(ctx, cuts); }
     this.drawSpeed(ctx);
     this.drawSubjects(ctx);
     this.drawNotes(ctx);
@@ -211,7 +212,7 @@ export class Timeline {
       ctx.fillStyle = col;
       ctx.beginPath(); ctx.moveTo(x - 5, 2); ctx.lineTo(x + 5, 2); ctx.lineTo(x + 5, 10); ctx.lineTo(x, 14); ctx.lineTo(x - 5, 10); ctx.closePath(); ctx.fill();
       if (m.label) {
-        ctx.font = '700 9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
+        ctx.font = '700 11px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
         const tw = ctx.measureText(m.label).width;
         ctx.fillStyle = 'rgba(14,16,22,0.85)'; ctx.fillRect(x + 7, 3, tw + 6, 12);
         ctx.fillStyle = col; ctx.fillText(m.label, x + 10, 9.5);
@@ -230,17 +231,17 @@ export class Timeline {
     ctx.fillStyle = '#12141b';
     ctx.fillRect(0, 0, LABEL_W, H);
     ctx.fillStyle = '#262a35'; ctx.fillRect(LABEL_W - 1, 0, 1, H);
-    ctx.font = '700 9px Inter, Segoe UI, sans-serif';
+    ctx.font = '700 11px Inter, Segoe UI, sans-serif';
     ctx.textBaseline = 'middle';
     y = RULER_H;
-    for (const tr of TRACKS) {
-      ctx.fillStyle = '#8b92a6';
+    for (const tr of this.tracks()) {
+      ctx.fillStyle = '#b4bccf';
       ctx.fillText(tr.label, 10, y + tr.h / 2);
       y += tr.h;
     }
     ctx.fillStyle = '#5d6478';
-    ctx.font = '600 9px Consolas, monospace';
-    ctx.fillText(this.snap ? 'SNAP ON' : 'SNAP OFF', 10, RULER_H / 2);
+    ctx.font = '600 11px Consolas, monospace';
+    ctx.fillText(this.snap ? 'Snap on' : 'Snap off', 10, RULER_H / 2);
     this.hits.push({ type: 'snapToggle', x0: 0, x1: LABEL_W, y0: 0, y1: RULER_H });
 
     // Horizontal scrollbar
@@ -266,9 +267,9 @@ export class Timeline {
     const t0 = Math.floor(this.viewStart / minor) * minor;
     const t1 = this.viewStart + this.laneW() / pps;
     // ruler times that would collide with a marker flag / name are skipped (the marker wins)
-    ctx.font = '700 9px Inter, Segoe UI, sans-serif';
+    ctx.font = '700 11px Inter, Segoe UI, sans-serif';
     const taken = (p.markers || []).map(m => { const x = this.tToX(m.t); return [x - 7, x + (m.label ? ctx.measureText(m.label).width + 14 : 7)]; });
-    ctx.font = '9px Consolas, monospace'; ctx.textBaseline = 'top';
+    ctx.font = '11px Consolas, monospace'; ctx.textBaseline = 'top';
     for (let t = t0; t <= Math.min(t1, p.duration) + 1e-6; t += minor) {
       const x = Math.round(this.tToX(t)) + 0.5;
       const isMajor = Math.abs(t / major - Math.round(t / major)) < 1e-6;
@@ -295,7 +296,7 @@ export class Timeline {
 
   drawShots(ctx, cuts) {
     const { y, h } = this.trackY('shots');
-    ctx.font = '600 9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
+    ctx.font = '600 11px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
     for (let i = 0; i < cuts.length - 1; i++) {
       const x0 = this.tToX(cuts[i]), x1 = this.tToX(cuts[i + 1]);
       const dur = cuts[i + 1] - cuts[i];
@@ -369,8 +370,9 @@ export class Timeline {
     });
     // legend + live values
     const st = this.host.evalCam(this.host.currentT());
-    ctx.font = '9px Consolas, monospace'; ctx.textBaseline = 'top';
+    ctx.font = '11px Consolas, monospace'; ctx.textBaseline = 'top';
     const lx = LABEL_W + 6;
+    ctx.fillStyle = 'rgba(14,16,22,0.85)'; ctx.fillRect(lx - 3, y + 1, 132, 14);
     ctx.fillStyle = '#e59a3c'; ctx.fillText(`${Math.round(st.lens)}mm`, lx, y + 3);
     ctx.fillStyle = '#4fb3c9'; ctx.fillText(`f/${st.aperture.toFixed(1)}`, lx + 42, y + 3);
     ctx.fillStyle = '#52e396'; ctx.fillText(`${st.focusDist.toFixed(2)}m`, lx + 84, y + 3);
@@ -380,7 +382,7 @@ export class Timeline {
   drawRig(ctx, cuts) {
     const { y, h } = this.trackY('rig');
     const p = this.project;
-    ctx.font = '600 9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
+    ctx.font = '600 11px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
     // global rig background
     const gName = RIGS[p.rig]?.name || p.rig;
     ctx.fillStyle = 'rgba(139,146,166,0.10)';
@@ -444,19 +446,19 @@ export class Timeline {
     // text goes on top of the curves, on an opaque plate, so no line runs through it
     for (const [w, x0, x1] of warpLabels) {
       ctx.save(); ctx.beginPath(); ctx.rect(x0, y, x1 - x0, h); ctx.clip(); ctx.textBaseline = 'top';
-      ctx.font = '600 9px Inter, Segoe UI, sans-serif';
-      const nameW = ctx.measureText(w.name).width, txt = `story ${w.storyScale}× · cam ${w.camScale}×`;
-      ctx.font = '9px Consolas, monospace';
+      ctx.font = '600 11px Inter, Segoe UI, sans-serif';
+      const nameW = ctx.measureText(w.name).width, txt = `people ${w.storyScale}× · camera ${w.camScale}×`;
+      ctx.font = '11px Consolas, monospace';
       const tw = ctx.measureText(txt).width, oneLine = x1 - x0 > nameW + tw + 26;
       ctx.fillStyle = '#33265c'; ctx.fillRect(x0 + 5, y + 3, (oneLine ? nameW + tw + 14 : Math.max(nameW, tw) + 5), oneLine ? 12 : 23);
       ctx.fillStyle = '#c9b8ff'; ctx.fillText(txt, oneLine ? x0 + nameW + 15 : x0 + 7, oneLine ? y + 5 : y + 15);
-      ctx.font = '600 9px Inter, Segoe UI, sans-serif'; ctx.fillStyle = '#ede5ff'; ctx.fillText(w.name, x0 + 7, y + 4);
+      ctx.font = '600 11px Inter, Segoe UI, sans-serif'; ctx.fillStyle = '#ede5ff'; ctx.fillText(w.name, x0 + 7, y + 4);
       ctx.restore();
     }
     // legend + scale (right edge of the visible lane) so the two curves read without a manual
     const xr = this.canvas.clientWidth - 8;
-    ctx.font = '600 9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
-    const lg = [['camera', '#60a5fa'], ['story', '#fb923c']];
+    ctx.font = '600 11px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+    const lg = [['camera', '#60a5fa'], ['people', '#fb923c']];
     let lx = xr;
     for (const [txt, col] of lg) {
       const w = ctx.measureText(txt).width;
@@ -465,7 +467,7 @@ export class Timeline {
       ctx.fillStyle = '#d6dbe8'; ctx.fillText(txt, lx - 1, y + 9);
       lx -= w + 20;
     }
-    ctx.fillStyle = 'rgba(214,219,232,0.55)'; ctx.font = '8px Consolas, monospace';
+    ctx.fillStyle = 'rgba(214,219,232,0.55)'; ctx.font = '10px Consolas, monospace';
     ctx.fillText('1×', xr, sY(1) + 6);
     ctx.textAlign = 'left';
   }
@@ -486,7 +488,7 @@ export class Timeline {
       this.hits.push({ type: 'mover', id: o.id, x0, x1, y0: yy, y1: yy + laneH, z: 1 });
     });
     // names staggered left→right on plates so thin lanes never overprint each other
-    ctx.font = '600 8px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
+    ctx.font = '600 10px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle';
     let nx = null;
     for (const [name, cy, x0] of laneNames) {
       if (nx === null) nx = x0 + 6;
@@ -500,7 +502,7 @@ export class Timeline {
       const x0 = this.tToX(t0), x1 = Math.max(x0 + 5, this.tToX(t1));
       ctx.fillStyle = 'rgba(245,166,35,0.85)';
       roundRect(ctx, x0, y + 2, x1 - x0, 11, 2); ctx.fill();
-      ctx.font = '600 8px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'top'; ctx.fillStyle = '#1b1406';
+      ctx.font = '600 10px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'top'; ctx.fillStyle = '#1b1406';
       if (x1 - x0 > 26) ctx.fillText('VFX', x0 + 3, y + 3.5);
       ctx.fillStyle = '#f5a623';
       ctx.fillText(o.name, x1 + 3, y + 3.5);
@@ -521,7 +523,7 @@ export class Timeline {
       roundRect(ctx, x0 + 1, y + 3, x1 - x0 - 2, h - 6, 3); ctx.fill();
       ctx.strokeStyle = over ? 'rgba(224,82,82,0.8)' : 'rgba(59,130,246,0.6)'; ctx.lineWidth = 1; ctx.stroke();
       ctx.save(); ctx.beginPath(); ctx.rect(x0 + 2, y, Math.max(0, x1 - x0 - 4), h); ctx.clip();
-      ctx.font = '9px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#d7e5ff';
+      ctx.font = '11px Inter, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#d7e5ff';
       let badge = '';
       if (ds.words) badge = ` 🗨 ${ds.words}w · ${ds.wps.toFixed(1)} w/s${over ? ' ⚠' : ' ✓'}`;
       ctx.fillText(n.text + badge, x0 + 6, y + h / 2);
@@ -677,7 +679,7 @@ export class Timeline {
       this.canvas.style.cursor = cur;
       this.canvas.title = hit?.type === 'key' ? `Key @ ${hit.ref.t.toFixed(2)}s · ${hit.ref.lens}mm · f/${hit.ref.aperture ?? 2.8} · ${EASING_LABELS[hit.ref.easing || 'catmull']}\nDrag to retime · Double-click to edit · Right-click for easing`
         : hit?.type === 'cut' ? 'Drag to move the cut · Double-click to merge shots'
-        : hit?.type === 'warp' ? `${hit.ref.name}: story ${hit.ref.storyScale}× / cam ${hit.ref.camScale}×\nDrag edges to resize · Double-click to edit`
+        : hit?.type === 'warp' ? `${hit.ref.name}: people ${hit.ref.storyScale}× / camera ${hit.ref.camScale}×\nDrag edges to resize · Double-click to edit`
         : hit?.type === 'note' ? 'Double-click to edit beat / dialogue' : hit?.type === 'lensDot' ? 'Drag up/down: focal length · Shift+drag: aperture' : '';
       if (prev?.type !== this.hover?.type || prev?.idx !== this.hover?.idx) this.dirty = true;
       return;
@@ -895,7 +897,7 @@ export class Timeline {
   warpMenu(t, cx, cy) {
     const p = this.project;
     showMenu(WARP_PRESETS.map(pr => ({
-      label: `+ ${pr.name}  (story ${pr.storyScale}× · cam ${pr.camScale}×)`,
+      label: `+ ${pr.name}  (people ${pr.storyScale}× · camera ${pr.camScale}×)`,
       action: () => {
         const t0 = r3(clamp(this.snapScrub(t), 0, p.duration - 0.2));
         const w = { id: 'w_' + Date.now(), name: pr.name, t0, t1: r3(clamp(t0 + pr.len, t0 + 0.2, p.duration)), storyScale: pr.storyScale, camScale: pr.camScale, blend: 0.25 };
@@ -958,8 +960,8 @@ export class Timeline {
       { id: 'name', label: 'Name', value: w.name, text: true },
       { id: 't0', label: 'Start (s)', value: w.t0, step: 0.05 },
       { id: 't1', label: 'End (s)', value: w.t1, step: 0.05 },
-      { id: 'storyScale', label: 'Story clock × (subjects)', value: w.storyScale, step: 0.01 },
-      { id: 'camScale', label: 'Camera clock ×', value: w.camScale, step: 0.01 },
+      { id: 'storyScale', label: 'People speed ×', value: w.storyScale, step: 0.01 },
+      { id: 'camScale', label: 'Camera speed ×', value: w.camScale, step: 0.01 },
       { id: 'blend', label: 'Ease in/out (s)', value: w.blend ?? 0.25, step: 0.05 },
     ], (v) => {
       w = this.project.timeWarps.find(x => x.id === w.id) || w;

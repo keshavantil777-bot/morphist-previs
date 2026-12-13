@@ -19,6 +19,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import * as ops from './lib/studio_ops.mjs';
+import { requestAppWindow } from './lib/app_window.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.FRAMEZERO_PORT || process.env.PORT || 5811);
@@ -35,7 +36,7 @@ async function api(pathname, { method = 'GET', body, timeoutMs = 15000 } = {}) {
   try {
     const res = await fetch(BASE + pathname, {
       method, signal: ctl.signal,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { 'X-FrameZero-Client': 'mcp', ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     const txt = await res.text();
@@ -55,7 +56,7 @@ async function ensureServer() {
   if (await isUp()) return { started: false };
   log(`studio not running — starting serve.mjs on ${BASE}`);
   const child = spawn(process.execPath, [path.join(__dirname, 'serve.mjs')], {
-    cwd: __dirname, detached: true, stdio: 'ignore', env: { ...process.env, PORT: String(PORT) }, windowsHide: true,
+    cwd: __dirname, detached: true, stdio: 'ignore', env: { ...process.env, PORT: String(PORT), FRAMEZERO_IDLE_MIN: process.env.FRAMEZERO_IDLE_MIN || '15' }, windowsHide: true,
   });
   child.unref();
   startedChild = true;
@@ -76,9 +77,25 @@ async function getLive() {
   return { project: p, summary: data };
 }
 
+let windowAsked = false;
+/** The user should see Claude's edits: open the studio window if none is open (once per session, so closing it is respected). */
+async function showStudio(force = false) {
+  const open = (await api('/api/health')).data.clients > 0;
+  if (open && !force) return { open };
+  if (windowAsked && !force) return { open };
+  windowAsked = true;
+  const asked = await requestAppWindow(`${BASE}/`);
+  for (let i = 0; asked && !open && i < 40; i++) {
+    await new Promise(r => setTimeout(r, 250));
+    if ((await api('/api/health')).data.clients > 0) return { open: true };
+  }
+  return { open };
+}
+
 async function pushLive(project, label) {
   const { data } = await api('/api/live', { method: 'POST', body: { project, source: 'mcp', label, clientId: 'mcp' } });
   if (!data.ok) throw new Error(data.error || 'Live sync failed');
+  if (!data.clients) showStudio().catch(err => log('open window:', err.message));   // not awaited: edits never wait for a window
   return data;
 }
 
@@ -164,25 +181,22 @@ export function buildServer() {
     { name: 'framezero-studio', version: VERSION },
     { instructions:
       'FrameZero Studio is a local 3D camera/optical previs studio (Hybrid Depth environment + basic-colour pill subjects + real lens DOF & shutter motion blur) for AI image comps and HappyWan 4.0 (≤45s) / Seedance 2.5 (≤30s) video previs. ' +
-      'All tools edit ONE live project that is mirrored instantly into any open studio tab at http://127.0.0.1:5811. ' +
+      'Use these tools whenever the user talks about their scene, shot, camera or FrameZero, even in casual words ("make the camera circle the person"). ' +
+      'All tools edit ONE live project that is mirrored instantly into the studio window on the user\'s screen. The user is usually not a 3D expert: describe results in plain words, not coordinates. ' +
       'Start with studio_open + studio_get_state. Coordinates: metres, Y-up, -Z is "into the scene". Times are playback seconds. ' +
       'Prefer studio_camfix / studio_apply_move for camera changes, check studio_audit, then studio_compile_prompt and studio_render. studio_undo reverts the last change (yours or the user\'s).' },
   );
 
   // 1. open ------------------------------------------------------------------
-  tool(server, 'studio_open', 'Ensure the FrameZero studio server is running on 127.0.0.1 and optionally open it in the default browser. Returns URL and how many studio tabs are live-connected.', {
-    openBrowser: z.boolean().optional().describe('Open the studio in the default browser if no tab is connected (default true)'),
+  tool(server, 'studio_open', 'Start FrameZero Studio if needed and show its window on the user\'s screen (opens it, or brings it to the front). Use it when the user asks to see or open the studio; the first edit of a session also opens the window by itself. Returns the URL and how many studio windows are connected.', {
+    openBrowser: z.boolean().optional().describe('Show the window on screen (default true); false only checks the connection'),
   }, async ({ openBrowser = true }) => {
     const s = await ensureServer();
     let health = (await api('/api/health')).data;
     let opened = false;
-    if (openBrowser && !health.clients) {
-      const url = `${BASE}/`;
-      const cmd = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-      try { spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); opened = true; } catch { /* headless box */ }
-      for (let i = 0; i < 20 && !health.clients; i++) { await new Promise(r => setTimeout(r, 250)); health = (await api('/api/health')).data; }
-    }
-    return { url: `${BASE}/`, serverStarted: s.started, browserOpened: opened, liveClients: health.clients, rev: health.rev, dataDir: health.dataDir };
+    if (openBrowser) { opened = (await showStudio(true)).open; health = (await api('/api/health')).data; }
+    return { url: `${BASE}/`, serverStarted: s.started, browserOpened: opened, liveClients: health.clients, rev: health.rev, dataDir: health.dataDir,
+      ...(health.clients ? {} : { hint: 'No studio window is open. Ask the user to open "FrameZero Studio" from the desktop.' }) };
   });
 
   // 2. profile ---------------------------------------------------------------

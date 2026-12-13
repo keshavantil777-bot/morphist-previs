@@ -30,7 +30,7 @@ try {
 
   const transport = new StdioClientTransport({
     command: process.execPath, args: [path.join(ROOT, 'mcp.mjs')],
-    env: { ...process.env, FRAMEZERO_PORT: String(PORT) }, stderr: 'pipe',
+    env: { ...process.env, FRAMEZERO_PORT: String(PORT), FRAMEZERO_NO_OPEN: '1' }, stderr: 'pipe',
   });
   client = new Client({ name: 'framezero-test', version: '1.0.0' });
   await client.connect(transport);
@@ -78,7 +78,7 @@ try {
     const { ms } = await callLive('studio_new_project', { name: 'mcp_e2e', starter: 'alley_chase' }, p => p.name === 'mcp_e2e');
     assert(fs.existsSync(path.join(srv.dataDir, 'projects', 'mcp_e2e.json')), 'project file not written');
     const toast = await page.$eval('#toasts', el => el.textContent);
-    assert(/Claude MCP/.test(toast), `no MCP toast shown (got "${toast}")`);
+    assert(/^Claude:/.test(toast.trim()), `no MCP toast shown (got "${toast}")`);
     return `${ms}ms to browser`;
   });
 

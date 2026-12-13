@@ -31,22 +31,27 @@ It is designed around the **"Middle Gap" Hybrid Depth** workflow for both
 
 ---
 
-## Quick Start (30 seconds — Zero `npm install` needed to run!)
+## Open it
 
-Requires **Node.js 20+** and **Chrome**.
+Double-click **FrameZero Studio** on the desktop (or find it in the Start menu). It starts the studio in the background,
+opens it in its own window and adds FrameZero to Claude. It stops by itself about 15 minutes after the last window closes.
 
-```bash
-cd framezero-studio
-npm start
-```
+First time on a computer (needs **Node.js 20+** and **Chrome** or Edge; **FFmpeg** for MP4 video):
 
-Open **`http://127.0.0.1:5811`** in Chrome.
-
-*(Optional — only needed if you want offline headless Chrome + FFmpeg MP4 rendering via `render.mjs`; all 2K/4K PNGs, Pure Depth PNGs, 12-Panel Frames Sheets, and WebM video exports already work inside Chrome without installing anything:)*
-
-```bash
+```powershell
 npm install
+npm run install-app
 ```
+
+If you move this folder, run `npm run install-app` again and open the app once, so the shortcut and Claude find it.
+
+### Use it from Claude
+Quit and reopen the Claude app once after the first start. Then write in a chat, for example:
+*"In FrameZero, make the camera circle the person and blur the background."* The studio window opens by itself and shows each change.
+The **Claude** button in the studio shows the connection, and can connect or disconnect it.
+
+### Without the app
+`npm start`, then open http://127.0.0.1:5811.
 
 ---
 

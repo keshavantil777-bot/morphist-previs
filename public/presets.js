@@ -114,18 +114,18 @@ export const RIGS = {
 };
 
 export const CAMERA_MOVES = [
-  { id: 'push_in',          name: 'Push In',          rig: 'dolly',     desc: 'Smooth forward push toward hero' },
-  { id: 'pull_back',        name: 'Pull Back Reveal', rig: 'crane',     desc: 'Start tight, pull back & rise to reveal space' },
-  { id: 'orbit_180',        name: 'Orbit 180°',       rig: 'gimbal',    desc: 'Half-circle arc around hero' },
-  { id: 'hero_arc',         name: 'Low Hero Arc',     rig: 'steadicam', desc: '75° low-angle upward hero sweep' },
-  { id: 'vertigo',          name: 'Vertigo (Dolly Zoom)', rig: 'dolly', desc: 'Pull back while zooming 24mm -> 75mm' },
-  { id: 'crash_zoom',       name: 'Crash Zoom',       rig: 'robo_arm',  desc: 'Snappy 24mm -> 95mm focal punch' },
-  { id: 'bolt_whip',        name: 'Bolt Whip & Stop', rig: 'robo_arm',  desc: 'Robotic arm whip landing dead-stop on hero' },
-  { id: 'crane_up',         name: 'Crane Up',         rig: 'crane',     desc: 'Rise from eye level to high bird’s-eye' },
-  { id: 'fpv_dive',         name: 'FPV Dive & Bank',  rig: 'fpv_drone', desc: 'High sweeping dive with banking roll' },
-  { id: 'bullet_time',      name: 'Bullet Time 180°', rig: 'robo_arm',  desc: 'Freezes story clock (0.06x) + 180° orbit' },
-  { id: 'low_chase',        name: 'Low-Angle Chase',  rig: 'handheld',  desc: 'Dynamic low pursuit behind/beside hero' },
-  { id: 'rack_two_shot',    name: 'Rack Focus Pull',  rig: 'dolly',     desc: 'Subtle push with f/1.8 focus rack' },
+  { id: 'push_in',          name: 'Push In',          rig: 'dolly',     desc: 'Glide slowly toward the person' },
+  { id: 'pull_back',        name: 'Pull Back Reveal', rig: 'crane',     desc: 'Start close, back away and rise to show the place' },
+  { id: 'orbit_180',        name: 'Orbit 180°',       rig: 'gimbal',    desc: 'Travel half a circle around the person' },
+  { id: 'hero_arc',         name: 'Low Hero Arc',     rig: 'steadicam', desc: 'Sweep around from low down, looking up' },
+  { id: 'vertigo',          name: 'Vertigo (Dolly Zoom)', rig: 'dolly', desc: 'The background stretches while the person stays the same size' },
+  { id: 'crash_zoom',       name: 'Crash Zoom',       rig: 'robo_arm',  desc: 'Sudden fast zoom onto the person' },
+  { id: 'bolt_whip',        name: 'Bolt Whip & Stop', rig: 'robo_arm',  desc: 'Fast swing that stops dead on the person' },
+  { id: 'crane_up',         name: 'Crane Up',         rig: 'crane',     desc: 'Rise from eye level to high above' },
+  { id: 'fpv_dive',         name: 'FPV Dive & Bank',  rig: 'fpv_drone', desc: 'Dive from above like a racing drone' },
+  { id: 'bullet_time',      name: 'Bullet Time 180°', rig: 'robo_arm',  desc: 'People freeze while the camera circles them' },
+  { id: 'low_chase',        name: 'Low-Angle Chase',  rig: 'handheld',  desc: 'Run along close to the ground' },
+  { id: 'rack_two_shot',    name: 'Rack Focus Pull',  rig: 'dolly',     desc: 'Focus shifts softly while moving in a little' },
 ];
 
 /**

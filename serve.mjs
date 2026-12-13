@@ -11,7 +11,8 @@
  *    UI edits and MCP edits.
  *  - Spawns render.mjs (headless Chrome + FFmpeg) for MP4 / still / depth / frames-sheet renders.
  *
- * Env: PORT (default 5811), FRAMEZERO_DATA_DIR (projects/, exports/, studio.profile.json; default = here)
+ * Env: FRAMEZERO_IDLE_MIN (stop after N minutes without a window or a request; unset = run until stopped),
+ *      PORT (default 5811), FRAMEZERO_DATA_DIR (projects/, exports/, studio.profile.json; default = here)
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -19,6 +20,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { claudeStatus } from './lib/claude_connect.mjs';
+import { codeStamp, openFolder } from './lib/app_window.mjs';
 import { safeName, repairProject } from './public/presets.js';   // dependency-free module shared with the browser
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +35,8 @@ const TRASH_DIR = path.join(PROJECTS_DIR, '.trash');
 const EXPORTS_DIR = path.join(DATA_DIR, 'exports');
 const PROFILE_PATH = path.join(DATA_DIR, 'studio.profile.json');
 const LIVE_PATH = path.join(DATA_DIR, '.live_session.json');
+const APP_STATE_PATH = path.join(DATA_DIR, '.app_state.json');
+const BUILD = codeStamp();
 
 fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 fs.mkdirSync(EXPORTS_DIR, { recursive: true });
@@ -51,6 +56,7 @@ const MIME = {
   '.mp4':  'video/mp4',
   '.webm': 'video/webm',
   '.svg':  'image/svg+xml',
+  '.ico':  'image/x-icon',
   '.glb':  'model/gltf-binary',
 };
 
@@ -125,6 +131,12 @@ function persistLiveSoon() {
     persistTimer = null;
     try { writeFileAtomic(LIVE_PATH, JSON.stringify({ project: live.project, savedAt: Date.now() })); } catch { /* ignore */ }
   }, 600);
+}
+
+function persistLiveNow() {
+  if (!persistTimer) return;
+  clearTimeout(persistTimer); persistTimer = null;
+  try { writeFileAtomic(LIVE_PATH, JSON.stringify({ project: live.project, savedAt: Date.now() })); } catch { /* ignore */ }
 }
 
 function broadcast(event, data, exceptClientId = null) {
@@ -280,6 +292,32 @@ function runRender(payload) {
 }
 
 // ============================================================================
+// APP LIFE CYCLE + CLAUDE CONNECTION
+// ============================================================================
+let lastUse = Date.now(), busy = 0, mcpSeenAt = 0;
+
+function stopServer() {
+  persistLiveNow();
+  setTimeout(() => process.exit(0), 80);   // let the answer out first
+}
+const idleMin = Number(process.env.FRAMEZERO_IDLE_MIN || 0);
+if (idleMin > 0) setInterval(() => { if (!sseClients.size && !busy && Date.now() - lastUse > idleMin * 60000) stopServer(); }, Math.min(15000, idleMin * 20000)).unref();
+
+function claudeInfo() { return { ...claudeStatus(), mcpSeenAt }; }
+let claudeJob = Promise.resolve();
+/** Runs in a child process, one at a time: Claude's own CLI needs a second or two and the studio must stay responsive. */
+function changeClaude(action) {
+  claudeJob = claudeJob.then(() => new Promise((resolve) => {
+    const c = spawn(process.execPath, [path.join(__dirname, 'lib', 'claude_connect.mjs'), action], { windowsHide: true });
+    let out = '', err = '';
+    c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { err += d; });
+    c.on('error', (e) => { err += e.message; resolve({ errors: [err] }); });
+    c.on('close', () => { try { resolve(JSON.parse(out)); } catch { resolve({ errors: [err.trim() || 'No answer'] }); } });
+  }));
+  return claudeJob;
+}
+
+// ============================================================================
 // HTTP ROUTER
 // ============================================================================
 /** Only this machine's own pages may talk to the studio: blocks other websites (Origin) and DNS rebinding (Host). */
@@ -291,13 +329,32 @@ function isLocalRequest(req) {
 }
 
 const server = http.createServer(async (req, res) => {
+  lastUse = Date.now(); busy++;
+  res.once('close', () => { busy--; lastUse = Date.now(); });
   try {
     if (!isLocalRequest(req)) return sendJSON(res, 403, { ok: false, error: 'FrameZero only answers its own pages on this computer' });
     const url = new URL(`http://${HOST}:${PORT}${req.url.startsWith('/') ? req.url : '/'}`);   // not new URL(url, base): "//" throws
     const p = url.pathname;
+    if (req.headers['x-framezero-client'] === 'mcp') mcpSeenAt = Date.now();
 
     if (p === '/api/health') {
-      return sendJSON(res, 200, { ok: true, studio: 'FrameZero', port: PORT, dataDir: DATA_DIR, ...liveSummary() });
+      return sendJSON(res, 200, { ok: true, studio: 'FrameZero', port: PORT, dataDir: DATA_DIR, build: BUILD, ...liveSummary() });
+    }
+    if (p === '/api/shutdown' && req.method === 'POST') { sendJSON(res, 200, { ok: true }); return stopServer(); }
+    if (p === '/api/open-exports' && req.method === 'POST') return sendJSON(res, 200, { ok: process.env.FRAMEZERO_NO_OPEN ? true : await openFolder(EXPORTS_DIR) });
+
+    // --- Claude connection ('auto' = on every app start, unless the user disconnected it) ---
+    if (p === '/api/claude' && req.method === 'GET') return sendJSON(res, 200, claudeInfo());
+    if (p === '/api/claude' && req.method === 'POST') {
+      const { action } = await readJSON(req);
+      if (!['auto', 'connect', 'disconnect'].includes(action)) return sendJSON(res, 400, { ok: false, error: 'Unknown action' });
+      let off = false;
+      try { off = Boolean(JSON.parse(fs.readFileSync(APP_STATE_PATH, 'utf8')).claudeOff); } catch { /* first run */ }
+      if (action === 'auto' && off) return sendJSON(res, 200, { ok: true, ...claudeInfo() });
+      if (action !== 'auto') writeFileAtomic(APP_STATE_PATH, JSON.stringify({ claudeOff: action === 'disconnect' }));   // first: an app start meanwhile must respect it
+      const r = await changeClaude(action === 'disconnect' ? 'disconnect' : 'connect');
+      broadcast('claude', claudeInfo());
+      return sendJSON(res, 200, { ok: !r.errors?.length, added: r.added || [], errors: r.errors || [], ...claudeInfo() });
     }
 
     // --- Profile ---

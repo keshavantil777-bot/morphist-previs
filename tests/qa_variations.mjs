@@ -19,7 +19,7 @@ const PORT = Number(process.env.TEST_PORT || 5896);
 const srv = await startServer(PORT);
 const browser = await launchBrowser();
 const { page, problems } = await openStudio(browser, srv.base);
-const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, 'mcp.mjs')], env: { ...process.env, FRAMEZERO_PORT: String(PORT) }, stderr: 'pipe' });
+const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, 'mcp.mjs')], env: { ...process.env, FRAMEZERO_PORT: String(PORT), FRAMEZERO_NO_OPEN: '1' }, stderr: 'pipe' });
 const client = new Client({ name: 'framezero-qa', version: '1.0.0' });
 await client.connect(transport);
 const call = async (name, a = {}) => {
