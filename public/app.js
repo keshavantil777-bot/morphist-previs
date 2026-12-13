@@ -2242,13 +2242,23 @@ function scheduleAutosave() {
 // ============================================================================
 // LIVE TWO-WAY SYNC (SSE in, REST out) — Claude MCP ⇄ this tab ⇄ other tabs
 // ============================================================================
-let eventSource = null;
+let eventSource = null, serverBuild = null;
+/** After an update the studio restarts under an open window: load the new window code too, once the work in it is handed over. */
+async function reloadIfUpdated() {
+  const build = await fetch('/api/health').then(r => r.json()).then(d => d.build).catch(() => null);
+  if (!build) return;
+  if (serverBuild === null) { serverBuild = build; return; }
+  if (build === serverBuild) return;
+  if (lastSnap !== syncedSnap) await flushSync();
+  location.reload();
+}
 function connectLive() {
   if (HEADLESS || typeof EventSource === 'undefined') return;
   eventSource = new EventSource(`/api/live/events?clientId=${CLIENT_ID}&kind=studio`);
   eventSource.addEventListener('hello', (e) => {
     const d = JSON.parse(e.data);
     setLiveStatus(true, d);
+    reloadIfUpdated();
     (d.activity || []).forEach(a => addActivity(a, false));
     if (d.project && d.rev > liveRev) {
       // Server already has a live project (from MCP or another tab) → adopt it
