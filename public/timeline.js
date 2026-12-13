@@ -1106,7 +1106,8 @@ export function showForm(title, fields, onApply, cx, cy) {
   const f = document.createElement('form');
   f.className = 'fz-form';
   f.noValidate = true;   // step attrs are nudge hints only — never block Apply on 'step mismatch'
-  f.innerHTML = `<div class="fz-form-title">${title}</div>`;
+  f.innerHTML = '<div class="fz-form-title"></div>';
+  f.firstChild.textContent = title;   // may hold user text
   const inputs = {};
   for (const fd of fields) {
     const row = document.createElement('label');
@@ -1164,7 +1165,7 @@ export function showForm(title, fields, onApply, cx, cy) {
     closeFloating();
     onApply(v);
   });
-  f.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') closeFloating(); });
+  f.addEventListener('keydown', (e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); f.requestSubmit(); return; } if (e.key === 'Escape') closeFloating(); });
   floating = f;
   place(f, cx, cy);
   setTimeout(() => f.querySelector('input,textarea,select')?.focus(), 0);

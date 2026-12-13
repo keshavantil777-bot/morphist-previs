@@ -343,6 +343,33 @@ try {
     return `${codec} ${w}×${h} ${frames} frames`;
   });
 
+  await rep.step('studio_render reports progress, so clients with a short timeout survive long renders', async () => {
+    const got = [];
+    // the render takes far longer than this timeout; only progress keeps the call alive
+    const r = await client.callTool({ name: 'studio_render', arguments: { mode: 'mp4', start: 0, end: 4, width: 640 , height: 274 } }, undefined,
+      { timeout: 6500, resetTimeoutOnProgress: true, onprogress: p => got.push(p) });
+    assert(!r.isError, r.content?.[0]?.text);
+    assert(got.some(p => p.total === 96 && p.progress >= 24), 'no frame counts: ' + JSON.stringify(got));
+    assert(got.every((p, i) => !i || p.progress > got[i - 1].progress), 'progress must increase');
+    return got.filter(p => p.total).map(p => p.message).slice(-2).join(', ');
+  });
+
+  await rep.step('New project / save-as never overwrite; a move saved from one shot is reusable', async () => {
+    const file = (n) => path.join(srv.dataDir, 'projects', `${n}.json`);
+    const first = fs.readFileSync(file('mcp_e2e'), 'utf8');
+    const a = await call('studio_new_project', { name: 'mcp_e2e', starter: 'alley_chase' });
+    assert(a.name === 'mcp_e2e_2' && fs.existsSync(file('mcp_e2e_2')), JSON.stringify(a));
+    const b = await call('studio_save_project', { name: 'mcp_e2e' });
+    assert(b.name === 'mcp_e2e_3', JSON.stringify(b));
+    const c = await call('studio_save_project', { name: 'mcp_e2e_3' });
+    assert(c.name === 'mcp_e2e_3', 'saving under its own name must stay in place');
+    assert(fs.readFileSync(file('mcp_e2e'), 'utf8') === first, 'existing project overwritten');
+    await call('studio_update_profile', { saveMoveName: 'qa orbit', saveMoveShot: 2 });
+    const m = (await call('studio_get_profile')).savedMoves.find(x => x.name === 'qa orbit');
+    assert(m.keyframes.length === 4 && m.rig === 'robo_arm' && m.timeWarps.length === 1, JSON.stringify(m).slice(0, 200));
+    await call('studio_update_profile', { removeMoveName: 'qa orbit' });
+  });
+
   await rep.step('Browser stayed error-free during the whole MCP session', async () => {
     await sleep(200);
     assert(!problems.length, problems.join('\n'));

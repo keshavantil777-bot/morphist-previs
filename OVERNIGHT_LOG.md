@@ -173,3 +173,16 @@ Tests: test_studio 41/41, test_mcp 33/33. Variations A–E re-rendered, audit PA
 | Stability | Timeline | Director UX | MCP | Optics | Physics |
 |---|---|---|---|---|---|
 | 9.4 | 9.3 | 9.3 | 9.5 | 9.6 | 9.2 |
+
+---
+## Cycle 9 — least-tested areas: saving, bad input, shortcuts
+Fixed: saved projects overwritten by starter / new / import / rename (reproduced on the old build); last edit lost when
+switching during a save; half-typed rename files; non-Latin names colliding; server crash on "//"; cross-site writes;
+damaged files breaking the page; HTML in names; dead shortcuts after slider use; saved moves replacing the whole take;
+no MCP render progress (variation D hit a 60 s client timeout); odd MP4 sizes.
+Tests: test_robust 15/15 (new), test_studio 41/41, test_mcp 35/35. Variations A–E: audit PASS, stills / depth / sheets
+pixel-identical to cycle 8.
+
+| Stability | Timeline | Director UX | MCP | Optics | Physics |
+|---|---|---|---|---|---|
+| 9.5 | 9.3 | 9.4 | 9.6 | 9.6 | 9.2 |

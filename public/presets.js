@@ -444,3 +444,110 @@ export function createStarterScene(id = 'alley_chase') {
     ],
   };
 }
+
+// ============================================================================
+// Names and project repair (shared by the browser, serve.mjs, render.mjs and mcp.mjs)
+// ============================================================================
+/** File-safe name. Letters of every script are kept: "गली" and "रात" must not both become "___". */
+export function safeName(name) {
+  const s = [...String(name ?? '').normalize('NFC').trim().replace(/[^\p{L}\p{M}\p{N}\u200c\u200d_-]/gu, '_').replace(/^_+/, '')].slice(0, 64).join('') || 'untitled';
+  return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s) ? `${s}_` : s;   // reserved device names on Windows
+}
+
+const isObj = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
+
+/**
+ * Fix broken or missing fields IN PLACE so hand-edited / foreign JSON can never break the page. A sound project is
+ * left untouched (live sync compares JSON snapshots). Throws when the input is not a project object at all.
+ */
+export function repairProject(p) {
+  if (!isObj(p)) throw new Error('Not a FrameZero project');
+  const num = (o, k, dflt, ok = () => true) => {
+    if (typeof o[k] === 'number' && Number.isFinite(o[k]) && ok(o[k])) return;
+    const v = typeof o[k] === 'string' && o[k].trim() ? Number(o[k]) : NaN;
+    o[k] = Number.isFinite(v) && ok(v) ? v : dflt;
+  };
+  const vec = (o, k, dflt) => {
+    if (Array.isArray(o[k]) && o[k].length >= 3 && o[k].slice(0, 3).every(Number.isFinite)) return;
+    const v = Array.isArray(o[k]) ? o[k].slice(0, 3).map(Number) : [];
+    o[k] = dflt.map((d, i) => (Number.isFinite(v[i]) ? v[i] : d));
+  };
+  const known = (k, table, dflt) => { if (!Object.hasOwn(table, p[k] ?? '')) p[k] = dflt; };
+  const positive = (v) => v > 0;
+
+  if (typeof p.name !== 'string') p.name = p.name == null ? 'untitled' : String(p.name);
+  num(p, 'duration', 12, v => v >= 0.1 && v <= 600);
+  if (p.fps !== undefined) num(p, 'fps', 24, v => v >= 1 && v <= 240);
+  if (p.shutterAngle !== undefined) num(p, 'shutterAngle', 180, v => v >= 0);
+  known('aspect', ASPECTS, '16:9');
+  known('sensor', SENSORS, 'full_frame');
+  known('rig', RIGS, 'gimbal');
+  known('look', { hybrid: 1, depth: 1, greybox: 1, sketch: 1 }, 'hybrid');
+  if (p.shake !== undefined && !isObj(p.shake)) delete p.shake;
+
+  for (const k of ['cuts', 'timeWarps', 'notes', 'rigRegions', 'objects', 'keyframes']) if (!Array.isArray(p[k])) p[k] = [];
+  if (p.markers !== undefined && !Array.isArray(p.markers)) p.markers = [];
+  const keep = (k, test) => { if (!p[k].every(test)) p[k] = p[k].filter(test); };
+  keep('cuts', c => Number.isFinite(c) && c > 0 && c < p.duration);
+  if (p.cuts.some((c, i) => i && c <= p.cuts[i - 1])) p.cuts = [...new Set(p.cuts)].sort((a, b) => a - b);
+  const span = (o) => isObj(o) && Number.isFinite(o.t0) && Number.isFinite(o.t1) && o.t1 > o.t0;
+  keep('timeWarps', span); keep('notes', span); keep('rigRegions', span);
+  if (p.markers) keep('markers', m => isObj(m) && Number.isFinite(m.t));
+  for (const w of p.timeWarps) { num(w, 'storyScale', 1, v => v >= 0); num(w, 'camScale', 1, v => v >= 0); }
+  for (const n of p.notes) if (typeof n.text !== 'string') n.text = String(n.text ?? '');
+
+  keep('objects', isObj);
+  const ids = new Set();
+  for (const o of p.objects) {
+    if (o.id == null || o.id === '' || ids.has(String(o.id))) { let n = 1; while (ids.has(`OBJ_${n}`) || p.objects.some(x => x.id === `OBJ_${n}`)) n++; o.id = `OBJ_${n}`; }
+    ids.add(String(o.id));
+    if (!['pill', 'box', 'pillar', 'cone', 'vehicle', 'cue'].includes(o.kind)) o.kind = 'box';
+    if (typeof o.name !== 'string') o.name = String(o.name ?? o.id);
+    if (o.color !== undefined && !/^#[0-9a-f]{6}$/i.test(o.color)) o.color = o.kind === 'pill' ? '#c96a5b' : '#888888';
+    vec(o, 'size', [0.5, 1.8, 0.36]);
+    if (o.size.some(v => !(v > 0))) o.size = o.size.map(v => (v > 0 ? v : 0.1));
+    vec(o, 'posStart', [0, 0, 0]);
+    vec(o, 'posEnd', o.posStart);
+    if (o.rotY !== undefined) num(o, 'rotY', 0);
+  }
+
+  keep('keyframes', k => isObj(k) && k.t !== null && k.t !== '' && Number.isFinite(Number(k.t)));
+  for (const k of p.keyframes) {
+    num(k, 't', 0);
+    vec(k, 'pos', [2.2, 1.55, 6.2]); vec(k, 'aim', [0, 1.25, 0]);
+    num(k, 'lens', 35, positive); num(k, 'aperture', 2.8, positive);
+    if (k.roll !== undefined) num(k, 'roll', 0);
+    if (k.focusDist != null) num(k, 'focusDist', null, positive);
+  }
+  if (!p.keyframes.length) p.keyframes.push({ t: 0, pos: [2.2, 1.55, 6.2], aim: [0, 1.25, 0], lens: 35, roll: 0, aperture: 2.8, focusDist: null, easing: 'catmull' });
+  if (p.keyframes.some((k, i) => i && k.t < p.keyframes[i - 1].t)) p.keyframes.sort((a, b) => a.t - b.t);
+  return p;
+}
+
+/** The camera keys, warps and rig inside [t0, t1], ready to store as a signature move. */
+export function captureMoveFrom(project, t0, t1) {
+  const last = t1 >= project.duration - 1e-3;
+  const region = (project.rigRegions || []).find(r => r.t0 <= t0 + 0.05 && r.t1 > t0 + 0.05);
+  return {
+    rig: region?.rig || project.rig,
+    keyframes: structuredClone(project.keyframes.filter(k => k.t >= t0 - 1e-3 && (last || k.t < t1 - 1e-3))),
+    timeWarps: structuredClone((project.timeWarps || []).filter(w => w.t1 > t0 + 1e-3 && w.t0 < t1 - 1e-3)),
+  };
+}
+
+/** Re-time a saved signature move into [t0, t1] (one shot, or the whole take). Only that window's keys and warps change. */
+export function applySavedMoveTo(project, saved, t0, t1) {
+  const keys = (saved.keyframes || []).slice().sort((a, b) => a.t - b.t);
+  if (!keys.length) throw new Error(`Saved move "${saved.name}" has no camera keys`);
+  const s0 = keys[0].t, span = Math.max(1e-3, keys.at(-1).t - s0);
+  const r3 = (v) => +v.toFixed(3);
+  const len = t1 - t0 - (t1 < project.duration ? 0.02 : 0);   // last key stays on this side of the cut
+  const map = (t) => r3(t0 + Math.min(1, Math.max(0, (t - s0) / span)) * len);
+  const retimed = keys.map(k => ({ ...structuredClone(k), t: map(k.t) }));
+  const last = t1 >= project.duration - 1e-3;
+  project.keyframes = project.keyframes.filter(k => k.t < t0 - 1e-3 || (!last && k.t > t1 - 1e-3)).concat(retimed).sort((a, b) => a.t - b.t);
+  const warps = (saved.timeWarps || []).filter(w => w.t1 > s0 && w.t0 < s0 + span)
+    .map((w, i) => ({ ...structuredClone(w), id: `w_${Math.round(t0 * 1000)}_${i}`, t0: map(w.t0), t1: map(w.t1) })).filter(w => w.t1 - w.t0 > 0.05);
+  project.timeWarps = (project.timeWarps || []).filter(w => w.t1 <= t0 + 1e-3 || w.t0 >= t1 - 1e-3).concat(warps).sort((a, b) => a.t0 - b.t0);
+  return retimed.length;
+}

@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { safeName, repairProject } from './public/presets.js';   // dependency-free module shared with the browser
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5811);
@@ -68,7 +69,9 @@ function readBody(req, limit = 200 * 1024 * 1024) {
 }
 async function readJSON(req) {
   const txt = await readBody(req);
-  return txt ? JSON.parse(txt) : {};
+  const body = txt ? JSON.parse(txt) : {};
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw Object.assign(new Error('Expected a JSON object'), { status: 400 });
+  return body;
 }
 
 function sendJSON(res, status, obj) {
@@ -76,14 +79,16 @@ function sendJSON(res, status, obj) {
   res.end(JSON.stringify(obj, null, 2));
 }
 
-export function safeName(name) {
-  return String(name || 'untitled').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'untitled';
-}
-
 function writeFileAtomic(fp, text) {
   const tmp = `${fp}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, text, 'utf8');
-  fs.renameSync(tmp, fp);
+  // OneDrive, antivirus and editors lock files for a moment on Windows: retry instead of failing the save
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(tmp, fp); return; } catch (err) {
+      if (i >= 12 || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) { fs.rmSync(tmp, { force: true }); throw err; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
+    }
+  }
 }
 
 // ============================================================================
@@ -106,14 +111,18 @@ let sseSeq = 0;
 try {
   if (fs.existsSync(LIVE_PATH)) {
     const saved = JSON.parse(fs.readFileSync(LIVE_PATH, 'utf8'));
-    if (saved?.project) { live.project = saved.project; live.rev = 1; live.source = 'restore'; }
+    if (saved?.project) { live.project = repairProject(saved.project); live.rev = 1; live.source = 'restore'; }
   }
-} catch { /* corrupt session file → start fresh */ }
+} catch (err) {   // start fresh, but keep the unreadable file: it may hold unsaved work
+  const kept = path.join(DATA_DIR, `.live_session.corrupt_${Date.now()}.json`);
+  try { fs.renameSync(LIVE_PATH, kept); console.error(`Last session unreadable (${err.message}); kept as ${kept}`); } catch { /* ignore */ }
+}
 
 let persistTimer = null;
 function persistLiveSoon() {
-  clearTimeout(persistTimer);
+  if (persistTimer) return;   // throttle, not debounce: continuous edits must still reach the disk
   persistTimer = setTimeout(() => {
+    persistTimer = null;
     try { writeFileAtomic(LIVE_PATH, JSON.stringify({ project: live.project, savedAt: Date.now() })); } catch { /* ignore */ }
   }, 600);
 }
@@ -192,7 +201,7 @@ function stepHistory(dir, source, clientId) {
 // ============================================================================
 function listProjects() {
   return fs.readdirSync(PROJECTS_DIR)
-    .filter(f => f.endsWith('.json') && !f.startsWith('.') && !f.startsWith('_'))
+    .filter(f => f.endsWith('.json') && !f.startsWith('.'))
     .map(f => {
       const fp = path.join(PROJECTS_DIR, f);
       const st = fs.statSync(fp);
@@ -210,7 +219,22 @@ function listProjects() {
     .sort((a, b) => b.mtime - a.mtime);
 }
 
-function projectPath(name) { return path.join(PROJECTS_DIR, `${safeName(name)}.json`); }
+/** `want` if no project file has it yet, else want_2, want_3… (case-insensitive like the Windows file system). */
+function freeProjectName(want) {
+  const taken = new Set(fs.readdirSync(PROJECTS_DIR).map(f => f.toLowerCase()));
+  const free = (n) => !taken.has(`${safeName(n)}.json`.toLowerCase());
+  if (free(want)) return String(want);
+  const stem = [...safeName(want)].slice(0, 58).join('');
+  let i = 2;
+  while (!free(`${stem}_${i}`)) i++;
+  return `${stem}_${i}`;
+}
+
+function projectPath(name) {
+  const raw = path.join(PROJECTS_DIR, `${name}.json`);   // files saved under the older ASCII-only rule keep their exact name
+  if (/^[A-Za-z0-9_-]+$/.test(name) && fs.existsSync(raw)) return raw;
+  return path.join(PROJECTS_DIR, `${safeName(name)}.json`);
+}
 
 // ============================================================================
 // OFFLINE RENDER (render.mjs)
@@ -258,11 +282,20 @@ function runRender(payload) {
 // ============================================================================
 // HTTP ROUTER
 // ============================================================================
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${HOST}:${PORT}`);
-  const p = url.pathname;
+/** Only this machine's own pages may talk to the studio: blocks other websites (Origin) and DNS rebinding (Host). */
+function isLocalRequest(req) {
+  const host = req.headers.host || '';
+  if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)) return false;
+  const origin = req.headers.origin;
+  return !origin || origin.toLowerCase() === `http://${host.toLowerCase()}`;
+}
 
+const server = http.createServer(async (req, res) => {
   try {
+    if (!isLocalRequest(req)) return sendJSON(res, 403, { ok: false, error: 'FrameZero only answers its own pages on this computer' });
+    const url = new URL(`http://${HOST}:${PORT}${req.url.startsWith('/') ? req.url : '/'}`);   // not new URL(url, base): "//" throws
+    const p = url.pathname;
+
     if (p === '/api/health') {
       return sendJSON(res, 200, { ok: true, studio: 'FrameZero', port: PORT, dataDir: DATA_DIR, ...liveSummary() });
     }
@@ -286,7 +319,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/live' && req.method === 'POST') {
       const body = await readJSON(req);
       if (!body.project || typeof body.project !== 'object') return sendJSON(res, 400, { ok: false, error: 'Missing project' });
-      setLiveProject(body.project, {
+      let next;
+      try { next = repairProject(body.project); } catch (err) { return sendJSON(res, 400, { ok: false, error: err.message }); }
+      setLiveProject(next, {
         source: body.source || 'ui', label: body.label || 'Edit', clientId: body.clientId || '', history: body.history !== false,
       });
       return sendJSON(res, 200, { ok: true, ...liveSummary() });
@@ -326,22 +361,23 @@ const server = http.createServer(async (req, res) => {
       const items = listProjects();
       return sendJSON(res, 200, { projects: items.map(i => i.name), items });
     }
+    if (p === '/api/free-name' && req.method === 'GET') {
+      return sendJSON(res, 200, { name: freeProjectName(url.searchParams.get('name') || 'untitled') });
+    }
     const mDup = p.match(/^\/api\/projects\/([^/]+)\/duplicate$/);
     if (mDup && req.method === 'POST') {
       const src = projectPath(decodeURIComponent(mDup[1]));
       if (!fs.existsSync(src)) return sendJSON(res, 404, { ok: false, error: 'Not found' });
       const body = await readJSON(req);
-      let newName = safeName(body.newName || `${path.basename(src, '.json')}_copy`);
-      let i = 2;
-      while (fs.existsSync(projectPath(newName))) newName = safeName(`${body.newName || path.basename(src, '.json') + '_copy'}_${i++}`);
+      const newName = safeName(freeProjectName(body.newName || `${[...path.basename(src, '.json')].slice(0, 55).join('')}_copy`));
       const pj = JSON.parse(fs.readFileSync(src, 'utf8'));
       pj.name = newName;
       writeFileAtomic(projectPath(newName), JSON.stringify(pj, null, 2));
       return sendJSON(res, 200, { ok: true, name: newName, file: `projects/${newName}.json` });
     }
     if (p.startsWith('/api/projects/')) {
-      const name = safeName(decodeURIComponent(p.slice('/api/projects/'.length)));
-      const fp = projectPath(name);
+      const fp = projectPath(decodeURIComponent(p.slice('/api/projects/'.length)));
+      const name = path.basename(fp, '.json');
       if (req.method === 'GET') {
         if (!fs.existsSync(fp)) return sendJSON(res, 404, { error: 'Not found' });
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -372,9 +408,11 @@ const server = http.createServer(async (req, res) => {
       const stem = safeName(path.basename(String(filename || 'export'), given));
       let clean = stem + ext;   // never overwrite an earlier export
       for (let n = 2; fs.existsSync(path.join(EXPORTS_DIR, clean)); n++) clean = `${stem}_${n}${ext}`;
-      const base64 = String(dataUrl).replace(/^data:[^;]+;base64,/, '');
+      const m = /^data:[^,]*;base64,/.exec(String(dataUrl || ''));   // the type may carry parameters (video/webm;codecs=vp9)
+      const bytes = m ? Buffer.from(String(dataUrl).slice(m[0].length), 'base64') : null;
+      if (!bytes?.length) return sendJSON(res, 400, { ok: false, error: 'Missing or empty dataUrl' });
       const outPath = path.join(EXPORTS_DIR, clean);
-      fs.writeFileSync(outPath, Buffer.from(base64, 'base64'));
+      fs.writeFileSync(outPath, bytes);
       return sendJSON(res, 200, { ok: true, path: `exports/${clean}`, abs: outPath });
     }
 
@@ -414,9 +452,9 @@ const server = http.createServer(async (req, res) => {
     }
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(filePath).on('error', () => res.destroy()).pipe(res);   // unhandled, a locked file would stop the server
   } catch (err) {
-    if (!res.headersSent) sendJSON(res, 500, { ok: false, error: String(err?.message || err) });
+    if (!res.headersSent) sendJSON(res, err?.status || (err instanceof SyntaxError || err instanceof URIError ? 400 : 500), { ok: false, error: String(err?.message || err) });
     else res.end();
   }
 });

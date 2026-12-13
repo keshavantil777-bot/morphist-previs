@@ -5,7 +5,7 @@
 > missed the defects listed under "Cycle 5" below. Work also stopped at 04:55 instead of running to 10:00.
 
 ## TL;DR
-- **All tests pass:** `npm test` → test_studio **41/41**, test_mcp **33/33** (real stdio MCP client, real
+- **All tests pass:** `npm test` → test_robust **15/15**, test_studio **41/41**, test_mcp **35/35** (real stdio MCP client, real
   headless Chrome, zero console errors).
 - **Live two-way MCP is built.** 24 `studio_*` tools. Claude's edits land in the open browser in ~35 ms
   (median), with an **MCP LIVE** badge, a toast and an activity log. Browser edits flow back to Claude.
@@ -70,6 +70,22 @@ Per-cycle details, bugs and evidence are in `OVERNIGHT_LOG.md`.
    clicks or cancel a pending delete confirmation. This made the suite fail intermittently. After the fix,
    test_studio passed 8 runs in a row.
 6. "Auto-saved" status text was clipped in the top bar.
+
+## Cycle 9 — protecting saved work, odd input
+1. **Saved projects could be silently overwritten.** Loading a starter, creating a project, importing or renaming onto
+   an existing name replaced that file (reproduced on the old build). The new project now becomes `name_2`. MCP too.
+2. **The last edit could be lost** when switching projects while an autosave was running. Saves now queue.
+3. Renaming autosaved half-typed names as extra files; the name now applies on Enter / click-away / Ctrl+S.
+4. Non-Latin names all became `___`, so two Hindi-named projects shared one file. All scripts are kept now.
+5. **One malformed URL crashed the server** (exit code 1, so not the earlier exit code 4).
+6. **Any website open in the browser could write to the studio.** Only its own pages are answered now.
+7. Damaged or hand-written project files are repaired or refused with a message; names are never run as HTML.
+8. Space, Ctrl+Z, K… stopped working after using a slider or list with the mouse. Fixed.
+9. Saved moves apply to the shot under the playhead instead of replacing every key in the project.
+10. MCP renders report progress, so clients with a 60 s limit that honours progress no longer give up (variation D did).
+11. MP4s with an odd width or height no longer risk failing in FFmpeg (sizes are rounded to even).
+
+Images are unchanged: stills, depth and sheets of A–E are pixel-identical to cycle 8.
 
 ## Cycle 8 — both remaining issues closed, export safety
 1. **Blurred foreground over a sharp subject** now has a soft edge (two-layer DOF: the foreground spreads over

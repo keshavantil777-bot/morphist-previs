@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
-import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene } from './presets.js';
+import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene, safeName, repairProject, captureMoveFrom, applySavedMoveTo } from './presets.js';
 import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, rigRegionAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
@@ -37,7 +37,9 @@ let pointerDown = false;
 let liveConnected = false;
 let liveRev = 0;
 let shuttle = 0;              // J/L shuttle speed (negative = reverse)
-window.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+let tabbing = false;          // focus was moved with Tab, so controls keep their native keys (:focus-visible flips on any key press)
+window.addEventListener('keydown', (e) => { if (e.key === 'Tab') tabbing = true; }, true);
+window.addEventListener('pointerdown', () => { pointerDown = true; tabbing = false; }, true);
 window.addEventListener('pointerup', () => { pointerDown = false; }, true);
 function noteAction(label) { pendingLabel = label; }
 
@@ -1073,7 +1075,7 @@ function renderOffscreenDataURL(t, width, height, overrideLook = null, useFullMo
 
 /** "<project>_t03-25s_<tag>.<ext>" — the time keeps stills of different moments apart. */
 function exportName(tag, ext, t = null) {
-  const base = String(project.name || 'shot').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+  const base = [...safeName(project.name || 'shot')].slice(0, 32).join('');
   return `${base}${t === null ? '' : `_t${t.toFixed(2).padStart(5, '0').replace('.', '-')}s`}_${tag}.${ext}`;
 }
 
@@ -1306,7 +1308,7 @@ function rebuildObjectListUI() {
     const isTracked = project.trackedSubject === obj.id;
     row.innerHTML = `
       <span class="obj-dot" style="background:${obj.kind === 'pill' || obj.kind === 'cue' ? obj.color : '#8b92a6'}"></span>
-      <span class="obj-name">${obj.name}${isTracked ? ' 🎯' : ''}</span>
+      <span class="obj-name">${escapeHtml(obj.name)}${isTracked ? ' 🎯' : ''}</span>
       <span class="obj-kind">${obj.kind}</span>
     `;
     row.addEventListener('click', () => {
@@ -1369,7 +1371,8 @@ function compExport(scale, look) {
 function syncOpticsUI() {
   syncCompBar();
   const st = evaluateCameraAt(project, currentT, false);
-  document.getElementById('projectName').value = project.name || 'untitled';
+  const nameEl = document.getElementById('projectName');
+  if (document.activeElement !== nameEl) nameEl.value = project.name || 'untitled';   // never retype under the user's cursor
   document.getElementById('selAspect').value = project.aspect;
   document.getElementById('selOverlay').value = project.overlay || 'thirds';
   document.getElementById('selSensor').value = project.sensor || 'full_frame';
@@ -1654,7 +1657,12 @@ function initStaticUI() {
   });
 
   // Header & Export actions
-  document.getElementById('projectName').addEventListener('input', (e) => { project.name = e.target.value; });
+  const nameEl = document.getElementById('projectName');
+  nameEl.addEventListener('change', () => { renaming = renameProject(nameEl.value); });   // on commit: per-letter renames autosaved half-typed names
+  nameEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') nameEl.blur();
+    else if (e.key === 'Escape') { nameEl.value = project.name; nameEl.blur(); }
+  });
   document.getElementById('btnSaveProject').addEventListener('click', () => saveProjectToServer(false));
   document.getElementById('btnProjects').addEventListener('click', openProjectDrawer);
   document.getElementById('btnCloseDrawer').addEventListener('click', closeProjectDrawer);
@@ -1692,7 +1700,12 @@ function initStaticUI() {
   document.getElementById('fileImportJSON').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    f.text().then(txt => loadProject(JSON.parse(txt)));
+    e.target.value = '';   // picking the same file again must fire again
+    f.text().then(txt => {
+      let pj;
+      try { pj = repairProject(JSON.parse(txt)); } catch { toast(`"${escapeHtml(f.name)}" is not a FrameZero project`, 'warn'); return; }
+      return switchToProject(pj, `Imported ${f.name}`);
+    });
   });
 
   // Save custom move
@@ -1735,12 +1748,17 @@ function initStaticUI() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable) return;
+    const el = e.target, tag = el.tagName;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    const isText = tag === 'TEXTAREA' || el.isContentEditable || (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'color', 'button', 'file'].includes(el.type));
+    if (mod && k === 's') { e.preventDefault(); if (isText) el.blur(); saveProjectToServer(false); return; }   // blur commits the field first
+    if (isText) return;
+    // A slider / list / checkbox keeps focus after a mouse click; shortcuts must still work. Keyboard users keep native keys.
+    if (tag === 'INPUT' && el.type === 'range' && /^(Arrow|Home|End|Page)/.test(e.key)) return;
+    if (!mod && (tag === 'SELECT' || (tag === 'INPUT' && k === ' ')) && tabbing) return;
     if (mod && k === 'z') { e.preventDefault(); liveHistory(e.shiftKey ? 'redo' : 'undo'); return; }
     if (mod && k === 'y') { e.preventDefault(); liveHistory('redo'); return; }
-    if (mod && k === 's') { e.preventDefault(); saveProjectToServer(false); return; }
     if (mod && k === 'c') { if (timeline.copyKeys()) e.preventDefault(); return; }
     if (mod && k === 'v') { if (timeline.pasteKeys()) e.preventDefault(); return; }
     if (mod) return;
@@ -1754,7 +1772,7 @@ function initStaticUI() {
     else if (k === 't') lookAtTrackedSubject();
     else if (k === 'i') setImageComp(!document.body.classList.contains('image-comp'));
     else if (k === 'p') openProjectDrawer();
-    else if (k === 'm') { const m = timeline.addMarker(currentT); toast(`Marker "${m.label}" @ ${currentT.toFixed(2)}s`); }
+    else if (k === 'm') { const m = timeline.addMarker(currentT); toast(`Marker "${escapeHtml(m.label)}" @ ${currentT.toFixed(2)}s`); }
     else if (e.key === '[') timeline.jumpMarker(-1);
     else if (e.key === ']') timeline.jumpMarker(1);
     else if (k === 'o') setOnion(!onion.on);
@@ -1848,12 +1866,16 @@ function addTimeWarp(name, storyScale, camScale, len) {
   renderTimeline();
 }
 
+/** [t0, t1] of the shot under the playhead. A playhead exactly on a cut belongs to the NEW shot (that is what it shows). */
+function shotAtPlayhead() {
+  const cuts = [0, ...(project.cuts || []).slice().sort((a, b) => a - b), project.duration];
+  let i = cuts.length - 2;
+  while (i > 0 && currentT < cuts[i] - 1e-3) i--;
+  return [cuts[i], cuts[i + 1]];
+}
+
 function applyBuiltInMove(moveDef) {
-  const cuts = [0, ...(project.cuts || []).sort((a, b) => a - b), project.duration];
-  let t0 = 0, t1 = project.duration;
-  for (let i = 0; i < cuts.length - 1; i++) {
-    if (currentT >= cuts[i] - 1e-3 && currentT <= cuts[i + 1] + 1e-3) { t0 = cuts[i]; t1 = cuts[i + 1]; break; }
-  }
+  const [t0, t1] = shotAtPlayhead();
   const r = applyBuiltInMoveTo(project, moveDef.id, t0, t1, {
     lens: Number(document.getElementById('sldLens').value || 35),
     aperture: Number(document.getElementById('sldAperture').value || 2.8),
@@ -1866,13 +1888,16 @@ function applyBuiltInMove(moveDef) {
 function saveCustomMove() {
   const name = document.getElementById('saveMoveName').value.trim();
   if (!name) return;
-  const item = { name, rig: project.rig, keyframes: structuredClone(project.keyframes), timeWarps: structuredClone(project.timeWarps || []) };
+  const [t0, t1] = shotAtPlayhead();
+  const item = { name, ...captureMoveFrom(project, t0, t1) };
+  if (!item.keyframes.length) { toast('This shot has no camera keys to save', 'warn'); return; }
   profile = profile || { savedMoves: [] };
   profile.savedMoves = [...(profile.savedMoves || []).filter(m => m.name !== name), item];
   localStorage.setItem('framezero_saved_moves', JSON.stringify(profile.savedMoves));
   fetch('/api/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(profile) }).catch(() => {});
   document.getElementById('saveMoveName').value = '';
   renderSavedMovesUI();
+  toast(`Saved move "${escapeHtml(name)}" (${item.keyframes.length} keys of this shot)`, 'ok');
 }
 
 function renderSavedMovesUI() {
@@ -1882,11 +1907,17 @@ function renderSavedMovesUI() {
   list.forEach(m => {
     const el = document.createElement('div');
     el.className = 'move-item';
-    el.innerHTML = `<span>${m.name}</span><span class="obj-kind">${m.keyframes.length} keys</span>`;
+    el.title = 'Click: apply to the shot under the playhead';
+    el.innerHTML = `<span>${escapeHtml(m.name)}</span><span class="obj-kind">${m.keyframes?.length || 0} keys</span>`;
     el.addEventListener('click', () => {
-      project.keyframes = structuredClone(m.keyframes);
-      project.timeWarps = structuredClone(m.timeWarps || []);
-      project.rig = m.rig || project.rig;
+      const [t0, t1] = shotAtPlayhead();
+      try { applySavedMoveTo(project, m, t0, t1); } catch (err) { toast(escapeHtml(err.message), 'warn'); return; }
+      if (RIGS[m.rig]) {
+        if (!project.cuts.length) project.rig = m.rig;
+        else project.rigRegions = (project.rigRegions || []).filter(r => r.t1 <= t0 + 1e-3 || r.t0 >= t1 - 1e-3)
+          .concat({ id: `rig_${Math.round(t0 * 1000)}`, t0, t1, rig: m.rig }).sort((a, b) => a.t0 - b.t0);
+      }
+      noteAction(`Applied move: ${m.name}`);
       syncOpticsUI(); renderTimeline(); refreshAudit();
     });
     wrap.appendChild(el);
@@ -1900,12 +1931,35 @@ function refreshPromptModal() {
 // ============================================================================
 // SAVE / AUTOSAVE / DIRTY STATE
 // ============================================================================
-let saveInFlight = false;
-async function saveProjectToServer(auto = false) {
-  if (HEADLESS) return false;
-  if (saveInFlight) return false;
-  saveInFlight = true;
+let saveQueue = Promise.resolve(), renaming = null;
+/** Saves run one after another, each with the newest state: a save asked for during another one is never dropped. */
+function saveProjectToServer(auto = false) {
+  if (HEADLESS) return Promise.resolve(false);
+  return (saveQueue = saveQueue.then(() => writeProject(auto)));
+}
+
+/** A name no saved project uses yet, so starting or renaming a project can never overwrite another one. */
+async function freeName(name) {
+  try { return (await (await fetch(`/api/free-name?name=${encodeURIComponent(name)}`)).json()).name || name; } catch { return name; }
+}
+
+async function renameProject(raw) {
+  const nameEl = document.getElementById('projectName');
+  const before = project.name, want = raw.trim();
+  const same = (a, b) => safeName(a).toLowerCase() === safeName(b).toLowerCase();
+  const name = !want ? before : same(want, before) ? want : await freeName(want);
+  if (project.name === before && name !== before) {
+    project.name = name;
+    noteAction(`Renamed to "${name}"`);
+    if (!same(name, want)) toast(`"${escapeHtml(want)}" is already a saved project. Named this one "${escapeHtml(name)}"`, 'warn');
+  }
+  if (document.activeElement !== nameEl) nameEl.value = project.name;
+}
+
+async function writeProject(auto) {
+  await renaming;   // a name typed just before pressing Save counts
   const snap = JSON.stringify(project);
+  if (auto && snap === savedSnap) return true;
   setSaveState('saving', auto ? 'Auto-saving…' : 'Saving…');
   try {
     const res = await fetch(`/api/projects/${encodeURIComponent(project.name || 'untitled')}`, {
@@ -1915,7 +1969,8 @@ async function saveProjectToServer(auto = false) {
     if (!d.ok) throw new Error(d.error || 'save failed');
     savedSnap = snap;
     const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    setSaveState(lastSnap === snap ? 'saved' : 'dirty', lastSnap === snap ? `${auto ? 'Auto-saved' : 'Saved'} ${hhmm}` : '● Unsaved');
+    const current = JSON.stringify(project) === snap;
+    setSaveState(current ? 'saved' : 'dirty', current ? `${auto ? 'Auto-saved' : 'Saved'} ${hhmm}` : '● Unsaved');
     setExportStatus(`Saved -> ${d.file}`);
     if (!auto) toast(`Project saved → ${d.file}`, 'ok');
     if (document.getElementById('projectDrawer').style.display !== 'none') refreshProjectList();
@@ -1923,10 +1978,8 @@ async function saveProjectToServer(auto = false) {
   } catch (err) {
     localStorage.setItem('framezero_last_project', snap);
     setSaveState('error', 'Save failed');
-    toast(`Save failed (${err.message}) — kept a copy in browser storage`, 'warn');
+    toast(`Save failed (${escapeHtml(err.message)}) — kept a copy in browser storage`, 'warn');
     return false;
-  } finally {
-    saveInFlight = false;
   }
 }
 
@@ -1960,7 +2013,7 @@ function connectLive() {
       if (JSON.stringify(d.project) !== lastSnap) applyRemoteProject(d.project, d, false);
       liveRev = d.rev;
     } else if (!d.project) {
-      pushLive('Opened studio', false);
+      freeName(project.name).then(n => { project.name = n; syncOpticsUI(); pushLive('Opened studio', false); });
     }
   });
   eventSource.addEventListener('project', (e) => {
@@ -1987,7 +2040,7 @@ function connectLive() {
 function applyRemoteProject(next, meta, announce) {
   const keepT = currentT;
   const prevName = project.name;
-  project = structuredClone(next);
+  project = repairProject(structuredClone(next));
   lastSnap = JSON.stringify(project);
   syncedSnap = lastSnap;
   currentT = clamp(keepT, 0, project.duration);
@@ -2160,7 +2213,10 @@ async function refreshProjectList() {
       c.addEventListener('click', async (e) => {
         const act = e.target.dataset.a || 'open';
         if (act === 'open') {
-          const pj = await (await fetch(`/api/projects/${encodeURIComponent(it.name)}`)).json();
+          let pj;
+          try { pj = repairProject(await (await fetch(`/api/projects/${encodeURIComponent(it.name)}`)).json()); }
+          catch { toast(`Could not open "${escapeHtml(it.name)}": the file is damaged. It was left as it is.`, 'warn'); return; }
+          if (safeName(pj.name) !== it.name) pj.name = it.name;   // file copied or renamed by hand: save back to the file that was opened
           switchToProject(pj, `Opened project "${it.name}"`, true);
           closeProjectDrawer();
         } else if (act === 'dup') {
@@ -2184,17 +2240,21 @@ async function refreshProjectList() {
 }
 
 async function switchToProject(pj, label, fromDisk = false) {
-  if (lastSnap !== savedSnap && !HEADLESS) await saveProjectToServer(true); // never lose work when switching
+  if (!HEADLESS && JSON.stringify(project) !== savedSnap && !(await saveProjectToServer(true))) {   // never lose work when switching
+    toast(`"${escapeHtml(project.name)}" could not be saved, so it stays open`, 'warn');
+    return;
+  }
+  if (!fromDisk) pj.name = await freeName(pj.name);
   loadProject(pj);
   if (fromDisk) { savedSnap = lastSnap; setSaveState('saved', 'Saved'); }
   else { savedSnap = ''; setSaveState('dirty', '● Unsaved'); scheduleAutosave(); }
   pushLive(label);
-  toast(label, 'ok');
+  toast(escapeHtml(label), 'ok');
 }
 
 async function createNewProject() {
   const input = document.getElementById('newProjName');
-  const name = (input.value.trim() || `shot_${new Date().toISOString().slice(5, 16).replace(/[-:T]/g, '')}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const name = safeName(await freeName(safeName(input.value.trim() || `shot_${new Date().toISOString().slice(5, 16).replace(/[-:T]/g, '')}`)));
   const pj = createStarterScene(document.getElementById('newProjStarter').value);
   pj.name = name;
   input.value = '';
@@ -2270,11 +2330,7 @@ directorCanvas.addEventListener('pointerup', (e) => {
 // PROJECT LOAD
 // ============================================================================
 function loadProject(nextProj, { preserveTime = false } = {}) {
-  project = structuredClone(nextProj);
-  project.cuts = project.cuts || [];
-  project.timeWarps = project.timeWarps || [];
-  project.notes = project.notes || [];
-  project.rigRegions = project.rigRegions || [];
+  project = repairProject(structuredClone(nextProj));
   project.shake = { enabled: false, intensity: 0.14, frequency: 1.4, breathing: 0.08, walkBob: 0.05, seed: 42, ...(project.shake || {}) };
   currentT = preserveTime ? clamp(currentT, 0, project.duration) : 0;
   selectedObjId = project.trackedSubject || project.objects[0]?.id || null;

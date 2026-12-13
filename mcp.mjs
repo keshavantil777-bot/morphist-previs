@@ -82,6 +82,9 @@ async function pushLive(project, label) {
   return data;
 }
 
+/** A project name no saved file uses yet (so nothing is ever overwritten). */
+async function freeName(name) { return (await api(`/api/free-name?name=${encodeURIComponent(name)}`)).data.name; }
+
 async function getProfile() {
   await ensureServer();
   return (await api('/api/profile')).data || {};
@@ -94,9 +97,44 @@ const ok = (obj) => ({ content: [{ type: 'text', text: typeof obj === 'string' ?
 const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: ${err?.message || err}` }] });
 
 function tool(server, name, description, shape, handler) {
-  server.registerTool(name, { description, inputSchema: shape }, async (args) => {
-    try { return ok(await handler(args || {})); } catch (e) { log(name, 'failed:', e.message); return fail(e); }
+  server.registerTool(name, { description, inputSchema: shape }, async (args, extra) => {
+    try { return ok(await handler(args || {}, extra)); } catch (e) { log(name, 'failed:', e.message); return fail(e); }
   });
+}
+
+/**
+ * Progress notifications while fn(renderId) runs. Many MCP clients give up on a call after 60 s unless progress arrives,
+ * and a clip with heavy blur takes longer than that. Frame counts come from the server's SSE `render` events; a heartbeat
+ * fills the gaps (start-up, FFmpeg). No-op when the client did not ask for progress.
+ */
+async function withRenderProgress(extra, fn) {
+  const progressToken = extra?._meta?.progressToken;
+  if (progressToken === undefined) return fn(undefined);
+  const renderId = `mcp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const ctl = new AbortController();
+  let done = 0, total, sent = 0;
+  const send = () => {
+    sent = Math.max(sent + 0.001, done);   // must always increase
+    extra.sendNotification({ method: 'notifications/progress', params: { progressToken, progress: sent, ...(total ? { total, message: `frame ${done} / ${total}` } : { message: 'Rendering…' }) } }).catch(() => {});
+  };
+  const beat = setInterval(send, 5000);
+  (async () => {
+    const res = await fetch(`${BASE}/api/live/events?kind=mcp`, { signal: ctl.signal });
+    const dec = new TextDecoder();
+    let buf = '';
+    for await (const chunk of res.body) {
+      buf += dec.decode(chunk, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop();
+      for (const p of parts) {
+        const m = /^event: render\ndata: (.*)$/m.exec(p);
+        if (!m) continue;
+        const d = JSON.parse(m[1]);
+        if (d.id === renderId) { done = d.done; total = d.total; send(); }
+      }
+    }
+  })().catch(() => {});   // progress is a courtesy: never fail a render over it
+  try { return await fn(renderId); } finally { clearInterval(beat); ctl.abort(); }
 }
 
 /** Standard mutate → push → compact report. */
@@ -153,8 +191,9 @@ export function buildServer() {
   tool(server, 'studio_update_profile', 'Deep-merge changes into studio.profile.json (defaults, promptRules) and/or save the live camera keys as a named signature move.', {
     patch: z.record(z.any()).optional().describe('Object deep-merged into the profile, e.g. {"defaults":{"focalLength":40}}'),
     saveMoveName: z.string().optional().describe('Save the live project keyframes + warps as a reusable signature move with this name'),
+    saveMoveShot: z.number().int().min(1).optional().describe('With saveMoveName: save only this shot (recommended when the project has hard cuts)'),
     removeMoveName: z.string().optional(),
-  }, async ({ patch, saveMoveName, removeMoveName }) => {
+  }, async ({ patch, saveMoveName, saveMoveShot, removeMoveName }) => {
     const prof = await getProfile();
     const merge = (a, b) => { for (const [k, v] of Object.entries(b || {})) { if (v && typeof v === 'object' && !Array.isArray(v)) a[k] = merge(a[k] && typeof a[k] === 'object' ? a[k] : {}, v); else a[k] = v; } return a; };
     if (patch) merge(prof, patch);
@@ -162,7 +201,7 @@ export function buildServer() {
     if (saveMoveName) {
       const { project } = await getLive();
       prof.savedMoves = prof.savedMoves.filter(m => m.name !== saveMoveName);
-      prof.savedMoves.push({ name: saveMoveName, rig: project.rig, keyframes: project.keyframes, timeWarps: project.timeWarps || [] });
+      prof.savedMoves.push(ops.captureMove(project, saveMoveName, saveMoveShot));
     }
     if (removeMoveName) prof.savedMoves = prof.savedMoves.filter(m => m.name !== removeMoveName);
     const r = await api('/api/profile', { method: 'POST', body: prof });
@@ -178,14 +217,15 @@ export function buildServer() {
     return { saved: data.items, starters: ops.STARTERS };
   });
 
-  tool(server, 'studio_new_project', 'Create a new live project (optionally from a starter scene) and show it in the studio.', {
+  tool(server, 'studio_new_project', 'Create a new live project (optionally from a starter scene) and show it in the studio. Never overwrites a saved project: if the name is taken it becomes name_2, name_3… (see `name` in the result).', {
     name: z.string().describe('Project name (letters, digits, _ and -)'),
     starter: z.enum(['alley_chase', 'product_comp', 'dialogue_two', 'minimal_void']).optional(),
     duration: z.number().min(1).max(120).optional(),
     aspect: z.enum(['16:9', '9:16', '21:9', '4:5', '3:2', '1:1']).optional(),
     save: z.boolean().optional().describe('Also write projects/<name>.json now (default true)'),
-  }, async ({ name, starter = 'minimal_void', duration, aspect, save = true }) => {
+  }, async ({ name: wanted, starter = 'minimal_void', duration, aspect, save = true }) => {
     await ensureServer();
+    const name = await freeName(wanted);
     const p = ops.normalizeProject({ ...ops.createStarterScene(starter), name, ...(duration ? { duration } : {}), ...(aspect ? { aspect } : {}) });
     if (duration) p.keyframes = p.keyframes.filter(k => k.t <= duration);
     if (!p.keyframes.length) p.keyframes = ops.createStarterScene('minimal_void').keyframes.slice(0, 1);
@@ -202,20 +242,23 @@ export function buildServer() {
     const r = await api(`/api/projects/${encodeURIComponent(name)}`);
     if (r.status !== 200) throw new Error(`Project "${name}" not found`);
     const p = ops.normalizeProject(r.data);
+    if (ops.safeName(p.name) !== ops.safeName(name)) p.name = name;   // file copied by hand: save back to the file that was loaded
     const live = await pushLive(p, `Loaded project "${name}"`);
     return { ok: true, name: p.name, rev: live.rev, shots: ops.shotList(p), objects: p.objects.length, keyframes: p.keyframes.length };
   });
 
-  tool(server, 'studio_save_project', 'Save the live project to projects/<name>.json (defaults to its own name).', {
+  tool(server, 'studio_save_project', 'Save the live project to projects/<name>.json (defaults to its own name). Saving under a name that belongs to another project picks the next free one (name_2) instead of overwriting it.', {
     name: z.string().optional(),
-  }, async ({ name }) => {
+  }, async ({ name: wanted }) => {
     const { project } = await getLive();
+    const own = !wanted || ops.safeName(wanted).toLowerCase() === ops.safeName(project.name).toLowerCase();
+    const name = own ? wanted : await freeName(wanted);
     const nm = name || project.name;
     if (name && name !== project.name) { project.name = name; await pushLive(project, `Renamed project to "${name}"`); }
     const r = await api(`/api/projects/${encodeURIComponent(nm)}`, { method: 'POST', body: project });
     if (!r.data.ok) throw new Error(r.data.error || 'Save failed');
     await api('/api/live/activity', { method: 'POST', body: { source: 'mcp', text: `Project saved → ${r.data.file}` } });
-    return { ok: true, file: r.data.file };
+    return { ok: true, name: nm, file: r.data.file };
   });
 
   // 4. state -----------------------------------------------------------------
@@ -362,7 +405,7 @@ export function buildServer() {
     t: z.number().optional().describe('Time for still/depth (default 0)'),
     start: z.number().optional(), end: z.number().optional(),
     width: z.number().int().optional(), height: z.number().int().optional(),
-  }, async ({ mode, t = 0, start, end, width, height }) => {
+  }, async ({ mode, t = 0, start, end, width, height }, extra) => {
     const { project } = await getLive();
     const ar = ({ '16:9': 16 / 9, '9:16': 9 / 16, '21:9': 21 / 9, '4:5': 4 / 5, '3:2': 3 / 2, '1:1': 1 })[project.aspect] || 16 / 9;
     let w = width, h = height;
@@ -370,7 +413,7 @@ export function buildServer() {
     const payload = { project, source: 'mcp', mode: mode === 'still4k' ? 'still' : mode, width: w, height: h,
       start: mode === 'mp4' ? (start ?? 0) : t, end: mode === 'mp4' ? (end ?? project.duration) : undefined, tag: mode === 'still4k' ? '4k' : undefined };
     await api('/api/live/activity', { method: 'POST', body: { source: 'mcp', text: `Rendering ${mode.toUpperCase()}…` } });
-    const r = await api('/api/render-offline', { method: 'POST', body: payload, timeoutMs: 30 * 60 * 1000 });
+    const r = await withRenderProgress(extra, (renderId) => api('/api/render-offline', { method: 'POST', body: { ...payload, renderId }, timeoutMs: 30 * 60 * 1000 }));
     if (!r.data.ok) throw new Error(r.data.error || 'Render failed');
     return { ok: true, mode, file: r.data.path, relative: r.data.output, bytes: r.data.bytes };
   });

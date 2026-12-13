@@ -9,7 +9,7 @@ Not built: storyboard→project, external model API dispatch — ask before addi
 
 ## Run / Test
 ```
-npm test                  # tests/run_all.mjs → test_studio (UI, headless Chrome) + test_mcp (real stdio)
+npm test                  # tests/run_all.mjs → test_robust + test_studio (UI, headless Chrome) + test_mcp (real stdio)
 npm run qa -- qa_screenshots/<dir>   # stress variations A–E via MCP → stills, sheets, MP4s, UI shots
 claude mcp add framezero -- node "<repo>/mcp.mjs"   # MCP (auto-starts serve.mjs if it is not running)
 npm start                 # http://127.0.0.1:5811  (zero deps needed to run the studio)
@@ -57,7 +57,7 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   Comp mode, onion skin, exporters, `window.FRAMEZERO_API` (`loadProject`, `getProject`, `renderFrameDataURL`,
   `renderDepthDataURL`, `renderSheetDataURL`, `getState`, `setTime`, `timeline`, `flushSync`, `save`)
   and `window.FRAMEZERO_DEBUG` (screen positions for tests).
-- `tests/` — `harness.mjs`, `test_studio.mjs`, `test_mcp.mjs`, `qa_variations.mjs`, `run_all.mjs`.
+- `tests/` — `harness.mjs`, `test_robust.mjs` (bad input, overwrite safety), `test_studio.mjs`, `test_mcp.mjs`, `qa_variations.mjs`, `run_all.mjs`.
 
 ## "Middle Gap" Hybrid Depth Doctrine
 - Environment = View-Z **depth mask** (near white → far black), auto-normalized per shot
@@ -121,6 +121,10 @@ never leaks into later shots); story time carries across cuts.
   backward compatible (render.mjs, tests and the MCP bridge depend on it). Servers bind to `127.0.0.1` only.
 - Edit large files with uniqueness-checked replacements (a splice once silently deleted a block of app.js).
 - Keep project JSON schema backward compatible; new fields must be optional with defaults.
+- **Never overwrite a saved project:** starters, new, import, rename and MCP save-as take their name from `/api/free-name`.
+  Saves are queued (`saveQueue`). `safeName()` / `repairProject()` in presets.js are the only name and validation rules
+  (shared by browser, server, render.mjs, MCP); `repairProject` must leave sound projects unchanged.
+- The server rejects foreign `Origin` / `Host` headers. Escape user text (`escapeHtml`) before `innerHTML` / `toast`.
 
 ## Project JSON (core fields)
 `name, fps, duration, aspect, look (hybrid|depth|greybox|sketch), sensor, shutterAngle, dofEnabled,

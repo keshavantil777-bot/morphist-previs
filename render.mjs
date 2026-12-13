@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { repairProject } from './public/presets.js';
 
 function arg(flag, fallback = null) {
   const i = process.argv.indexOf(flag);
@@ -59,7 +60,7 @@ async function main() {
     process.exit(1);
   }
 
-  const project = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
+  const project = repairProject(JSON.parse(fs.readFileSync(projectPath, 'utf8')));
   const fps = project.fps || 24;
   const startS = Number(arg('--start', '0'));
   const endS = Number(arg('--end', String(project.duration || 10)));
@@ -69,8 +70,9 @@ async function main() {
   const isImage = mode === 'still' || mode === 'depth';
   const defW = isImage ? (ar >= 1 ? 2048 : Math.round(2048 * ar)) : aw;
   const defH = isImage ? (ar >= 1 ? Math.round(2048 / ar) : 2048) : ah;
-  const width = Number(arg('--width', String(defW)));
-  const height = Number(arg('--height', String(defH)));
+  const even = (v) => (isImage ? v : Math.max(2, Math.round(v / 2) * 2));   // H.264 yuv420p needs even sizes
+  const width = even(Number(arg('--width', String(defW))));
+  const height = even(Number(arg('--height', String(defH))));
 
   const browser = await puppeteer.default.launch({
     executablePath: findChrome(),

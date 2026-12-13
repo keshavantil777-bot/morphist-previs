@@ -23,7 +23,7 @@ const transport = new StdioClientTransport({ command: process.execPath, args: [p
 const client = new Client({ name: 'framezero-qa', version: '1.0.0' });
 await client.connect(transport);
 const call = async (name, a = {}) => {
-  const r = await client.callTool({ name, arguments: a });
+  const r = await client.callTool({ name, arguments: a }, undefined, { onprogress: () => {}, resetTimeoutOnProgress: true });
   const text = r.content?.[0]?.text ?? '';
   if (r.isError) throw new Error(`${name}: ${text}`);
   try { return JSON.parse(text); } catch { return text; }
