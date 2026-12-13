@@ -229,6 +229,21 @@ try {
     }, { timeout: 4000, label: 'browser undo' });
   });
 
+  await rep.step('Final frame keeps its shot rig + subject; subject covered at a shot end is flagged', async () => {
+    const o = await import('../lib/studio_ops.mjs');
+    const { evaluateCameraAt, trackedIdAt } = await import('../public/camera_engine.js');
+    const pill = (id, x, z) => ({ id, name: id, kind: 'pill', color: '#5d7ea3', size: [0.52, 1.8, 0.36], posStart: [x, 0, z], posEnd: [x, 0, z] });
+    const base = { ...o.createStarterScene('minimal_void'), duration: 6, cuts: [3], timeWarps: [], objects: [pill('A', -2, 0), pill('B', 2, 0)], trackedSubject: 'A', shake: { enabled: false } };
+    const p = o.applyMove(base, { move: 'push_in', shot: 2, subject: 'B' }).project;
+    const aim = (t) => evaluateCameraAt(p, t, false).aim[0];
+    assert(trackedIdAt(p, 6) === 'B' && Math.abs(aim(6) - aim(5.95)) < 0.1, `final frame jumps: aim x ${aim(5.95).toFixed(2)} -> ${aim(6).toFixed(2)}`);
+    const k = (t, x) => ({ t, pos: [x, 1.5, 6], aim: [0, 1.1, 0], lens: 35, roll: 0, aperture: 4, focusDist: null, easing: 'linear' });
+    const cross = { ...base, cuts: [], rigRegions: [], rig: 'gimbal', objects: [pill('A', 0, 0), { ...pill('Wall', 0, 3), kind: 'box', size: [1, 3, 0.3] }], keyframes: [k(0, 5), k(6, 0)] };
+    const iss = o.runPhysicsAudit(cross).issues.join(' | ');
+    assert(/ends with the subject hidden behind "Wall"/.test(iss), 'covered ending not flagged: ' + iss);
+    return 'ok';
+  });
+
   await rep.step('Built-in moves never stop dead at an interior key', async () => {
     const o = await import('../lib/studio_ops.mjs');
     const { CAMERA_MOVES } = await import('../public/presets.js');

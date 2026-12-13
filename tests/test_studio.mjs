@@ -95,6 +95,34 @@ try {
     return rgb.join(',');
   });
 
+  await rep.step('Optics: in-focus pill has a clean edge over a blurred background (no colour leak)', async () => {
+    const r = await api(async () => {
+      const A = window.FRAMEZERO_API;
+      const p = A.getProject();
+      const W = 960, H = 540;
+      A.loadProject({ ...p, aspect: '16:9', look: 'hybrid', dofEnabled: true, autoFocus: false, shutterAngle: 0, timeWarps: [], trackedSubject: null, shake: { ...p.shake, enabled: false }, rigRegions: [], cuts: [],
+        objects: [{ id: 'P', kind: 'pill', color: '#c96a5b', size: [0.6, 3, 0.6], posStart: [0, 0, 0], posEnd: [0, 0, 0], facingDot: false, rotY: 0 }],
+        keyframes: [{ t: 0, pos: [0, 1.5, 6], aim: [0.03, 1.5, 0], lens: 90, roll: 2, aperture: 1.4, focusDist: 5.75, easing: 'hold' }] });
+      const img = new Image(); img.src = A.renderFrameDataURL(0, W, H, false); await img.decode();
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+      let leak = 0, rows = 0, widest = 0;
+      for (let y = 20; y < 180; y++) {          // rows where the background is pure black
+        const d = x.getImageData(0, y, W, 1).data, red = (i) => d[i * 4] - d[i * 4 + 2];
+        let l = 0; while (l < W && red(l) < 60) l++;
+        let q = W - 1; while (q > 0 && red(q) < 60) q--;
+        if (q <= l) continue;
+        rows++; widest = Math.max(widest, q - l);
+        for (let k = 3; k <= 14; k++) leak = Math.max(leak, red(l - k), red(q + k));
+      }
+      A.loadProject(p);
+      return { leak, rows, widest };
+    });
+    assert(r.rows > 100 && r.widest > 60, 'pill not found ' + JSON.stringify(r));
+    assert(r.leak <= 4, `pill colour leaks ${r.leak}/255 into the background 3-14 px outside its edge`);
+    return `leak ${r.leak}/255 over ${r.rows} rows`;
+  });
+
   await rep.step('All 4 looks render distinct images (hybrid / depth / greybox / sketch)', async () => {
     const stats = {};
     for (const look of ['hybrid', 'depth', 'greybox', 'sketch']) {

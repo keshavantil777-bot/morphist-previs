@@ -99,15 +99,44 @@ export class CinemaOpticalPipeline {
     this.sceneRT = this._makeSceneRT(this.width, this.height);
     this.accumRT = this._makeLinearRT(this.width, this.height);
     this.copyRT  = this._makeLinearRT(this.width, this.height);
+    this.frontRT = this._makeFrontRT(this.width, this.height);
 
     this.fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const quadGeo = new THREE.PlaneGeometry(2, 2);
+
+    // Front-depth pre-pass: nearest view-Z in each pixel's 3x3 neighbourhood. MSAA silhouette pixels mix the
+    // subject's colour with the background but resolve to a single depth (often the background's), so the
+    // blur used to smear that colour outward as a broken fringe. This marks them as belonging to the front.
+    this.frontMat = new THREE.ShaderMaterial({
+      uniforms: { tDepth: { value: null }, uTexel: { value: new THREE.Vector2(1 / this.width, 1 / this.height) }, uNear: { value: 0.1 }, uFar: { value: 250.0 } },
+      vertexShader: FS_VERT,
+      fragmentShader: `
+        precision highp float;
+        uniform sampler2D tDepth;
+        uniform vec2 uTexel;
+        uniform float uNear;
+        uniform float uFar;
+        varying vec2 vUv;
+        void main() {
+          float d = 1.0;
+          for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+            d = min(d, textureLod(tDepth, vUv + vec2(float(x), float(y)) * uTexel, 0.0).r);
+          float z = d * 2.0 - 1.0;
+          gl_FragColor = vec4((2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear)), 0.0, 0.0, 1.0);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.frontScene = new THREE.Scene();
+    this.frontScene.add(new THREE.Mesh(quadGeo, this.frontMat));
 
     // Physical Circle-of-Confusion Bokeh Depth of Field Pass (linear in, linear out)
     this.dofMat = new THREE.ShaderMaterial({
       uniforms: {
         tColor:         { value: null },
         tDepth:         { value: null },
+        tFront:         { value: null },
         uResolution:    { value: new THREE.Vector2(this.width, this.height) },
         uNear:          { value: 0.1 },
         uFar:           { value: 250.0 },
@@ -123,6 +152,7 @@ export class CinemaOpticalPipeline {
         precision highp float;
         uniform sampler2D tColor;
         uniform sampler2D tDepth;
+        uniform sampler2D tFront;
         uniform vec2 uResolution;
         uniform float uNear;
         uniform float uFar;
@@ -181,7 +211,8 @@ export class CinemaOpticalPipeline {
             float theta = fi * GOLDEN_ANGLE;
             vec2 suv = clamp(vUv + vec2(cos(theta), sin(theta)) * r * texel, vec2(0.0005), vec2(0.9995));
 
-            float sDepth = linearizeDepth(textureLod(tDepth, suv, 0.0).r);
+            suv = (floor(suv * uResolution) + 0.5) * texel;   // whole texels: colour and front depth must agree
+            float sDepth = textureLod(tFront, suv, 0.0).r;
             // Samples at/behind the center always contribute (they show through a blurred edge).
             // Samples IN FRONT only contribute if their own blur actually reaches this pixel, so a
             // sharp in-focus subject never leaks a halo onto the blurred background behind it.
@@ -189,7 +220,11 @@ export class CinemaOpticalPipeline {
             acc += textureLod(tColor, suv, 0.0).rgb * w;
             wSum += w;
           }
-          gl_FragColor = vec4(acc / wSum, 1.0);
+          vec3 blurred = acc / wSum;
+          // Silhouette pixel of a sharper surface in front: keep its anti-aliased mix instead of blurring it away.
+          float frontDepth = textureLod(tFront, vUv, 0.0).r;
+          float edge = frontDepth < centerDepth - max(0.05, 0.02 * centerDepth) ? 1.0 - smoothstep(0.5, 1.5, cocRadiusPx(frontDepth)) : 0.0;
+          gl_FragColor = vec4(mix(blurred, center.rgb, edge), 1.0);
         }
       `,
       depthTest: false,
@@ -260,6 +295,12 @@ export class CinemaOpticalPipeline {
     return rt;
   }
 
+  _makeFrontRT(w, h) {
+    const rt = this._makeLinearRT(w, h);
+    rt.texture.minFilter = rt.texture.magFilter = THREE.NearestFilter;
+    return rt;
+  }
+
   _makeLinearRT(w, h) {
     return new THREE.WebGLRenderTarget(w, h, {
       minFilter: THREE.LinearFilter,
@@ -280,9 +321,12 @@ export class CinemaOpticalPipeline {
     this.sceneRT.dispose();
     this.accumRT.dispose();
     this.copyRT.dispose();
+    this.frontRT.dispose();
     this.sceneRT = this._makeSceneRT(w, h);
     this.accumRT = this._makeLinearRT(w, h);
     this.copyRT  = this._makeLinearRT(w, h);
+    this.frontRT = this._makeFrontRT(w, h);
+    this.frontMat.uniforms.uTexel.value.set(1 / w, 1 / h);
     this.dofMat.uniforms.uResolution.value.set(w, h);
   }
 
@@ -294,6 +338,14 @@ export class CinemaOpticalPipeline {
     r.autoClear = false;
 
     const u = this.dofMat.uniforms;
+    if (u.uDofEnabled.value > 0.5) {
+      const f = this.frontMat.uniforms;
+      f.tDepth.value = this.sceneRT.depthTexture;
+      f.uNear.value = u.uNear.value; f.uFar.value = u.uFar.value;
+      r.setRenderTarget(this.frontRT);
+      r.render(this.frontScene, this.fsCam);
+    }
+    u.tFront.value = this.frontRT.texture;
     u.tColor.value = this.sceneRT.texture;
     u.tDepth.value = this.sceneRT.depthTexture;
     r.setRenderTarget(target);

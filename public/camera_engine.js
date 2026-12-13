@@ -138,6 +138,9 @@ function getShotSegment(project, t) {
 // ============================================================================
 export function rigRegionAt(project, t) {
   const regs = project.rigRegions || [];
+  // Regions are half-open [t0, t1), but the take's last instant (and blur sub-frames just past it) still
+  // belongs to the final shot — otherwise the camera snaps to the global rig / subject for one frame.
+  if (project.duration > 0) t = Math.min(t, project.duration - 1e-3);
   for (let i = regs.length - 1; i >= 0; i--) {
     const r = regs[i];
     if (t >= r.t0 - 1e-4 && t < r.t1 - 1e-4) return r;
@@ -396,6 +399,7 @@ export function runPhysicsAudit(project) {
     let shotMaxRot = 0, shotMaxSpeed = 0;
     let samples = 0;
     const insideBy = new Map(), blockedBy = new Map();
+    const blockedSeq = [];   // blocker name (or null) per sample, to catch a subject covered on the cut frames
     for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
       const st = evaluateCameraAt(project, t, false);
       const fwd = norm3(sub3(st.aim, st.pos));
@@ -425,6 +429,7 @@ export function runPhysicsAudit(project) {
         }
       }
       samples++;
+      let blocker = null;
       for (const o of project.objects || []) {
         if (o === subj) continue;
         if (pointInsideObject(o, st.clocks.storyT, dur, st.pos)) insideBy.set(o.name || o.id, (insideBy.get(o.name || o.id) || 0) + 1);
@@ -435,9 +440,10 @@ export function runPhysicsAudit(project) {
         for (const o of project.objects || []) {
           if (o === subj || o.kind === 'cue') continue;
           if (pointInsideObject(o, st.clocks.storyT, dur, st.pos)) continue;   // already reported as "inside"
-          if (segmentHitsObject(o, st.clocks.storyT, dur, st.pos, sc)) { blockedBy.set(o.name || o.id, (blockedBy.get(o.name || o.id) || 0) + 1); break; }
+          if (segmentHitsObject(o, st.clocks.storyT, dur, st.pos, sc)) { blockedBy.set(o.name || o.id, (blockedBy.get(o.name || o.id) || 0) + 1); blocker = o.name || o.id; break; }
         }
       }
+      blockedSeq.push(blocker);
       if (subj) {
         const hero = subj;
         const hp = evaluateObjectPos(hero, st.clocks.storyT, dur);
@@ -459,7 +465,11 @@ export function runPhysicsAudit(project) {
     }
     for (const [name, n] of blockedBy) {
       const frac = n / Math.max(1, samples);
+      const run = (seq) => { let c = 0; while (c < seq.length && seq[c]) c++; return seq[0] === name ? c * step : 0; };
+      const head = run(blockedSeq), tail = run([...blockedSeq].reverse());
       if (frac >= 0.3) issues.push(`Shot ${s + 1}: subject hidden behind "${name}" for ${Math.round(frac * 100)}% of the shot`);
+      else if (tail >= 0.2) issues.push(`Shot ${s + 1}: ends with the subject hidden behind "${name}" (last ${tail.toFixed(1)}s)`);
+      else if (head >= 0.2) issues.push(`Shot ${s + 1}: opens with the subject hidden behind "${name}" (first ${head.toFixed(1)}s)`);
       occlusion.push({ type: 'blocked', object: name, fraction: +frac.toFixed(2) });
     }
     shots.push({ index: s + 1, t0: +t0.toFixed(3), t1: +t1.toFixed(3), duration: +shotDur.toFixed(3), occlusion,
@@ -504,7 +514,7 @@ function subjectCenterAt(project, obj, t) {
 /** Measures the camera inside [t0, t1] exactly like the audit (12 Hz samples). */
 function measureWindow(project, t0, t1, subject) {
   const step = 1 / 12;
-  let prevPos = null, prevFwd = null, spd = 0, rot = 0, dist = Infinity, inside = 0, blocked = 0, n = 0;
+  let prevPos = null, prevFwd = null, spd = 0, rot = 0, dist = Infinity, inside = 0, blocked = 0, n = 0, first = null, last = false;
   for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
     const st = evaluateCameraAt(project, t, false);
     const fwd = norm3(sub3(st.aim, st.pos));
@@ -520,10 +530,12 @@ function measureWindow(project, t0, t1, subject) {
     if (subject) {
       const hp = evaluateObjectPos(subject, st.clocks.storyT, project.duration);
       const sc = [hp[0], hp[1] + (subject.size?.[1] || 1.8) * 0.62, hp[2]];
+      last = false;
       for (const o of project.objects || []) {
         if (o === subject || o.kind === 'cue') continue;
-        if (segmentHitsObject(o, st.clocks.storyT, project.duration, st.pos, sc)) { blocked++; break; }
+        if (segmentHitsObject(o, st.clocks.storyT, project.duration, st.pos, sc)) { blocked++; last = true; break; }
       }
+      if (first === null) first = last;
     }
     if (subject) {
       const hp = evaluateObjectPos(subject, st.clocks.storyT, project.duration);
@@ -532,7 +544,7 @@ function measureWindow(project, t0, t1, subject) {
     }
     prevPos = st.pos; prevFwd = fwd;
   }
-  return { spd, rot, dist, inside, blocked: blocked / Math.max(1, n) };
+  return { spd, rot, dist, inside, blocked: blocked / Math.max(1, n), ends: (first ? 1 : 0) + (last ? 1 : 0) };   // ends: subject covered on the first / last frame
 }
 
 /**
@@ -613,11 +625,11 @@ export function applyBuiltInMoveTo(project, moveId, t0, t1, { subjectId = null, 
         if (tooClose) push *= 1.12;
         if (tooFast) motion *= Math.max(0.5, Math.min(0.9, 0.95 * Math.min(rigDef.maxSpeed / Math.max(m.spd, 1e-6), rigDef.maxDegPerS / Math.max(m.rot, 1e-6))));
       }
-      const score = m.inside * 10 + (m.blocked >= 0.08 ? m.blocked * 40 : 0)
+      const score = m.inside * 10 + (m.blocked >= 0.08 ? m.blocked * 40 : 0) + m.ends * 3
         + (m.spd > rigDef.maxSpeed ? 5 : 0) + (m.rot > rigDef.maxDegPerS ? 5 : 0) + (m.dist < rigDef.minDist ? 5 : 0)
         + (1 - motion) * 0.5 + (1 - c.radial) * 0.6 + (c.mir === 'none' ? 0 : 0.2) + c.lift * 0.5;   // prefer the move as designed
       if (!best || score < best.score) best = { score, trial, motion, c };
-      if (m.inside === 0 && m.blocked < 0.08 && score < 1) break;
+      if (m.inside === 0 && m.blocked < 0.08 && !m.ends && score < 1) break;
     }
     keys = best.trial;
     fit = +best.motion.toFixed(2);
