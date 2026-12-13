@@ -149,8 +149,8 @@ from the studio's Export tab or with `studio_render`.
 - The server I started at 04:55 later exited with code 4. It printed no error and nothing in the code exits with 4;
   the cause is unknown. It may have been ended from outside. If the page stops responding, run `npm start` again.
 - Fast shots take longer to export because of the extra blur samples.
-- DOF is a gather blur. A blurred foreground edge stays hard over an in-focus subject (documented in
-  CLAUDE.md).
+- What a blurred foreground edge hides is filled in from the pixels beside it, so fine background detail right at that
+  edge is an approximation.
 - The 90 mm crash zoom in E is intentionally very tight. A straight-down FPV frame shows the pill as a
   circle; this is correct, but it reads oddly on a contact sheet.
 - `.glb` import was not added. It is optional in the brief and conflicts with the "no heavy 3D" guardrail.
