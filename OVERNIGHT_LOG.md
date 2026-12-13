@@ -161,3 +161,15 @@ Not tested: the in-app MP4 button on a render longer than 5 min.
 | Stability | Timeline | Director UX | MCP | Optics | Physics |
 |---|---|---|---|---|---|
 | 9.3 | 9.3 | 9.1 | 9.5 | 9.4 | 9.2 |
+
+---
+## Cycle 8 — last two open issues + export safety
+Fixed: hard foreground edge over sharp subjects (two-layer DOF); stills overwriting each other in exports/; false "Saved"
+message; MP4 / WebM double start and empty range; no progress on long MP4 renders; faceted primitives at 4K; test harness
+attaching to a foreign server on the same port (hit for real: 9 false failures).
+Verified: in-app MP4 button, 150 s take, 900 s render, 3600/3600 frames.
+Tests: test_studio 41/41, test_mcp 33/33. Variations A–E re-rendered, audit PASS, all sheets inspected.
+
+| Stability | Timeline | Director UX | MCP | Optics | Physics |
+|---|---|---|---|---|---|
+| 9.4 | 9.3 | 9.3 | 9.5 | 9.6 | 9.2 |

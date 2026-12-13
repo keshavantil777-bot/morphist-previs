@@ -88,6 +88,39 @@ const FS_VERT = `
   void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
 
+// Thin-lens circle of confusion, shared by the DOF passes.
+const GLSL_COC = `
+  uniform vec2 uResolution;
+  uniform float uNear;
+  uniform float uFar;
+  uniform float uFocalLength;
+  uniform float uAperture;
+  uniform float uFocusDistance;
+  uniform float uSensorHeight;
+  uniform float uMaxBlur;
+  float linearizeDepth(float d) {
+    float z = d * 2.0 - 1.0;
+    return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
+  }
+
+  // Returns the blur RADIUS in pixels (half the thin-lens CoC diameter).
+  float cocRadiusPx(float distM) {
+    float f = uFocalLength * 0.001;
+    float S = max(uFocusDistance, f + 0.05);
+    float d = max(distM, 0.05);
+    // Thin-lens Circle of Confusion diameter on the sensor (mm): (f/N) * |d-S|/d * f/(S-f)
+    float cocMm = abs(f * (d - S) / max(d * (S - f), 0.001)) * (f / max(uAperture, 1.0)) * 1000.0;
+    // sensor mm -> frame pixels (uSensorHeight is the height of the gate actually used by this aspect)
+    float px = (cocMm / max(uSensorHeight, 1.0)) * uResolution.y * 0.5;
+    return clamp(px, 0.0, uMaxBlur);
+  }
+
+  // 0..1: how much a surface counts as BLURRED FOREGROUND (closer than the focus plane and visibly soft).
+  float nearness(float distM) {
+    return distM < uFocusDistance ? smoothstep(0.5, 1.5, cocRadiusPx(distM)) : 0.0;
+  }
+`;
+
 export class CinemaOpticalPipeline {
   constructor(renderer) {
     this.renderer = renderer;
@@ -137,6 +170,9 @@ export class CinemaOpticalPipeline {
         tColor:         { value: null },
         tDepth:         { value: null },
         tFront:         { value: null },
+        tNearMax:       { value: null },
+        uTile:          { value: 16 },
+        uTileCount:     { value: new THREE.Vector2(1, 1) },
         uResolution:    { value: new THREE.Vector2(this.width, this.height) },
         uNear:          { value: 0.1 },
         uFar:           { value: 250.0 },
@@ -153,83 +189,125 @@ export class CinemaOpticalPipeline {
         uniform sampler2D tColor;
         uniform sampler2D tDepth;
         uniform sampler2D tFront;
-        uniform vec2 uResolution;
-        uniform float uNear;
-        uniform float uFar;
-        uniform float uFocalLength;
-        uniform float uAperture;
-        uniform float uFocusDistance;
-        uniform float uSensorHeight;
+        uniform sampler2D tNearMax;
+        uniform int uTile;
+        uniform ivec2 uTileCount;
         uniform float uDofEnabled;
-        uniform float uMaxBlur;
         varying vec2 vUv;
 
-        float linearizeDepth(float d) {
-          float z = d * 2.0 - 1.0;
-          return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
-        }
-
-        // Returns the blur RADIUS in pixels (half the thin-lens CoC diameter).
-        float cocRadiusPx(float distM) {
-          float f = uFocalLength * 0.001;
-          float S = max(uFocusDistance, f + 0.05);
-          float d = max(distM, 0.05);
-          // Thin-lens Circle of Confusion diameter on the sensor (mm): (f/N) * |d-S|/d * f/(S-f)
-          float cocMm = abs(f * (d - S) / max(d * (S - f), 0.001)) * (f / max(uAperture, 1.0)) * 1000.0;
-          // sensor mm -> frame pixels (uSensorHeight is the height of the gate actually used by this aspect)
-          float px = (cocMm / max(uSensorHeight, 1.0)) * uResolution.y * 0.5;
-          return clamp(px, 0.0, uMaxBlur);
+        ${GLSL_COC}
+        const int MAX_SAMPLES = 96;
+        const int MAX_NEAR = 200;   // foreground edges sit next to sharp detail, where too few taps shows as banding
+        vec2 tapUv(float i, float r, vec2 texel) {
+          float theta = i * 2.39996323;   // golden angle
+          vec2 uv = clamp(vUv + vec2(cos(theta), sin(theta)) * r * texel, vec2(0.0005), vec2(0.9995));
+          return (floor(uv * uResolution) + 0.5) * texel;   // whole texels: colour and depth must agree
         }
 
         void main() {
           vec4 center = textureLod(tColor, vUv, 0.0);
-          if (uDofEnabled < 0.5) {
-            gl_FragColor = center;
-            return;
-          }
-          float centerDepth = linearizeDepth(textureLod(tDepth, vUv, 0.0).r);
-          float centerCoC = cocRadiusPx(centerDepth);
-
-          if (centerCoC < 0.5) {
-            gl_FragColor = center;
-            return;
-          }
+          if (uDofEnabled < 0.5) { gl_FragColor = center; return; }
 
           vec2 texel = 1.0 / uResolution;
-          vec3 acc = center.rgb;
-          float wSum = 1.0;
-
-          // Vogel golden-angle disc; tap count scales with blur area so large 4K bokeh stays smooth.
-          const int MAX_SAMPLES = 96;
-          const float GOLDEN_ANGLE = 2.39996323;
-          int n = int(clamp(centerCoC * centerCoC * 0.6, 16.0, float(MAX_SAMPLES)));
-          float fn = float(n);
-          for (int i = 1; i <= MAX_SAMPLES; i++) {
-            if (i > n) break;
-            float fi = float(i);
-            float r = sqrt(fi / fn) * centerCoC;
-            float theta = fi * GOLDEN_ANGLE;
-            vec2 suv = clamp(vUv + vec2(cos(theta), sin(theta)) * r * texel, vec2(0.0005), vec2(0.9995));
-
-            suv = (floor(suv * uResolution) + 0.5) * texel;   // whole texels: colour and front depth must agree
-            float sDepth = textureLod(tFront, suv, 0.0).r;
-            // Samples at/behind the center always contribute (they show through a blurred edge).
-            // Samples IN FRONT only contribute if their own blur actually reaches this pixel, so a
-            // sharp in-focus subject never leaks a halo onto the blurred background behind it.
-            float w = (sDepth >= centerDepth - 0.05) ? 1.0 : clamp(cocRadiusPx(sDepth) - r + 1.0, 0.0, 1.0);
-            acc += textureLod(tColor, suv, 0.0).rgb * w;
-            wSum += w;
-          }
-          vec3 blurred = acc / wSum;
-          // Silhouette pixel of a sharper surface in front: keep its anti-aliased mix instead of blurring it away.
+          float rawDepth = linearizeDepth(textureLod(tDepth, vUv, 0.0).r);
           float frontDepth = textureLod(tFront, vUv, 0.0).r;
-          float edge = frontDepth < centerDepth - max(0.05, 0.02 * centerDepth) ? 1.0 - smoothstep(0.5, 1.5, cocRadiusPx(frontDepth)) : 0.0;
-          gl_FragColor = vec4(mix(blurred, center.rgb, edge), 1.0);
+          // A pixel touched by a blurred foreground surface (its anti-aliased rim included) counts as foreground.
+          float centerNear = nearness(frontDepth);
+          float centerDepth = centerNear > 0.0 ? frontDepth : rawDepth;
+          float centerCoC = cocRadiusPx(centerDepth);
+
+          // ---- LAYER 1: everything that is not blurred foreground ----
+          vec3 back = center.rgb;
+          if (centerCoC >= 0.5) {
+            vec3 acc = center.rgb;  float wSum = 1.0;   // this surface's own blur
+            vec3 fill = vec3(0.0);  float fSum = 0.0;   // what lies behind a foreground surface, from beside it
+            // Vogel golden-angle disc; tap count scales with blur area so large 4K bokeh stays smooth.
+            int n = int(clamp(centerCoC * centerCoC * 0.6, 16.0, float(MAX_SAMPLES)));
+            float fn = float(n);
+            for (int i = 1; i <= MAX_SAMPLES; i++) {
+              if (i > n) break;
+              float fi = float(i);
+              float r = sqrt(fi / fn) * centerCoC;
+              vec2 suv = tapUv(fi, r, texel);
+              float sDepth = textureLod(tFront, suv, 0.0).r;
+              vec3 sCol = textureLod(tColor, suv, 0.0).rgb;
+              // Samples at/behind the center always contribute (they show through a blurred edge).
+              // Samples IN FRONT only contribute if their own blur actually reaches this pixel, so a
+              // sharp in-focus subject never leaks a halo onto the blurred background behind it.
+              float w = (sDepth >= centerDepth - 0.05) ? 1.0 : clamp(cocRadiusPx(sDepth) - r + 1.0, 0.0, 1.0);
+              // Blurred foreground is layer 2's job.
+              if (centerNear <= 0.0) w *= 1.0 - nearness(sDepth);
+              acc += sCol * w;  wSum += w;
+              float fw = step(centerDepth * 1.05 + 0.1, sDepth) / (1.0 + r * r);
+              fill += sCol * fw;  fSum += fw;
+            }
+            vec3 blurred = acc / wSum;
+            // Silhouette pixel of a sharper surface in front: keep its anti-aliased mix instead of blurring it away.
+            float edge = frontDepth < centerDepth - max(0.05, 0.02 * centerDepth) ? 1.0 - smoothstep(0.5, 1.5, cocRadiusPx(frontDepth)) : 0.0;
+            back = mix(blurred, center.rgb, edge);
+            if (centerNear > 0.0) back = mix(center.rgb, fSum > 0.0 ? fill / fSum : blurred, centerNear);
+          }
+
+          // ---- LAYER 2: blurred foreground, spread over whatever is behind it (sharp subjects included) ----
+          // Each foreground texel covers a disc of its own CoC, so a tap at distance r counts when r < CoC,
+          // weighted by 1 / disc area. The sum is the fraction of the lens the foreground blocks (its opacity).
+          float R = 0.0;
+          ivec2 tile = ivec2(gl_FragCoord.xy) / uTile;
+          for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+            R = max(R, texelFetch(tNearMax, clamp(tile + ivec2(x, y), ivec2(0), uTileCount - 1), 0).r);
+          if (R >= 0.5) {
+            R += 0.5;
+            vec3 nAcc = vec3(0.0);  float alpha = 0.0;
+            int n = int(clamp(R * R * 0.6, 24.0, float(MAX_NEAR)));
+            float fn = float(n);
+            for (int i = 0; i < MAX_NEAR; i++) {
+              if (i >= n) break;
+              float u = (float(i) + 0.5) / fn;
+              float r = R * pow(u, 0.7);                       // denser near the center: small CoCs stay well sampled
+              vec2 suv = tapUv(float(i), r, texel);
+              float sDepth = linearizeDepth(textureLod(tDepth, suv, 0.0).r);   // raw depth: solid foreground colour only
+              float k = nearness(sDepth);
+              if (k <= 0.0) continue;
+              float c = max(cocRadiusPx(sDepth), 1.0);
+              float tapArea = 1.4 * R * R * pow(u, 0.4) / fn;  // disc area this tap stands for (over pi)
+              float w = k * clamp(c - r + 0.5, 0.0, 1.0) * tapArea / (c * c);
+              nAcc += textureLod(tColor, suv, 0.0).rgb * w;  alpha += w;
+            }
+            if (alpha > 0.0) back = mix(back, nAcc / alpha, clamp(alpha, 0.0, 1.0));
+          }
+          gl_FragColor = vec4(back, 1.0);
         }
       `,
       depthTest: false,
       depthWrite: false,
     });
+    // Largest foreground CoC per tile (tile = max blur radius), so pixels far from any blurred foreground skip layer 2.
+    // Shares the DOF uniforms by reference.
+    const du = this.dofMat.uniforms;
+    this.nearMaxMat = new THREE.ShaderMaterial({
+      uniforms: { tDepth: du.tDepth, uTile: du.uTile, uResolution: du.uResolution, uNear: du.uNear, uFar: du.uFar, uFocalLength: du.uFocalLength,
+        uAperture: du.uAperture, uFocusDistance: du.uFocusDistance, uSensorHeight: du.uSensorHeight, uMaxBlur: du.uMaxBlur },
+      vertexShader: FS_VERT,
+      fragmentShader: `
+        precision highp float;
+        uniform sampler2D tDepth;
+        uniform int uTile;
+        ${GLSL_COC}
+        void main() {
+          ivec2 o = ivec2(gl_FragCoord.xy) * uTile, last = ivec2(uResolution) - 1;
+          float d = 1.0;   // the closest surface has the largest foreground CoC
+          for (int y = 0; y < uTile; y++) for (int x = 0; x < uTile; x++)
+            d = min(d, texelFetch(tDepth, min(o + ivec2(x, y), last), 0).r);
+          float z = linearizeDepth(d);
+          gl_FragColor = vec4(z < uFocusDistance ? cocRadiusPx(z) : 0.0, 0.0, 0.0, 1.0);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.nearMaxScene = new THREE.Scene();
+    this.nearMaxScene.add(new THREE.Mesh(quadGeo, this.nearMaxMat));
+    this.nearMaxRT = this._makeFrontRT(1, 1);
     this.dofScene = new THREE.Scene();
     this.dofScene.add(new THREE.Mesh(quadGeo, this.dofMat));
 
@@ -338,16 +416,19 @@ export class CinemaOpticalPipeline {
     r.autoClear = false;
 
     const u = this.dofMat.uniforms;
+    u.tDepth.value = this.sceneRT.depthTexture;
     if (u.uDofEnabled.value > 0.5) {
       const f = this.frontMat.uniforms;
       f.tDepth.value = this.sceneRT.depthTexture;
       f.uNear.value = u.uNear.value; f.uFar.value = u.uFar.value;
       r.setRenderTarget(this.frontRT);
       r.render(this.frontScene, this.fsCam);
+      r.setRenderTarget(this.nearMaxRT);
+      r.render(this.nearMaxScene, this.fsCam);
     }
     u.tFront.value = this.frontRT.texture;
+    u.tNearMax.value = this.nearMaxRT.texture;
     u.tColor.value = this.sceneRT.texture;
-    u.tDepth.value = this.sceneRT.depthTexture;
     r.setRenderTarget(target);
     r.render(this.dofScene, this.fsCam);
   }
@@ -376,6 +457,10 @@ export class CinemaOpticalPipeline {
     u.uDofEnabled.value = optics.dofEnabled ? 1.0 : 0.0;
     // Max blur radius as a fixed FRACTION of frame height => preview, 2K and 4K exports look identical.
     u.uMaxBlur.value = Math.max(4, h * 0.02);
+    const tile = Math.ceil(u.uMaxBlur.value) + 1, tw = Math.ceil(this.width / tile), th = Math.ceil(this.height / tile);
+    u.uTile.value = tile;
+    u.uTileCount.value.set(tw, th);
+    this.nearMaxRT.setSize(tw, th);
 
     let finalTex;
     if (nSamples === 1) {

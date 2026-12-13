@@ -164,16 +164,16 @@ function rebuildWorldMeshes() {
     if (obj.kind === 'pill') {
       const r = Math.max(0.05, Math.min(w, d) * 0.5);
       const cylLen = Math.max(0.02, h - 2 * r);
-      geo = new THREE.CapsuleGeometry(r, cylLen, 10, 20);
+      geo = new THREE.CapsuleGeometry(r, cylLen, 16, 48);
       geo.translate(0, h * 0.5, 0);
     } else if (obj.kind === 'pillar') {
-      geo = new THREE.CylinderGeometry(w * 0.5, w * 0.5, h, 14);
+      geo = new THREE.CylinderGeometry(w * 0.5, w * 0.5, h, 40);
       geo.translate(0, h * 0.5, 0);
     } else if (obj.kind === 'cone') {
-      geo = new THREE.ConeGeometry(w * 0.5, h, 12);
+      geo = new THREE.ConeGeometry(w * 0.5, h, 40);
       geo.translate(0, h * 0.5, 0);
     } else if (obj.kind === 'cue') {
-      geo = new THREE.SphereGeometry(w * 0.5, 16, 12);
+      geo = new THREE.SphereGeometry(w * 0.5, 40, 28);
     } else {
       geo = new THREE.BoxGeometry(w, h, d);
       geo.translate(0, h * 0.5, 0);
@@ -197,7 +197,7 @@ function rebuildWorldMeshes() {
     if (obj.kind === 'pill' && obj.facingDot !== false) {
       const dotR = Math.max(0.04, Math.min(w, d) * 0.18);
       const dotMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(dotR, 12, 10),
+        new THREE.SphereGeometry(dotR, 40, 28),
         new THREE.MeshBasicMaterial({ color: 0xffffff })
       );
       dotMesh.name = 'facingDot';
@@ -207,7 +207,7 @@ function rebuildWorldMeshes() {
 
     // Vehicle wheels
     if (obj.kind === 'vehicle') {
-      const wGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14);
+      const wGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 32);
       wGeo.rotateZ(Math.PI / 2);
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
@@ -1071,16 +1071,31 @@ function renderOffscreenDataURL(t, width, height, overrideLook = null, useFullMo
   });
 }
 
-function triggerDownload(dataUrl, filename) {
+/** "<project>_t03-25s_<tag>.<ext>" — the time keeps stills of different moments apart. */
+function exportName(tag, ext, t = null) {
+  const base = String(project.name || 'shot').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+  return `${base}${t === null ? '' : `_t${t.toFixed(2).padStart(5, '0').replace('.', '-')}s`}_${tag}.${ext}`;
+}
+
+/** Browser download + copy in exports/. Resolves to the saved path, or null when the local copy failed. */
+async function triggerDownload(dataUrl, filename) {
   const a = document.createElement('a');
   a.href = dataUrl; a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
-  // Also quietly save into local exports/ folder if running on serve.mjs
-  fetch('/api/export-file', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename, dataUrl }),
-  }).catch(() => {});
+  try {
+    const res = await fetch('/api/export-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, dataUrl }),
+    });
+    const data = await res.json();
+    return data.ok ? data.path : null;
+  } catch { return null; }
+}
+
+function reportSaved(filename, savedPath) {
+  if (savedPath) { setExportStatus(`Saved ${savedPath}`); toast(`Saved ${savedPath}`, 'ok'); }
+  else { setExportStatus(`Downloaded ${filename} (could not save a copy in exports/)`); toast('Downloaded, but could not save a copy in exports/', 'warn'); }
 }
 
 function exportStill(scale = 2, overrideLook = null) {
@@ -1090,25 +1105,22 @@ function exportStill(scale = 2, overrideLook = null) {
   const h = asp.ratio >= 1 ? Math.round(longEdge / asp.ratio) : longEdge;
   const pureDepth = overrideLook === 'depth';
   setExportStatus(pureDepth ? `Rendering ${w}×${h} pure depth (crisp, no DOF / blur)...` : `Rendering ${w}×${h} with DOF + shutter blur...`);
-  requestAnimationFrame(() => {
+  requestAnimationFrame(async () => {
+    const t = currentT;
     const url = pureDepth
-      ? renderOffscreenDataURL(currentT, w, h, 'depth', false, false)
-      : renderOffscreenDataURL(currentT, w, h, overrideLook, true);
+      ? renderOffscreenDataURL(t, w, h, 'depth', false, false)
+      : renderOffscreenDataURL(t, w, h, overrideLook, true);
     const tag = overrideLook || project.look;
-    const fname = `${project.name || 'shot'}_${tag}_${w}x${h}.png`;
-    triggerDownload(url, fname);
-    setExportStatus(`Saved ${fname}`);
-    toast(`Saved exports/${fname}`, 'ok');
+    const fname = exportName(`${tag}_${w}x${h}`, 'png', t);
+    reportSaved(fname, await triggerDownload(url, fname));
   });
 }
 
 function exportFramesSheet() {
   setExportStatus('Rendering 12-panel Frames Sheet...');
-  return buildFramesSheetDataURL().then((url) => {
-    const fname = `${project.name || 'shot'}_frames_sheet_12.png`;
-    triggerDownload(url, fname);
-    setExportStatus(`Saved ${fname}`);
-    toast(`Saved ${fname}`, 'ok');
+  return buildFramesSheetDataURL().then(async (url) => {
+    const fname = exportName('frames_sheet_12', 'png');
+    reportSaved(fname, await triggerDownload(url, fname));
   });
 }
 
@@ -1153,13 +1165,24 @@ function buildFramesSheetDataURL() {
   return Promise.all(imgPromises).then(() => sheet.toDataURL('image/png'));
 }
 
+let webmBusy = false;
 async function recordWebMVideo() {
+  if (webmBusy) return;
+  const btn = document.getElementById('btnExpWebM');
+  webmBusy = btn.disabled = true;
+  try { await recordWebM(); }
+  catch (err) { setExportStatus(`WebM failed: ${err.message}`); }
+  finally { webmBusy = btn.disabled = false; }
+}
+
+async function recordWebM() {
   if (typeof MediaRecorder === 'undefined') { setExportStatus('WebM recording is not supported in this browser'); return; }
   const asp = ASPECTS[project.aspect] || ASPECTS['16:9'];
   const w = asp.w, h = asp.h;
   const fps = project.fps || 24;
   const t0 = Number(document.getElementById('expStart').value || 0);
   const t1 = Math.min(project.duration, Number(document.getElementById('expEnd').value || project.duration));
+  if (!(t1 > t0)) { setExportStatus(`Nothing to record: the end (${t1}s) must be after the start (${t0}s).`); return; }
   const total = Math.max(1, Math.round((t1 - t0) * fps));
   const wasPlaying = isPlaying;
   isPlaying = false;
@@ -1211,28 +1234,43 @@ async function recordWebMVideo() {
   const blob = new Blob(chunks, { type: 'video/webm' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${project.name || 'shot'}_${project.look}.webm`;
+  a.download = exportName(project.look, 'webm');
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
   setExportStatus(`Saved ${a.download}`);
 }
 
+let mp4RenderId = null;   // set while this tab waits for its own MP4 render
+
+function showRenderProgress({ id, done, total }) {
+  if (id !== mp4RenderId) return;
+  setExportStatus(done < total ? `Rendering MP4: frame ${done} / ${total} (${Math.floor((done / total) * 100)}%)` : 'Encoding MP4...');
+}
+
 async function triggerOfflineFlipbookMP4() {
+  if (mp4RenderId) return;
   const asp = ASPECTS[project.aspect] || ASPECTS['16:9'];
   const t0 = Number(document.getElementById('expStart').value || 0);
   const t1 = Math.min(project.duration, Number(document.getElementById('expEnd').value || project.duration));
-  setExportStatus('Running headless Chrome + FFmpeg flipbook render...');
+  if (!(t1 > t0)) { setExportStatus(`Nothing to render: the end (${t1}s) must be after the start (${t0}s).`); return; }
+  const btn = document.getElementById('btnExpOfflineMP4');
+  mp4RenderId = `${CLIENT_ID}-${Date.now()}`;
+  btn.disabled = true;
+  setExportStatus('Starting MP4 render (headless Chrome + FFmpeg)...');
   try {
     const res = await fetch('/api/render-offline', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project, mode: 'mp4', start: t0, end: t1, width: asp.w, height: asp.h, source: 'ui' }),
+      body: JSON.stringify({ project, mode: 'mp4', start: t0, end: t1, width: asp.w, height: asp.h, source: 'ui', renderId: mp4RenderId }),
     });
     const data = await res.json();
     if (data.ok) { setExportStatus(`MP4 ready: ${data.output}`); toast(`MP4 ready: ${data.output}`, 'ok'); }
     else setExportStatus(`Error: ${data.error}`);
   } catch (err) {
     setExportStatus(`Offline render needs \`npm start\` + \`npm install\` (${err.message})`);
+  } finally {
+    mp4RenderId = null;
+    btn.disabled = false;
   }
 }
 
@@ -1939,6 +1977,7 @@ function connectLive() {
     applyRemoteProject(d.project, d, true);
   });
   eventSource.addEventListener('activity', (e) => addActivity(JSON.parse(e.data), true));
+  eventSource.addEventListener('render', (e) => showRenderProgress(JSON.parse(e.data)));
   eventSource.addEventListener('presence', (e) => setLiveStatus(true, JSON.parse(e.data)));
   eventSource.addEventListener('profile', (e) => { profile = JSON.parse(e.data); renderSavedMovesUI(); });
   eventSource.addEventListener('projects', () => { if (document.getElementById('projectDrawer').style.display !== 'none') refreshProjectList(); });

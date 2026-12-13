@@ -238,7 +238,11 @@ function runRender(payload) {
     if (payload.height) args.push('--height', String(payload.height));
     const child = spawn(process.execPath, args, { cwd: __dirname });
     let stdout = '', stderr = '';
-    child.stdout.on('data', d => { stdout += d.toString(); });
+    child.stdout.on('data', d => {
+      stdout += d.toString();
+      const m = [...d.toString().matchAll(/frame (\d+)\/(\d+)/g)].pop();   // render.mjs logs every 24 frames
+      if (m && payload.renderId) broadcast('render', { id: payload.renderId, done: Number(m[1]), total: Number(m[2]) });
+    });
     child.stderr.on('data', d => { stderr += d.toString(); });
     child.on('close', code => {
       fs.rmSync(tmpProj, { force: true });
@@ -364,7 +368,10 @@ const server = http.createServer(async (req, res) => {
     // --- Save client-rendered PNG/dataURL into exports/ ---
     if (p === '/api/export-file' && req.method === 'POST') {
       const { filename, dataUrl } = await readJSON(req);
-      const clean = safeName(path.basename(filename, path.extname(filename))) + (path.extname(filename) || '.png');
+      const given = path.extname(String(filename || '')), ext = /^\.[a-z0-9]{1,5}$/i.test(given) ? given : '.png';
+      const stem = safeName(path.basename(String(filename || 'export'), given));
+      let clean = stem + ext;   // never overwrite an earlier export
+      for (let n = 2; fs.existsSync(path.join(EXPORTS_DIR, clean)); n++) clean = `${stem}_${n}${ext}`;
       const base64 = String(dataUrl).replace(/^data:[^;]+;base64,/, '');
       const outPath = path.join(EXPORTS_DIR, clean);
       fs.writeFileSync(outPath, Buffer.from(base64, 'base64'));
@@ -374,8 +381,8 @@ const server = http.createServer(async (req, res) => {
     // --- Offline headless render (mp4 | still | depth | sheet) ---
     if (p === '/api/render-offline' && req.method === 'POST') {
       const payload = await readJSON(req);
-      // Long takes render for many minutes, but HTTP clients (Node fetch, so MCP: measured 306 s) drop a response that stays silent
-      // for ~5 min. After 20 s, commit to 200 and trickle whitespace (valid before JSON); callers check `ok`.
+      // Long takes render for many minutes, but HTTP clients (Node fetch, so MCP: measured 306 s) drop a response that
+      // stays silent for ~5 min. After 20 s, commit to 200 and trickle whitespace (valid before JSON); callers check `ok`.
       const beat = setInterval(() => {
         if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         res.write(' ');

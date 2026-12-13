@@ -80,12 +80,15 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   full height (anamorphic: width × squeeze). DOF uses `st.gateHeight`. Prompts quote the same FOVs.
 - **DOF:** CoC → blur *radius* (diameter/2); max blur = 2 % of frame height so preview, 2K and 4K
   match. Front samples only contribute if their own CoC reaches the pixel (no sharp-subject halos).
-  Known gather limitation: a blurred foreground edge stays hard over an in-focus subject.
+  Two layers: (1) everything that is not blurred foreground, (2) foreground (`nearness()` > 0) scattered over it with
+  real partial coverage, so its edge is soft over a sharp subject too. `nearMaxRT` (max near CoC per tile) sets the
+  layer-2 search radius. What is hidden behind a foreground edge is filled in from beside it (approximation).
 - **Silhouette pixels:** MSAA edges mix colours but resolve to one depth. The DOF gather classifies taps by
   `frontRT` (3×3 nearest depth), never raw depth, or subject colour leaks into the blurred background.
 - **Shutter never crosses a cut:** sub-frame times come from `shutterWindow()` (camera_engine.js), which slides the
   open interval inside the current shot. `/api/render-offline` trickles whitespace after 20 s (then always HTTP 200;
   check `ok`), because Node fetch drops responses that stay silent for ~5 min.
+- **Exports never overwrite:** `exportName()` adds the time to stills; `/api/export-file` appends `_2`, `_3`… and returns the path.
 - **Focus distances are view-space Z** (along lens axis), not ray length.
 - **Blitting:** the GL canvas only grows; each view renders at viewport (0,0,w,h) bottom-left and is
   copied with source y = `glCanvas.height - h`. Offscreen exports resize the canvas and must read

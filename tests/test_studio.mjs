@@ -123,6 +123,37 @@ try {
     return `leak ${r.leak}/255 over ${r.rows} rows`;
   });
 
+  await rep.step('Optics: a blurred foreground edge is soft over a sharp subject AND over the background', async () => {
+    const r = await api(async () => {
+      const A = window.FRAMEZERO_API, p = A.getProject(), W = 960, H = 540;
+      const pill = (id, color, w, x, z) => ({ id, kind: 'pill', color, size: [w, 6, w], posStart: [x, -1.5, z], posEnd: [x, -1.5, z], facingDot: false, rotY: 0 });
+      const line = async (objects, dof) => {
+        A.loadProject({ ...p, aspect: '16:9', look: 'hybrid', dofEnabled: dof, autoFocus: false, shutterAngle: 0, timeWarps: [], trackedSubject: null, shake: { ...p.shake, enabled: false }, rigRegions: [], cuts: [], objects,
+          keyframes: [{ t: 0, pos: [0, 1.5, 6], aim: [0, 1.5, 0], lens: 85, roll: 0, aperture: 1.4, focusDist: 6, easing: 'hold' }] });
+        const img = new Image(); img.src = A.renderFrameDataURL(0, W, H, false); await img.decode();
+        const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+        const d = x.getImageData(0, H / 2, W, 1).data; const lin = (v) => ((v / 255 + 0.055) / 1.055) ** 2.4 * 255;   // blur is linear light, so judge it there
+        return Array.from({ length: W }, (_, i) => [lin(d[i * 4]), lin(d[i * 4 + 1]), lin(d[i * 4 + 2])]);
+      };
+      // blue foreground (left) overlapping a sharp red subject in the middle
+      const near = pill('N', '#5b7fa8', 0.5, -0.3, 3), subj = pill('S', '#c96a5b', 1.6, 0, 0);
+      const hard = await line([near, subj], false), soft = await line([near, subj], true), open = await line([near], true);
+      let e = 0; for (let i = 1; i < W; i++) if (hard[i - 1][2] > hard[i - 1][0] && hard[i][0] > hard[i][2]) e = i;   // blue → red
+      const ramp = (px, ch, sgn) => { const a = px[e - 40][ch], b = px[e + 40][ch]; let n = 0, worst = 0;
+        for (let i = e - 40; i < e + 40; i++) { const u = (px[i][ch] - a) / (b - a); if (u > 0.1 && u < 0.9) n++; worst = Math.max(worst, Math.abs(px[i + 1][ch] - px[i][ch]) / Math.abs(b - a)); }
+        return { n, step: +worst.toFixed(2) }; };
+      // the subject itself must stay perfectly sharp on its far side
+      const sharp = []; for (let i = e + 60; i < W - 1; i++) sharp.push(Math.abs(soft[i + 1][0] - soft[i][0]));
+      A.loadProject(p);
+      return { e, overSubject: ramp(soft, 0), overBackground: ramp(open, 2), subjectEdge: Math.max(...sharp) };
+    });
+    assert(r.e > 100, 'edge not found ' + JSON.stringify(r));
+    for (const k of ['overSubject', 'overBackground']) assert(r[k].n >= 8 && r[k].step < 0.2, `${k}: hard edge ${JSON.stringify(r)}`);
+    assert(Math.abs(r.overSubject.n - r.overBackground.n) <= 6, 'blur width differs ' + JSON.stringify(r));
+    assert(r.subjectEdge > 60, 'in-focus subject lost its sharp edge ' + JSON.stringify(r));
+    return JSON.stringify(r);
+  });
+
   await rep.step('Optics: motion blur never samples across a hard cut (no double exposure on cut frames)', async () => {
     const r = await api(async () => {
       const A = window.FRAMEZERO_API, p = A.getProject();
@@ -515,6 +546,28 @@ try {
     return last2.map(o => o.name + ' ' + o.color).join(' / ');
   });
 
+  await rep.step('Render MP4 button: shows progress, ignores double clicks, rejects an empty range, saves the file', async () => {
+    const set = (a, b) => api((a, b) => { document.getElementById('expStart').value = a; document.getElementById('expEnd').value = b; }, a, b);
+    const click = () => api(() => document.getElementById('btnExpOfflineMP4').click());
+    const status = () => page.$eval('#exportStatus', el => el.textContent);
+    const end0 = await page.$eval('#expEnd', el => el.value);
+    await set('3', '2'); await click();
+    assert(/Nothing to render/.test(await status()), 'empty range: ' + await status());
+    await set('0', '2.5'); await api(() => {
+      window.__st = []; new MutationObserver(() => window.__st.push(document.getElementById('exportStatus').textContent)).observe(document.getElementById('exportStatus'), { childList: true, characterData: true, subtree: true });
+    });
+    await click(); await click();
+    assert(await page.$eval('#btnExpOfflineMP4', el => el.disabled), 'button stays clickable while rendering');
+    await waitFor(async () => /MP4 ready|Error|needs/.test(await status()), { timeout: 60000, label: 'mp4' });
+    const seen = await api(() => window.__st);
+    assert(/MP4 ready/.test(seen.at(-1)), seen.at(-1));
+    assert(seen.some(s => /frame \d+ \/ 60/.test(s)), 'no progress shown: ' + seen.join(' | '));
+    assert(seen.filter(s => /Starting/.test(s)).length === 1, 'double click started two renders');
+    assert(!(await page.$eval('#btnExpOfflineMP4', el => el.disabled)), 'button not re-enabled');
+    await set('0', end0);
+    return seen.at(-1);
+  });
+
   await rep.step('Project Manager: new, duplicate, delete-to-trash, open', async () => {
     await key('KeyP');
     await page.waitForSelector('#projectDrawer .proj-card');
@@ -598,6 +651,21 @@ try {
     await waitFor(() => newest(/frames_sheet_12\.png$/), { timeout: 20000, label: 'sheet' });
     const a = pngSize(newest(/_hybrid_\d+x\d+\.png$/)), b = pngSize(newest(/frames_sheet_12\.png$/));
     return `still ${a.w}×${a.h} · sheet ${b.w}×${b.h}`;
+  });
+
+  await rep.step('Export: a second still never overwrites the first; a failed save is reported as failed', async () => {
+    const list = () => fs.readdirSync(path.join(srv.dataDir, 'exports')).filter(f => /_hybrid_\d+x\d+(_\d+)?\.png$/.test(f));
+    const n0 = list().length, status = () => page.$eval('#exportStatus', el => el.textContent);
+    for (const [i, t] of [1, 2, 2].entries()) {
+      await api((t) => window.FRAMEZERO_API.setTime(t), t);
+      await page.click('#btnExpStill2K');
+      await waitFor(() => list().length === n0 + i + 1, { timeout: 15000, label: `still ${i + 1} as its own file` });
+      await waitFor(async () => /^Saved exports/.test(await status()), { label: 'saved status' });
+    }
+    await api(() => { const f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/export-file') ? (window.fetch = f, Promise.reject(new Error('disk'))) : f(u, o); });
+    await page.click('#btnExpStill2K');
+    await waitFor(async () => /could not save/.test(await status()), { timeout: 15000, label: 'failure message' });
+    return list().slice(-3).join(', ');
   });
 
   await rep.step('Export: in-browser WebM (0.5s window)', async () => {

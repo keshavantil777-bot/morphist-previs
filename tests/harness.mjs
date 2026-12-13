@@ -30,7 +30,11 @@ export async function startServer(port) {
   child.stderr.on('data', d => { log += d; });
   for (let i = 0; i < 80; i++) {
     await sleep(100);
-    try { const r = await fetch(`http://127.0.0.1:${port}/api/health`); if (r.ok) break; } catch { /* booting */ }
+    let health = null;
+    try { const r = await fetch(`http://127.0.0.1:${port}/api/health`); if (r.ok) health = await r.json(); } catch { /* booting */ }
+    // another run on the same port would answer too, and tests would silently mix data dirs
+    if (health && path.resolve(health.dataDir) !== path.resolve(dataDir)) { child.kill(); throw new Error(`port ${port} is used by another studio server — set TEST_PORT`); }
+    if (health) break;
     if (i === 79) throw new Error(`test server failed to start:\n${log}`);
   }
   return {

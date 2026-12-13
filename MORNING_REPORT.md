@@ -5,7 +5,7 @@
 > missed the defects listed under "Cycle 5" below. Work also stopped at 04:55 instead of running to 10:00.
 
 ## TL;DR
-- **All tests pass:** `npm test` → test_studio **38/38**, test_mcp **33/33** (real stdio MCP client, real
+- **All tests pass:** `npm test` → test_studio **41/41**, test_mcp **33/33** (real stdio MCP client, real
   headless Chrome, zero console errors).
 - **Live two-way MCP is built.** 24 `studio_*` tools. Claude's edits land in the open browser in ~35 ms
   (median), with an **MCP LIVE** badge, a toast and an activity log. Browser edits flow back to Claude.
@@ -71,12 +71,23 @@ Per-cycle details, bugs and evidence are in `OVERNIGHT_LOG.md`.
    test_studio passed 8 runs in a row.
 6. "Auto-saved" status text was clipped in the top bar.
 
+## Cycle 8 — both remaining issues closed, export safety
+1. **Blurred foreground over a sharp subject** now has a soft edge (two-layer DOF: the foreground spreads over
+   whatever is behind it). Pixel test added; it fails on the old shader.
+2. **In-app MP4 button past 5 minutes:** tested in Chrome with a 150 s take. It ran 15 min and saved all 3600 frames.
+   It now shows frame progress, ignores double clicks and rejects an empty range.
+3. **Exports overwrote each other:** two stills of different moments had the same filename. Names now include the
+   time, and the server never overwrites an existing export.
+4. "Saved" was shown even when saving to `exports/` failed; that is now reported. WebM got the same click/range guards.
+5. Pills, dots, pillars and cones are smoother (the facing dot was a visible polygon at 4K).
+6. The test harness refuses to attach to another studio server on its port.
+
 ## Cycle 7 — first full-length (45 s) video export
 1. **Cut frames were double exposures.** Motion blur sampled across hard cuts, so the first frame after a cut mixed
    both shots. The shutter interval now stays inside its own shot (pixel test added, fails on the old code).
 2. **MCP renders over ~5 minutes would have failed:** Node's fetch dropped a silent response at 306 s. The server now
    sends a keep-alive; a 45 s 1080p render took 382 s and returned normally (1080 frames, all 6 cuts clean).
-   The in-app MP4 button uses the same endpoint but was not itself tested on a render that long.
+   The in-app MP4 button was tested past that point in cycle 8.
 
 ## Cycle 6 — the two open issues, plus what inspecting the UI turned up
 1. **"Dark fringe" on in-focus pills** was pill colour leaking into the blurred background through anti-aliased edge
