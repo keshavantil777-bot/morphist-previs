@@ -5,6 +5,8 @@
 // `keyframes: [{ t, pos?, rot?, scale?, visible?, opacity?, emission?, easing? }]` are on the STORY clock, so bullet time
 // and slow motion slow them down like everything else. A field left out of a key keeps the value of the key before it.
 import { evaluateClocks } from './clocks.js';
+import { drivenState, isDriven } from './actions.js';
+import { bezier, isBezier, monotoneCurve } from './profiles.js';
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
@@ -12,8 +14,8 @@ export const OBJECT_KINDS = ['pill', 'box', 'pillar', 'cone', 'vehicle', 'cue', 
 export const CUE_SHAPES = ['sphere', 'box', 'strip', 'disc', 'ring', 'burst', 'cone'];
 export const LIGHT_ROLES = ['key', 'rim', 'strip', 'fill'];
 export const RENDER_IN = ['both', 'previz', 'export'];
-export const OBJECT_EASINGS = ['linear', 'ease', 'catmull', 'hold', 'robo_snap', 'slam', 'bounce'];
-export const OBJECT_KEY_FIELDS = ['t', 'pos', 'rot', 'scale', 'visible', 'opacity', 'emission', 'easing'];
+export const OBJECT_EASINGS = ['linear', 'ease', 'catmull', 'hold', 'robo_snap', 'slam', 'bounce', 'ease_in', 'ease_out', 'custom'];
+export const OBJECT_KEY_FIELDS = ['t', 'pos', 'rot', 'scale', 'visible', 'opacity', 'emission', 'easing', 'ease', 'curve'];
 
 // ---------------------------------------------------------------------------
 // Easing curves (u, result in 0..1)
@@ -35,15 +37,20 @@ const bounce = (u) => {
 export const OBJECT_CURVES = {
   linear: (u) => u, ease: smoother, catmull: (u) => u, hold: () => 0, robo_snap: snap,
   slam: (u) => u * u * u,   // keeps accelerating and stops dead on the key: the impact
-  bounce,
+  bounce, ease_in: (u) => u * u, ease_out: (u) => 1 - (1 - u) ** 2,
 };
+/** Easing name, or a custom curve ([x1,y1,x2,y2] handles, or [[t, value], …]), as a function of 0..1. */
+const curveOf = (e, curve) => { const c = Array.isArray(e) ? e : e === 'custom' ? curve : null; return c ? (isBezier(c) ? (u) => bezier(c, u) : monotoneCurve(c)) : OBJECT_CURVES[e] || smoother; };
 
 // ---------------------------------------------------------------------------
 // Key evaluation
 // ---------------------------------------------------------------------------
 const keysOf = (o) => (Array.isArray(o?.keyframes) && o.keyframes.length ? o.keyframes : null);
 export const hasObjectKeys = (o) => Boolean(keysOf(o));
-export const hasChannel = (o, field) => Boolean(keysOf(o)?.some(k => k[field] !== undefined && k[field] !== null));
+/** Only keys placed by hand or by Claude, without actions. */
+export const hasKeyedChannel = (o, field) => Boolean(keysOf(o)?.some(k => k[field] !== undefined && k[field] !== null));
+/** Does this change by keys, or because an action moves the object? */
+export const hasChannel = (o, field) => hasKeyedChannel(o, field) || ((field === 'pos' || field === 'rot') && isDriven(o));
 
 /** Value of a channel at key i, carried forward from earlier keys when the key leaves it out. */
 function carried(keys, i, field, base) {
@@ -58,9 +65,9 @@ function channelAt(keys, i, t, field, base) {
   if (i >= keys.length - 1) return a;
   const b = asVec(carried(keys, i + 1, field, base));
   if (a.every((v, c) => v === b[c])) return a;
-  const k = keys[i], mode = modeOf(k), dt = Math.max(keys[i + 1].t - k.t, 1e-6), u = clamp((t - k.t) / dt, 0, 1);
+  const k = keys[i], mode = k.ease?.[field] || modeOf(k), dt = Math.max(keys[i + 1].t - k.t, 1e-6), u = clamp((t - k.t) / dt, 0, 1);
   if (mode === 'hold') return a;
-  if (mode !== 'catmull') { const e = (OBJECT_CURVES[mode] || smoother)(u); return a.map((v, c) => v + (b[c] - v) * e); }
+  if (mode !== 'catmull') { const e = curveOf(mode, k.curve)(u); return a.map((v, c) => v + (b[c] - v) * e); }
   // Smooth curve through the keys. A neighbour segment that eases, holds or slams stops dead at the shared key, so the
   // curve must arrive there at rest too: otherwise it swings past the key (a shoe would dip into its plinth).
   const flows = (j) => j >= 0 && j < keys.length - 1 && ['catmull', 'linear'].includes(modeOf(keys[j]));
@@ -81,9 +88,13 @@ function keyIndexAt(keys, t) {
 
 /** Position only (metres). Cheap path used by camera tracking and the audit. */
 export function evaluateObjectPos(obj, storyT, duration) {
+  const s = drivenState(obj, storyT);
+  return s ? s.pos : keysPos(obj, storyT, duration);
+}
+function keysPos(obj, storyT, duration) {
   const p0 = obj.posStart || [0, 0, 0];
   const keys = keysOf(obj);
-  if (keys && hasChannel(obj, 'pos')) return [...channelAt(keys, keyIndexAt(keys, storyT), storyT, 'pos', p0)];
+  if (keys && hasKeyedChannel(obj, 'pos')) return [...channelAt(keys, keyIndexAt(keys, storyT), storyT, 'pos', p0)];
   const u = clamp(storyT / Math.max(duration, 0.001), 0, 1);
   const p1 = obj.posEnd || p0;
   return [p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u, p0[2] + (p1[2] - p0[2]) * u];
@@ -93,8 +104,10 @@ export function evaluateObjectPos(obj, storyT, duration) {
  * Full state at story time: { pos [m], rot [deg x, y, z], scale, visible, opacity, emission }.
  * rot is yaw first (y), then pitch (x), then roll (z), turning around the object's middle. Without rot keys: rotY (radians).
  */
-export function evaluateObject(obj, storyT, duration) {
-  const keys = keysOf(obj), pos = evaluateObjectPos(obj, storyT, duration);
+export function evaluateObject(obj, storyT, duration) { return drivenState(obj, storyT) || evaluateKeys(obj, storyT, duration); }
+/** The same from its own keys only, before actions and rules. */
+export function evaluateKeys(obj, storyT, duration) {
+  const keys = keysOf(obj), pos = keysPos(obj, storyT, duration);
   const rest = { pos, rot: [0, (obj.rotY || 0) * 180 / Math.PI, 0], scale: 1, visible: true, opacity: defaultOpacity(obj), emission: 1 };
   if (!keys) return rest;
   const i = keyIndexAt(keys, storyT), before = storyT < keys[0].t - 1e-6;
@@ -102,7 +115,7 @@ export function evaluateObject(obj, storyT, duration) {
   const visible = before ? carried(keys, 0, 'visible', true) : carried(keys, i, 'visible', true);
   return {
     pos,
-    rot: hasChannel(obj, 'rot') ? [...channelAt(keys, i, storyT, 'rot', rest.rot)] : rest.rot,
+    rot: hasKeyedChannel(obj, 'rot') ? [...channelAt(keys, i, storyT, 'rot', rest.rot)] : rest.rot,
     scale: Math.max(0.001, channelAt(keys, i, storyT, 'scale', 1)[0]),
     visible: visible !== false,
     opacity: clamp(channelAt(keys, i, storyT, 'opacity', rest.opacity)[0], 0, 1),
@@ -183,7 +196,7 @@ export function upsertObjectKey(o, key, tol = 1 / 48, from = o) {
  * until a key is changed. Already keyed objects only get the position they were missing.
  */
 export function startObjectKeys(o, duration) {
-  if (hasChannel(o, 'pos')) return o;
+  if (hasKeyedChannel(o, 'pos')) return o;
   const a = [...(o.posStart || [0, 0, 0])], b = [...(o.posEnd || a)];
   if (isLinear(o)) { upsertObjectKey(o, { t: 0, pos: a, easing: 'linear' }, 1e-3); upsertObjectKey(o, { t: duration, pos: b }, 1e-3); }
   else upsertObjectKey(o, { t: 0, pos: a }, 1e-3);
@@ -192,7 +205,7 @@ export function startObjectKeys(o, duration) {
 /** Short label of what an object is doing at story time t: "rest", "hidden", "robo_snap"… */
 export function activityAt(o, storyT) {
   const keys = keysOf(o);
-  if (!keys) return isAnimated(o) ? 'moving' : 'rest';
+  if (!keys || isDriven(o)) return isAnimated(o) ? 'moving' : 'rest';
   const i = keyIndexAt(keys, storyT), f = (n) => JSON.stringify(['pos', 'rot', 'scale', 'opacity', 'emission'].map(c => carried(keys, n, c, null)));
   if (carried(keys, storyT < keys[0].t ? 0 : i, 'visible', true) === false) return 'hidden';
   if (storyT < keys[0].t || i >= keys.length - 1 || f(i) === f(i + 1)) return hasChannel(o, 'pos') || !isLinear(o) ? 'rest' : 'moving';
@@ -202,7 +215,7 @@ const isLinear = (o) => Boolean(o.posEnd && o.posStart && o.posEnd.some((v, i) =
 
 /** True when anything about the object changes during the take. */
 export function isAnimated(o) {
-  if (keysOf(o)) return true;
+  if (keysOf(o) || isDriven(o)) return true;
   return isLinear(o);
 }
 /** Speed in m/s of playback time (slow motion makes it slower). */

@@ -434,6 +434,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/live' && req.method === 'POST') {
       const body = await readJSON(req);
       if (!body.project || typeof body.project !== 'object') return sendJSON(res, 400, { ok: false, error: 'Missing project' });
+      // A caller that worked from an older revision is told, instead of wiping what happened meanwhile
+      if (body.ifRev !== undefined && live.project && Number(body.ifRev) !== live.rev) return sendJSON(res, 409, { ok: false, conflict: true, error: `The project changed meanwhile (it is at rev ${live.rev}, not ${body.ifRev})`, project: live.project, ...liveSummary() });
       let next;
       try { next = repairProject(body.project); } catch (err) { return sendJSON(res, 400, { ok: false, error: err.message }); }
       setLiveProject(next, {

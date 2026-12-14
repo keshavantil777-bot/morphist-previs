@@ -2,6 +2,10 @@
 
 import { RIGS, SENSORS, ASPECTS, CAMERA_MOVES, buildMoveKeyframes, activeCuts } from './presets.js';
 import { evaluateClocks, smootherstep } from './clocks.js';
+import { spansOf, compileMove, channelEase } from './moves.js';
+import { bezier, isBezier, monotoneCurve } from './profiles.js';
+import { setCameraProbe, anchorPoint } from './actions.js';
+import { movesReport, propChecks, shotNotes, suggestFix, overAllowed } from './shot_check.js';
 import { evaluateObject, evaluateObjectPos, objectPoint, hasObjectKeys, hasChannel, isAnimated, objectSpeedAt } from './object_engine.js';
 
 export { evaluateClocks, smootherstep, evaluateObjectPos };
@@ -209,13 +213,13 @@ export function evaluateCameraAt(project, t, includeShake = true) {
     };
   }
 
-  let { pos, aim, lens, roll, aperture, focusDist } = evaluateBase(project, allKfs, seg, tEval);
+  let { pos, aim, lens, roll, aperture, focusDist, focusKeys, ownAim, move } = evaluateBase(project, allKfs, seg, tEval);
 
   // Subject tracking override: the aim follows the tracked object's real position at this moment, keyframed or not
   const aimAt = (id) => { const o = id && (project.objects || []).find(x => x.id === id); return o ? objectPoint(o, clocks.storyT, project.duration, aimFrac(o)) : null; };
   const trackAim = aimAt(trackedIdAt(project, t));
   const reg = rigRegionAt(project, t), bl = reg?.trackBlend || 0, blends = bl > 0 && Object.hasOwn(reg, 'track');
-  if (trackAim || blends) {
+  if ((trackAim || blends) && !ownAim) {   // a gesture that says where to look is not overruled by following
     if (blends) {   // ease into and out of following (also when the window stops following), except at a cut or the ends of the take
       const outer = aimAt(project.trackedSubject) || aim;
       const edge = (d, atShotEdge) => (atShotEdge ? 1 : smootherstep(d / bl));
@@ -263,7 +267,12 @@ export function evaluateCameraAt(project, t, includeShake = true) {
 
   // Auto-focus distance on tracked subject or aim point
   const distToAim = Math.max(0.15, len3(sub3(aim, pos)));
-  const resolvedFocusDist = (project.autoFocus || focusDist == null) ? distToAim : Math.max(0.15, focusDist);
+  let resolvedFocusDist = (project.autoFocus || focusDist == null) ? distToAim : Math.max(0.15, focusDist);
+  if (focusKeys) {   // a key that names what must be sharp beats automatic focus, and focus glides from one to the next
+    const f = norm3(sub3(aim, pos)), of = (k) => { const p = focusPoint(project, k.focusTarget, clocks.storyT); return p ? dot3(sub3(p, pos), f) : (project.autoFocus || k.focusDist == null ? distToAim : k.focusDist); };
+    const a = of(focusKeys.a), b = of(focusKeys.b);
+    resolvedFocusDist = Math.max(0.1, a + (b - a) * smootherstep(focusKeys.u));
+  }
 
   // Exact Cinema Sensor FOV calculations
   const gate = sensorGate(project);
@@ -283,6 +292,7 @@ export function evaluateCameraAt(project, t, includeShake = true) {
     shotIndex: seg.shotIndex,
     rig: rigNow.rigId,
     keyT: tEval,   // camera-clock time, comparable with keyframes[].t
+    ...(move ? { move } : {}),
     clocks,
   };
 }
@@ -292,17 +302,58 @@ const loopEnd = (project) => Math.min(project.duration, evaluateClocks(project, 
 /** Writes into the project what a loop does anyway: the key on the last frame is a copy of the first. In place. */
 export function syncLoopKeys(p) {
   if (!p.loop || activeCuts(p).length || (p.keyframes || []).length < 2) return p;
-  const { snap: _s, ...first } = p.keyframes.sort((a, b) => a.t - b.t)[0], end = loopEnd(p);
+  const { snap: _s, move: _m, through: _t, ease: _e, ...first } = p.keyframes.sort((a, b) => a.t - b.t)[0], end = loopEnd(p);
   p.keyframes = [...p.keyframes.filter(k => k.t < end - 1e-3), { ...structuredClone(first), t: +end.toFixed(3) }];
   return p;
 }
+
+/** Gestures of the whole take: [{ key, end, keys, start (of its shot), compiled }]. */
+export function movesOf(project) {
+  const all = cameraKeys(project), cuts = [0, ...activeCuts(project)], out = [];
+  if (!all.some(k => k.move || k.through)) return out;
+  cuts.forEach((c, i) => {
+    const ks = all.filter(k => k.t >= c - 1e-4 && (i === cuts.length - 1 || k.t < cuts[i + 1] - 1e-4));
+    for (const s of spansOf(ks)) out.push({ shot: i + 1, key: s.keys[0], end: s.keys.at(-1), keys: s.keys, start: c, compiled: compileMove(project, s.keys, c) });
+  });
+  return out;
+}
+/** Puts the times of pass-through keys where the gesture's speed profile really passes them. In place; call it after changing camera keys. */
+export function syncMoveKeys(p) {
+  syncLoopKeys(p);
+  if (!(p.keyframes || []).some(k => k.through)) return p;
+  p.keyframes.sort((a, b) => a.t - b.t);
+  for (const m of movesOf(p)) {
+    if (m.keys.length < 3) continue;
+    const ts = m.compiled.passTimes(), real = m.keys.map(k => p.keyframes.find(x => x === k) || p.keyframes.find(x => x.t === k.t));
+    real.forEach((k, i) => { if (k && i && i < real.length - 1) k.t = +Math.max(real[i - 1].t + 0.001, Math.min(ts[i], m.end.t - 0.001 * (real.length - 1 - i))).toFixed(3); });
+  }
+  // a pass-through key with nothing before or after it has no gesture to shape: it is an ordinary key
+  const cuts = [0, ...activeCuts(p), Infinity];
+  for (let i = 0; i < cuts.length - 1; i++) { const ks = p.keyframes.filter(k => k.t >= cuts[i] - 1e-4 && k.t < cuts[i + 1] - 1e-4); if (ks[0]?.through) delete ks[0].through; if (ks.at(-1)?.through) delete ks.at(-1).through; if (ks.at(-1)?.move) delete ks.at(-1).move; }
+  return p;
+}
+// Props that face the camera need its place. A camera that itself follows such a prop gets the plain keys instead of going round in circles.
+let probing = false;
+setCameraProbe((project, storyT) => {
+  if (probing) return null;
+  probing = true;
+  try {
+    let t = storyT;
+    if ((project.timeWarps || []).some(w => !w.object)) { let a = 0, b = project.duration; for (let i = 0; i < 24; i++) { t = (a + b) / 2; if (evaluateClocks(project, t).storyT < storyT) a = t; else b = t; } }
+    return evaluateCameraAt(project, t, false).pos;
+  } finally { probing = false; }
+});
+/** World point of "objectId" or "objectId.part" at a story time, or null. */
+export const focusPoint = (project, ref, storyT) => (ref ? anchorPoint(project, ref, storyT) : null);
 
 /** Camera keys in order. In a loop the last frame IS the first frame: whatever is keyed at the end, it takes key 1's values. */
 function cameraKeys(project) {
   const ks = [...(project.keyframes || [])].sort((a, b) => a.t - b.t);
   if (!project.loop || ks.length < 2 || activeCuts(project).length) return ks;   // with hard cuts the seam is one more cut
   const end = loopEnd(project), inner = ks.filter(k => k.t < end - 1e-3);
-  return inner.length ? [...inner, { ...inner[0], t: end }] : ks;
+  if (!inner.length) return ks;
+  const { move: _m, through: _t, snap: _s, ease: _e, ...first } = inner[0];
+  return [...inner, { ...first, t: end }];
 }
 
 // ============================================================================
@@ -375,21 +426,34 @@ function shotKeys(project, allKfs, seg) {
 }
 
 function evaluateBase(project, allKfs, seg, tEval) {
-  const segKfs = shotKeys(project, allKfs, seg);
+  let segKfs = shotKeys(project, allKfs, seg), sides = null;
+  if (segKfs.some(k => k.move || k.through)) {
+    const spans = spansOf(segKfs), on = spans.find(s => tEval >= s.keys[0].t && tEval < s.keys.at(-1).t);
+    if (on) {
+      const s = compileMove(project, on.keys, seg.start).at(tEval), k0 = on.keys[0];
+      const i = on.keys.findIndex((k, n) => n && tEval < k.t) - 1, a = on.keys[Math.max(0, i)], b = on.keys[Math.max(0, i) + 1], fk = a.focusTarget || b.focusTarget;
+      return { ...s, ownAim: Boolean(k0.move?.aimMode || k0.move?.target), move: { t: k0.t, progress: s.progress }, focusKeys: fk ? { a, b, u: clamp((tEval - a.t) / Math.max(1e-6, b.t - a.t), 0, 1) } : null };
+    }
+    // ordinary keys before, between and after gestures: the curve comes to rest where a gesture begins or ends
+    const before = spans.filter(s => s.keys.at(-1).t <= tEval).pop(), after = spans.find(s => s.keys[0].t > tEval);
+    segKfs = segKfs.slice(before ? before.b : 0, after ? after.a + 1 : undefined);
+    sides = { start: before ? 'stop' : null, end: after ? 'stop' : null };
+  }
   // Loop without cuts: the curve runs on through the seam, so the speed matches as well as the position
-  let wrap = null;
-  if (project.loop && segKfs.length >= 3 && seg.start <= 0 && seg.last) {
+  let wrap = sides;
+  if (project.loop && !sides && segKfs.length >= 3 && seg.start <= 0 && seg.last) {
     const n = segKfs.length, T = segKfs[n - 1].t - segKfs[0].t, flows = (k) => ['catmull', 'linear'].includes(k.easing || 'catmull');
     wrap = { start: flows(segKfs[n - 2]) ? { key: segKfs[n - 2], t: segKfs[n - 2].t - T } : 'stop', end: flows(segKfs[0]) ? { key: segKfs[1], t: segKfs[1].t + T } : 'stop' };
   }
 
-  let pos, aim, lens, roll, aperture, focusDist;
+  let pos, aim, lens, roll, aperture, focusDist, focusKeys = null;
+  const still = (k) => { if (k.focusTarget) focusKeys = { a: k, b: k, u: 0 }; };
   if (segKfs.length === 1 || tEval <= segKfs[0].t) {
-    const k = segKfs[0];
+    const k = segKfs[0]; still(k);
     pos = [...k.pos]; aim = [...k.aim]; lens = k.lens; roll = k.roll || 0;
     aperture = k.aperture ?? 2.8; focusDist = k.focusDist ?? null;
   } else if (tEval >= segKfs[segKfs.length - 1].t) {
-    const k = segKfs[segKfs.length - 1];
+    const k = segKfs[segKfs.length - 1]; still(k);
     pos = [...k.pos]; aim = [...k.aim]; lens = k.lens; roll = k.roll || 0;
     aperture = k.aperture ?? 2.8; focusDist = k.focusDist ?? null;
   } else {
@@ -401,32 +465,49 @@ function evaluateBase(project, allKfs, seg, tEval) {
     const mode = k1.easing || 'catmull';
     const rawU = clamp((tEval - k1.t) / Math.max(k2.t - k1.t, 1e-6), 0, 1);
 
+    if (k1.focusTarget || k2.focusTarget) focusKeys = { a: k1, b: k2, u: mode === 'hold' ? 0 : rawU };
+    const zoom = (u) => Math.exp(Math.log(k1.lens) + (Math.log(k2.lens) - Math.log(k1.lens)) * u);   // even steps in picture size, like a real zoom
+
     if (mode === 'hold') {
       pos = [...k1.pos]; aim = [...k1.aim]; lens = k1.lens; roll = k1.roll || 0;
       aperture = k1.aperture ?? 2.8; focusDist = k1.focusDist ?? null;
     } else if (mode === 'catmull' && segKfs.length >= 3) {
       pos = catmullHermite(segKfs, idx, tEval, k => k.pos, 3, wrap);
       aim = catmullHermite(segKfs, idx, tEval, k => k.aim, 3, wrap);
-      lens = Math.max(8, catmullHermite(segKfs, idx, tEval, k => [k.lens], 1, wrap)[0]);
+      lens = Math.max(8, Math.exp(catmullHermite(segKfs, idx, tEval, k => [Math.log(k.lens)], 1, wrap)[0]));
       roll = catmullHermite(segKfs, idx, tEval, k => [k.roll || 0], 1, wrap)[0];
       aperture = clamp(catmullHermite(segKfs, idx, tEval, k => [k.aperture ?? 2.8], 1, wrap)[0], 1.2, 22);
       const fd1 = k1.focusDist ?? len3(sub3(k1.aim, k1.pos));
       const fd2 = k2.focusDist ?? len3(sub3(k2.aim, k2.pos));
       focusDist = (k1.focusDist != null || k2.focusDist != null) ? fd1 + (fd2 - fd1) * rawU : null;
     } else {
-      const u = mode === 'linear' ? rawU : (mode === 'robo_snap' ? (k1.snap ? plannedSnap(rawU, k2.t - k1.t, len3(sub3(k2.pos, k1.pos)), k1.snap) : roboSnap(rawU)) : smootherstep(rawU));
+      const u = mode === 'linear' ? rawU : (mode === 'robo_snap' ? (k1.snap ? plannedSnap(rawU, k2.t - k1.t, len3(sub3(k2.pos, k1.pos)), k1.snap) : roboSnap(rawU)) : keyCurve(mode, rawU, k1.curve));
       pos = [0, 1, 2].map(c => k1.pos[c] + (k2.pos[c] - k1.pos[c]) * u);
       aim = [0, 1, 2].map(c => k1.aim[c] + (k2.aim[c] - k1.aim[c]) * u);
-      lens = k1.lens + (k2.lens - k1.lens) * u;
+      lens = zoom(u);
       roll = (k1.roll || 0) + ((k2.roll || 0) - (k1.roll || 0)) * u;
       aperture = (k1.aperture ?? 2.8) + ((k2.aperture ?? 2.8) - (k1.aperture ?? 2.8)) * u;
       const fd1 = k1.focusDist ?? len3(sub3(k1.aim, k1.pos));
       const fd2 = k2.focusDist ?? len3(sub3(k2.aim, k2.pos));
       focusDist = (k1.focusDist != null || k2.focusDist != null) ? fd1 + (fd2 - fd1) * u : null;
     }
+    if (k1.ease && mode !== 'hold') {   // channels with their own easing
+      const e = k1.ease, mix = (a, b, c) => a + (b - a) * channelEase(c, rawU);
+      if (e.pos) pos = [0, 1, 2].map(c => mix(k1.pos[c], k2.pos[c], e.pos));
+      if (e.aim) aim = [0, 1, 2].map(c => mix(k1.aim[c], k2.aim[c], e.aim));
+      if (e.lens) lens = zoom(channelEase(e.lens, rawU));
+      if (e.roll) roll = mix(k1.roll || 0, k2.roll || 0, e.roll);
+    }
   }
 
-  return { pos, aim, lens, roll, aperture, focusDist };
+  return { pos, aim, lens, roll, aperture, focusDist, focusKeys };
+}
+/** Easings with one number in, one out (catmull, hold and robo_snap have their own code). */
+function keyCurve(mode, u, curve) {
+  if (mode === 'ease_in') return u * u;
+  if (mode === 'ease_out') return 1 - (1 - u) ** 2;
+  if (mode === 'custom' && curve) return isBezier(curve) ? bezier(curve, u) : monotoneCurve(curve)(u);
+  return smootherstep(u);
 }
 
 // ---------------------------------------------------------------------------
@@ -508,7 +589,7 @@ export function runPhysicsAudit(project) {
                (project.objects || []).find(o => o.kind === 'pill') || (project.objects || []).find(isHero);
 
   let maxRot = 0, maxSpeed = 0, minDist = Infinity, minDistT = null;
-  const details = [];
+  const details = [], allowed = [], track = [], through = [];
   const add = (type, message, d = {}) => details.push({ type, message, ...d });
   const rigViolations = new Map(); // rigName -> {rot, spd, dist, spin} with the time of each peak
   const fresh = (rr) => ({ rig: limitsFor(project, rr), rot: 0, spd: 0, spin: 0, dist: Infinity });
@@ -521,15 +602,27 @@ export function runPhysicsAudit(project) {
     else if (shotDur < 2.0 && cuts.length > 2) add('shot_length', `Shot ${s + 1} is ${shotDur.toFixed(1)}s (<2.0s Seedance/HappyWan sweet spot)`, { shot: s + 1, t: +t0.toFixed(3), value: +shotDur.toFixed(2), limit: 2, unit: 's' });
 
     const step = 1 / 12;
-    const peak = peakMotion(project, t0, t1, (t, spd, rot, spin, keyT) => {
+    const pass = new Map(); let was = null, count = 0;
+    const peak = peakMotion(project, t0, t1, (t, spd, rot, spin, keyT, st) => {
+      track.push({ t, spd, rot, spin, keyT }); count++;
+      for (const o of project.objects || []) {   // 96 looks a second, so even a whip through somebody is seen
+        const mid = was && was.map((v, i) => (v + st.pos[i]) / 2), room = o.kind === 'pill' && o.size?.[1] > 0.9 ? -0.1 : 0.04;   // a camera has a body: 10 cm from a person is through them
+        const n = (pointInsideObject(o, st.clocks.storyT, dur, st.pos, room) ? 1 : 0) + (mid && pointInsideObject(o, st.clocks.storyT, dur, mid, room) ? 1 : 0);
+        if (n) { const e = pass.get(o) || { n: 0, t, keyT }; e.n += n; pass.set(o, e); }
+      }
+      was = st.pos;
       const rr = rigAt(project, t).rigDef;
       const v = rigViolations.get(rr.name) || fresh(rr);
       const at = { t: t - 1 / 96, keyT, shot: [t0, t1] };   // a sample measures the step that ends at t
-      if (rot > v.rot) { v.rot = rot; v.rotAt = at; }
-      if (spd > v.spd) { v.spd = spd; v.spdAt = at; }
-      if (spin > v.spin) { v.spin = spin; v.spinAt = at; }
+      const free = overAllowed(project, keyT);   // allowed on purpose (AI-only shot): a note, not a problem
+      const over = v.rig; if (free && (rot > over.maxDegPerS || spd > over.maxSpeed || spin > over.maxDegPerS)) { const n = allowed.find(x => x.rig === over.name && x.s === s) || (allowed.push({ rig: over.name, s, t, rot: 0, spd: 0 }), allowed.at(-1)); n.rot = Math.max(n.rot, rot, spin); n.spd = Math.max(n.spd, spd); }
+      if (rot > v.rot && !free) { v.rot = rot; v.rotAt = at; }
+      if (spd > v.spd && !free) { v.spd = spd; v.spdAt = at; }
+      if (spin > v.spin && !free) { v.spin = spin; v.spinAt = at; }
       rigViolations.set(rr.name, v);
     });
+    // Flying through a person or a thing. A camera that sits inside somebody for (nearly) the whole shot is a point-of-view shot.
+    for (const [o, e] of pass) if (e.n / (2 * count) < 0.8) through.push({ o, shot: s + 1, t: e.t, keyT: e.keyT, seconds: e.n / 96, range: [t0, t1] });
     const shotMaxRot = peak.rot, shotMaxSpeed = peak.spd;
     maxRot = Math.max(maxRot, peak.rot); maxSpeed = Math.max(maxSpeed, peak.spd);
     let samples = 0;
@@ -593,6 +686,12 @@ export function runPhysicsAudit(project) {
       rig: rigAt(project, t0 + 0.01).rigId, maxRot: +shotMaxRot.toFixed(1), maxSpeed: +shotMaxSpeed.toFixed(2) });
   }
 
+  for (const h of through) {
+    const name = h.o.name || h.o.id; if (details.some(d => d.type === 'camera_inside' && d.object === name && d.shot === h.shot)) continue;
+    const seg = keySegmentAt(project, h.keyT, h.range), d = { shot: h.shot, t: +h.t.toFixed(2), segment: seg, object: name, objectId: h.o.id, value: +h.seconds.toFixed(2), limit: 0, unit: 's' };
+    add('path_through', `Shot ${h.shot}: the camera flies through "${name}"${whenText(d)}`, d);
+  }
+
   for (const [, v] of rigViolations) {
     const report = (type, at, value, limit, unit, text) => { const d = { t: +at.t.toFixed(2), segment: keySegmentAt(project, at.keyT, at.shot), value: +value.toFixed(unit === 'deg/s' ? 0 : 2), limit, unit, rig: v.rig.name }; add(type, text + whenText(d), d); };
     if (v.rot > v.rig.maxDegPerS) report('rotation', v.rotAt, v.rot, v.rig.maxDegPerS, 'deg/s', `Rotation ${v.rot.toFixed(0)}°/s exceeds ${v.rig.name} limit (${v.rig.maxDegPerS}°/s)`);
@@ -610,6 +709,11 @@ export function runPhysicsAudit(project) {
     if (words / win > 3.0) add('dialogue', `Dialogue at ${n.t0.toFixed(1)}s: ${words} words in ${win.toFixed(1)}s (${(words / win).toFixed(1)} w/s > 2.5 natural pace)`, { t: n.t0, value: +(words / win).toFixed(1), limit: 3, unit: 'words/s' });
   }
 
+  const props = propChecks(project);
+  for (const { type, message, ...d } of props.details) add(type, message, d);
+  const moves = movesReport(project, track), notes = shotNotes(project);
+  for (const n of allowed) notes.push({ type: 'over_limit_allowed', t: +n.t.toFixed(2), text: `Over the ${n.rig} limit on purpose (up to ${n.spd.toFixed(1)}m/s, ${n.rot.toFixed(0)}°/s): fine for an AI shot, not for a real rig` });
+
   const loop = project.loop ? loopSeam(project) : null;
   if (loop && !loop.clean) add('loop_seam', `Loop seam: ${loop.problems.join('; ')}`, { t: +dur.toFixed(3), value: loop.problems.length, limit: 0, unit: 'mismatches' });
 
@@ -620,6 +724,7 @@ export function runPhysicsAudit(project) {
     return { id: o.id, maxSpeed: +best.toFixed(2), t: +at.toFixed(2) };
   });
   const issues = details.map(d => d.message);
+  for (const d of details) { const fix = suggestFix(project, d, moves); if (fix) d.fix = fix; }
 
   return {
     pass: issues.length === 0,
@@ -631,6 +736,7 @@ export function runPhysicsAudit(project) {
     issues,
     details,
     objects: movers,
+    ...(moves.length ? { moves } : {}), ...(props.held.length ? { held: props.held } : {}), ...(notes.length ? { notes } : {}),
     ...(loop ? { loop } : {}),
   };
 }
@@ -704,7 +810,7 @@ export function peakMotion(project, t0, t1, each = null) {
       const r = Math.atan2(len3(c), dot3(fwd, prevFwd)) * (180 / Math.PI) / step;   // acos is too coarse for tiny angles
       const sp = Math.abs(fwd[1]) > STEEP ? imageSpinAt(project, t, step) : 0;
       spd = Math.max(spd, s); rot = Math.max(rot, r); spin = Math.max(spin, sp);
-      each?.(t, s, r, sp, st.keyT);
+      each?.(t, s, r, sp, st.keyT, st);
     }
     prevPos = st.pos; prevFwd = fwd;
   }

@@ -1,5 +1,8 @@
 // FrameZero Studio — Cinema Sensors, Rigs, Basic Palette, 13 Camera Moves & Starter Scenes
 import { OBJECT_KINDS, CUE_SHAPES, LIGHT_ROLES, RENDER_IN, OBJECT_EASINGS } from './object_engine.js';
+import { MOVE_TYPES, AIM_MODES } from './moves.js';
+import { PROFILE_TYPES, validCurve } from './profiles.js';
+import { ACTION_KINDS } from './actions.js';
 
 export const SENSORS = {
   full_frame:    { name: 'Full Frame (36×24mm)',  width: 36.0,  height: 24.0,  squeeze: 1.0 },
@@ -550,6 +553,29 @@ export function repairProject(p) {
     if (!isObj(k.snap)) delete k.snap;
     else for (const f of Object.keys(k.snap)) if (!['peakSpeed', 'brakeTime', 'settleOvershoot'].includes(f) || !(k.snap[f] >= 0)) delete k.snap[f];
   }
+  // gestures, pass-through keys, separate focus and easing per channel: anything unusable is dropped, sound data stays as it is
+  for (const k of p.keyframes || []) if (isObj(k)) {
+    if (k.move !== undefined) {
+      if (!isObj(k.move) || !MOVE_TYPES.includes(k.move.type)) delete k.move;
+      else {
+        const m = k.move, okRef = (r) => typeof r === 'string' || (Array.isArray(r) && r.length === 3 && r.every(Number.isFinite));
+        if (!isObj(m.profile) || !PROFILE_TYPES.includes(m.profile.type)) m.profile = { type: 'smooth' };
+        if (m.profile.curve !== undefined && !validCurve(m.profile.curve)) { delete m.profile.curve; if (m.profile.type === 'custom') m.profile.type = 'smooth'; }
+        for (const f of ['accel', 'brake', 'overshoot', 'settle', 'maxDegPerS', 'maxSpeed']) if (m.profile[f] !== undefined && !(m.profile[f] >= 0)) delete m.profile[f];
+        for (const f of ['pivot', 'target']) if (m[f] !== undefined && !okRef(m[f])) delete m[f];
+        if (m.aimMode !== undefined && !AIM_MODES.includes(m.aimMode)) delete m.aimMode;
+        if (m.sweep !== undefined && !Number.isFinite(m.sweep)) delete m.sweep;
+      }
+    }
+    if (k.through !== undefined && typeof k.through !== 'boolean') delete k.through;
+    if (k.ease !== undefined && !isObj(k.ease)) delete k.ease;
+    if (k.curve !== undefined && !validCurve(k.curve)) delete k.curve;
+    if (k.focusTarget !== undefined && typeof k.focusTarget !== 'string') delete k.focusTarget;
+  }
+  for (const f of ['actions', 'stills', 'poses', 'checkpoints']) if (p[f] !== undefined && !Array.isArray(p[f])) delete p[f];
+  if (p.actions && !p.actions.every(a => isObj(a) && ACTION_KINDS.includes(a.action) && typeof a.object === 'string' && Number.isFinite(a.t0))) p.actions = p.actions.filter(a => isObj(a) && ACTION_KINDS.includes(a.action) && typeof a.object === 'string' && Number.isFinite(a.t0));
+  if (p.stills && !p.stills.every(s => isObj(s) && typeof s.name === 'string')) p.stills = p.stills.filter(s => isObj(s) && typeof s.name === 'string');
+  if (p.poses && !p.poses.every(s => isObj(s) && typeof s.name === 'string' && Array.isArray(s.pos) && Array.isArray(s.aim))) p.poses = p.poses.filter(s => isObj(s) && typeof s.name === 'string' && Array.isArray(s.pos) && Array.isArray(s.aim));
   if (p.loop !== undefined && typeof p.loop !== 'boolean') p.loop = Boolean(p.loop);
   if (p.rigLimits !== undefined) {
     if (!isObj(p.rigLimits)) delete p.rigLimits;

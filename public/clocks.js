@@ -3,6 +3,8 @@
 //   camera   : what camera keys run on   (playback time slowed or sped up by camScale)
 //   story    : what objects run on        (playback time slowed or sped up by storyScale)
 // Without time warps all three are the same.
+import { linkProject } from './actions.js';
+
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 export const smootherstep = (x) => {
   const u = clamp(x, 0, 1);
@@ -13,16 +15,19 @@ export const smootherstep = (x) => {
 // 3-Clock Time Warp Engine (Playback -> Story Clock & Camera Clock)
 // ============================================================================
 const CLOCK_STEP = 1 / 96;
-let clockCache = { key: '', scaleAt: null, story: [0], cam: [0] };   // running integrals on a fixed grid, extended on demand
+const clockCaches = new Map();   // running integrals on a fixed grid, extended on demand
 
 export function evaluateClocks(project, t) {
-  const warps = project.timeWarps || [];
+  if (project.objects) linkProject(project);
+  let warps = project.timeWarps || [];
+  if (warps.length && warps.some(w => w.object)) warps = warps.filter(w => !w.object);   // a warp for one object leaves everybody else alone
   if (!warps.length || t <= 0) return { playbackT: Math.max(0, t), storyT: Math.max(0, t), camT: Math.max(0, t), storyScale: 1, camScale: 1 };
 
   let key = '';
   for (const w of warps) key += `${w.t0},${w.t1},${w.blend},${w.storyScale},${w.camScale};`;
-  if (key !== clockCache.key) clockCache = { key, scaleAt: makeScaleAt(warps.map(w => ({ ...w }))), story: [0], cam: [0] };
-  const { scaleAt, story, cam } = clockCache;
+  let c = clockCaches.get(key);
+  if (!c) { if (clockCaches.size > 12) clockCaches.delete(clockCaches.keys().next().value); clockCaches.set(key, c = { scaleAt: makeScaleAt(warps.map(w => ({ ...w }))), story: [0], cam: [0] }); }
+  const { scaleAt, story, cam } = c;
   const i = Math.floor(t / CLOCK_STEP), area = (a, b, k) => 0.5 * (scaleAt(a, k) + scaleAt(b, k)) * (b - a);
   for (let n = story.length; n <= i; n++) {
     story.push(story[n - 1] + area((n - 1) * CLOCK_STEP, n * CLOCK_STEP, 'storyScale'));

@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene, safeName, repairProject, captureMoveFrom, applySavedMoveTo, activeCuts, setDuration } from './presets.js';
-import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, syncLoopKeys, limitsFor, cameraUpAt, smootherstep, momentStatus, rigRegionAt, rigAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
+import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, syncMoveKeys, limitsFor, cameraUpAt, smootherstep, momentStatus, rigRegionAt, rigAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
 import { renderStateAt, hasObjectKeys, hasChannel, evaluateObject, isAnimated, objectSpeedAt, activityAt, upsertObjectKey, startObjectKeys, starterSize } from './object_engine.js';
 import { fitToRig } from './fit_rig.js';
 import { buildBody, cueMaterial, poseObject, modelsReady } from './object_mesh.js';
@@ -988,7 +988,7 @@ function upsertCameraAtPlayhead(patch = {}, forceNewKey = false) {
   } else if (project.keyframes[selectedKfIndex]) {
     Object.assign(project.keyframes[selectedKfIndex], patch);
   }
-  syncLoopKeys(project);
+  syncMoveKeys(project);
   renderTimeline();
   refreshAudit();
 }
@@ -1035,7 +1035,7 @@ const timeline = new Timeline(document.getElementById('tlCanvas'), {
   shotBounds: (t) => shotBounds(t),
   live: (label) => { noteAction(label); bumpVersion(); },
   selectedObject: () => selectedObjId,
-  commit: (label) => { syncLoopKeys(project); noteAction(label); bumpVersion(); refreshAudit(); syncOpticsUI(); scheduleSync(true); },
+  commit: (label) => { syncMoveKeys(project); noteAction(label); bumpVersion(); refreshAudit(); syncOpticsUI(); scheduleSync(true); },
   addKey: () => { noteAction('Added camera key'); upsertCameraAtPlayhead({}, true); },
   addCut: () => addHardCutAtPlayhead(),
   play: () => { if (!isPlaying) togglePlay(); },
@@ -1409,7 +1409,7 @@ function refreshAudit() {
 /** "Fix the speed for me" in the camera check. Returns what is left to say, in plain words. */
 function fitRig() {
   const r = fitToRig(project);
-  syncLoopKeys(project);
+  syncMoveKeys(project);
   noteAction('Made the camera move possible'); bumpVersion(); renderTimeline(); syncOpticsUI(); refreshAudit();
   if (!r.changes.length) return 'Nothing had to change.';
   return r.fits ? `Done. The camera now tops out at ${r.after.maxSpeed} m per second and ${r.after.maxRot}° per second.`
@@ -1746,7 +1746,7 @@ function initStaticUI() {
   });
   el('chkLoop').addEventListener('change', (e) => {
     if (e.target.checked) project.loop = true; else delete project.loop;
-    syncLoopKeys(project); noteAction(e.target.checked ? 'Endless loop on' : 'Endless loop off'); renderTimeline(); refreshAudit();
+    syncMoveKeys(project); noteAction(e.target.checked ? 'Endless loop on' : 'Endless loop off'); renderTimeline(); refreshAudit();
     if (e.target.checked && activeCuts(project).length) toast('This video has several shots. The loop then jumps from the last shot to the first, like a cut', '');
   });
   el('chkTabletop').addEventListener('change', (e) => {
@@ -1894,7 +1894,7 @@ function initStaticUI() {
   document.getElementById('selDuration').addEventListener('change', (e) => {
     noteAction(`Timeline duration ${e.target.value}s`);
     setDuration(project, +e.target.value);
-    syncLoopKeys(project);
+    syncMoveKeys(project);
     timeline.fit();
     currentT = clamp(currentT, 0, project.duration);
     document.getElementById('expEnd').value = String(project.duration);

@@ -21,6 +21,7 @@ import { z } from 'zod';
 import * as ops from './lib/studio_ops.mjs';
 import { CLOCKS, rangeShape, vec3, objectsShape, objectKeysShape, cameraKeyShape, keyframesShape, opticsShape, rigShape, warpsShape, noteShape, markerShape, sceneShape } from './lib/mcp_shapes.mjs';
 import { requestAppWindow, codeStamp } from './lib/app_window.mjs';
+import { diffProjects, overwritten, shortList } from './lib/project_diff.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.FRAMEZERO_PORT || process.env.PORT || 5811);
@@ -102,15 +103,24 @@ async function showStudio(force = false) {
   return { open };
 }
 
-async function pushLive(project, label) {
-  const { data } = await api('/api/live', { method: 'POST', body: { project, source: 'mcp', label, clientId: 'mcp' } });
+/** What Claude last saw (or wrote): { rev, project }. Anything newer in the studio is the user's work. */
+let seen = null;
+const saw = (rev, project) => { seen = { rev, project: structuredClone(project) }; };
+
+async function pushLive(project, label, ifRev) {
+  const { data } = await api('/api/live', { method: 'POST', body: { project, source: 'mcp', label, clientId: 'mcp', ...(ifRev !== undefined ? { ifRev } : {}) } });
+  if (data.conflict) return data;
   if (!data.ok) throw new Error(data.error || 'Live sync failed');
+  saw(data.rev, project);
   if (!data.clients) showStudio().catch(err => log('open window:', err.message));   // not awaited: edits never wait for a window
   return data;
 }
 
 /** A project name no saved file uses yet (so nothing is ever overwritten). */
 async function freeName(name) { return (await api(`/api/free-name?name=${encodeURIComponent(name)}`)).data.name; }
+
+/** After undo / redo: what is in the studio now is what Claude asked for. */
+async function look() { const { project, summary } = await getLive(); if (summary.rev) saw(summary.rev, project); }
 
 async function getProfile() {
   await ensureServer();
@@ -130,10 +140,20 @@ const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: 
 
 function tool(server, name, description, shape, handler) {
   // strict: a misspelt or unknown field is an error that names the field, never silently dropped
-  server.registerTool(name, { description, inputSchema: z.object(shape).strict() }, async (args, extra) => {
-    try { return ok(await handler(args || {}, extra)); } catch (e) { log(name, 'failed:', e.message); return fail(e); }
+  const writes = WRITERS.has(name);
+  server.registerTool(name, { description, inputSchema: z.object(writes ? { ...shape, ...writeShape } : shape).strict() }, (args, extra) => {
+    const run = async () => {
+      const { dryRun, ifRev, ...rest } = args || {};
+      write = writes ? { dryRun, ifRev } : {};
+      try { return ok(await handler(writes ? rest : args || {}, extra)); } catch (e) { log(name, 'failed:', e.message); return fail(e); } finally { if (writes) write = {}; }
+    };
+    if (!writes) return run();
+    const r = turn.then(run, run); turn = r.catch(() => {}); return r;   // one write at a time: each starts from the result of the one before
   });
 }
+let turn = Promise.resolve();
+const WRITERS = new Set(['studio_set_objects', 'studio_set_object_keys', 'studio_import_model', 'studio_set_camera', 'studio_set_keyframes', 'studio_set_cuts', 'studio_set_optics', 'studio_apply_move',
+  'studio_camfix', 'studio_set_rig_and_shake', 'studio_set_time_warp', 'studio_set_notes', 'studio_set_markers', 'studio_apply_scene', 'studio_fit_to_rig']);
 
 /**
  * Progress notifications while fn(renderId) runs. Many MCP clients give up on a call after 60 s unless progress arrives,
@@ -170,16 +190,43 @@ async function withRenderProgress(extra, fn) {
   try { return await fn(renderId); } finally { clearInterval(beat); ctl.abort(); }
 }
 
-/** Standard mutate → push → compact report. */
+/** Every writing tool also takes these. */
+const writeShape = {
+  dryRun: z.boolean().optional().describe('true = only show what would happen (picture, framing, check); nothing is changed'),
+  ifRev: z.number().int().optional().describe('The rev you worked from. If the studio is at another rev the write is refused and you get the differences'),
+};
+let write = {};   // dryRun / ifRev of the call that is running (calls run one after another, see tool())
+
+/**
+ * Standard mutate → push → compact report. Edits go on top of the LIVE project, so the user's work in the window survives. A
+ * write that would change or remove something the user touched since Claude last looked is refused, with a list of those things.
+ */
 async function mutate(label, fn) {
-  const { project } = await getLive();
-  const result = await fn(project);
-  const next = result.project;
-  const live = await pushLive(next, typeof label === 'function' ? label(result) : label);
-  const audit = ops.runPhysicsAudit(next);
-  const { project: _drop, ...rest } = result;
-  return { ok: true, label: typeof label === 'function' ? label(result) : label, rev: live.rev, liveClients: live.clients,
-    ...rest, audit: { pass: audit.pass, issues: audit.issues, ...(audit.details.length ? { details: audit.details.map(({ message: _m, ...d }) => d) } : {}) } };
+  const { dryRun, ifRev } = write;
+  for (let attempt = 0; ; attempt++) {
+    const { project, summary } = await getLive();
+    if (ifRev !== undefined && summary.rev !== undefined && ifRev !== summary.rev) {
+      const d = seen && seen.rev === ifRev ? diffProjects(seen.project, project) : null;
+      throw new Error(`Nothing was changed: the studio is at rev ${summary.rev}, you sent ifRev ${ifRev}.${d ? ` Changed since then: ${shortList([...d.added.map(x => `new ${x}`), ...d.changed, ...d.removed.map(x => `removed ${x}`)]).join('; ') || 'nothing visible'}.` : ''} Call studio_get_state, then repeat with ifRev ${summary.rev}.`);
+    }
+    const result = await fn(project), next = result.project;
+    const base = seen && seen.rev !== summary.rev ? seen.project : null, u = base ? overwritten(base, project, next) : null;
+    if (u?.lost.length && !dryRun && ifRev === undefined) {
+      throw new Error(`Nothing was changed, because the user edited the project in the studio since you last read it (rev ${seen.rev} → ${summary.rev}) and this write would overwrite: ${shortList(u.lost).join('; ')}. Call studio_get_state (include: ["keyframes","objects"]) and work from that, or repeat with ifRev ${summary.rev} if the user wants these replaced.`);
+    }
+    const { project: _drop, ...rest } = result, text = typeof label === 'function' ? label(result) : label, gone = diffProjects(project, next).removed;
+    const mine = u ? shortList([...u.changes.added.map(x => `new ${x}`), ...u.changes.changed, ...u.changes.removed.map(x => `removed ${x}`)]) : [];
+    const audit = ops.runPhysicsAudit(next);
+    const report = { ...rest, ...(gone.length && !rest.removed?.length ? { removed: shortList(gone, 20) } : {}), ...(mine.length ? { userEditedMeanwhile: mine } : {}),
+      audit: { pass: audit.pass, issues: audit.issues, ...(audit.details.length ? { details: audit.details.map(({ message: _m, ...d }) => d) } : {}) } };
+    if (dryRun) {
+      let img; try { img = await picture({ project: next, mode: 'sheet', times: [0, 0.2, 0.4, 0.6, 0.8, 1].map(f => f * next.duration) }); } catch { /* no picture */ }
+      return { ok: true, dryRun: 'nothing was changed', label: text, rev: summary.rev, ...report, _image: img?.image };
+    }
+    const live = await pushLive(next, text, summary.rev);
+    if (live.conflict) { if (attempt < 4) continue; throw new Error('The project keeps changing in the studio. Wait a moment and try again.'); }   // somebody edited in this very moment: start again from that
+    return { ok: true, label: text, rev: live.rev, liveClients: live.clients, ...report };
+  }
 }
 
 /** A picture of a project: file in exports/ (not for previews) plus a small copy to look at. */
@@ -306,6 +353,7 @@ export function buildServer() {
     full: z.boolean().optional().describe('Return the complete raw project JSON too (default false)'),
   }, async ({ times, full, include }) => {
     const { project, summary } = await getLive();
+    if (summary.rev) saw(summary.rev, project);
     const out = { rev: summary.rev, lastChange: { source: summary.source, label: summary.label }, liveClients: summary.clients, canUndo: summary.canUndo, ...ops.stateSummary(project, times, include) };
     if (full) out.project = project;
     return out;
@@ -408,11 +456,11 @@ export function buildServer() {
     preview: z.boolean().optional().describe('false = no storyboard picture'),
     label: z.string().optional().describe('Name of this step in the undo history'),
   }, async ({ preview = true, label, ...spec }) => {
-    let next;
+    let next; const dry = write.dryRun;
     const out = await mutate((r) => label || `Scene: ${r.applied.join(', ') || 'no change'}`, (p) => { const r = ops.applyScene(p, spec); next = r.project; return r; });
     const { objects, loop } = ops.runPhysicsAudit(next);
     Object.assign(out, { objectPeaks: objects, ...(loop ? { loop } : {}) });
-    if (!preview) return out;
+    if (!preview || dry) return out;
     try {
       const d = await picture({ project: next, mode: 'sheet', times: next.markers.length ? next.markers.slice(0, 24).map(m => m.t) : undefined });
       return { ...out, sheet: d.path, panels: d.panels, _image: d.image };
@@ -491,6 +539,7 @@ export function buildServer() {
     if (toRev !== undefined) {
       const d = (await api('/api/live/undo', { method: 'POST', body: { source: 'mcp', toRev } })).data;
       if (!d.ok) throw new Error(d.error);
+      await look();
       return { ok: true, reverted: d.reverted, rev: d.rev, canUndo: d.canUndo, canRedo: d.canRedo };
     }
     const reverted = [];
@@ -500,12 +549,14 @@ export function buildServer() {
       if (!last.ok) break;
       reverted.push(last.reverted);
     }
+    await look();
     return { ok: reverted.length > 0, reverted, rev: last?.rev, canUndo: last?.canUndo, canRedo: last?.canRedo };
   });
 
   tool(server, 'studio_redo', 'Redo the last undone change.', {}, async () => {
     await ensureServer();
     const r = (await api('/api/live/redo', { method: 'POST', body: { source: 'mcp' } })).data;
+    await look();
     return { ok: r.ok, restored: r.reverted, rev: r.rev };
   });
 
