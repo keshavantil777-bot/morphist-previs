@@ -610,6 +610,8 @@ export function repairProject(p) {
     if (o.renderIn !== undefined && !RENDER_IN.includes(o.renderIn)) delete o.renderIn;
     if (o.light !== undefined && !LIGHT_ROLES.includes(o.light)) o.light = 'key';
     if (o.anchor !== undefined && !['base', 'center'].includes(o.anchor)) delete o.anchor;
+    if (o.pivot !== undefined && !(o.pivot >= 0 && o.pivot <= 1)) delete o.pivot;
+    if (o.body !== undefined && o.body !== 'mannequin') delete o.body;
     if (o.sides !== undefined && !(Number.isInteger(o.sides) && o.sides >= 3 && o.sides <= 96)) o.sides = 48;
     if (o.model !== undefined && typeof o.model !== 'string') delete o.model;
     for (const k of ['cueStart', 'cueEnd']) if (o[k] !== undefined && !Number.isFinite(o[k])) delete o[k];
@@ -639,6 +641,8 @@ function repairObjectKeys(o) {
     for (const f of ['scale', 'opacity', 'emission']) if (k[f] !== undefined && !(Number.isFinite(k[f]) && k[f] >= 0)) delete k[f];
     if (k.visible !== undefined && typeof k.visible !== 'boolean') delete k.visible;
     if (k.easing !== undefined && !OBJECT_EASINGS.includes(k.easing)) delete k.easing;
+    if (k.ease !== undefined && !isObj(k.ease)) delete k.ease;
+    if (k.curve !== undefined && !validCurve(k.curve)) delete k.curve;
   }
   if (o.keyframes.some((k, i) => i && k.t < o.keyframes[i - 1].t)) o.keyframes.sort((a, b) => a.t - b.t);
   if (!o.keyframes.length) delete o.keyframes;

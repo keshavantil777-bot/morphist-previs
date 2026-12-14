@@ -12,6 +12,7 @@ import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
 import { initEasyUI } from './easy_ui.js';
+import { trailsOf, actionBounds, dotStep, drawTrails, drawPerson, motionMap } from './map_view.js';
 
 // ============================================================================
 // STATE
@@ -656,16 +657,14 @@ let planPan = null;
 const planView = { scale: 12, cx: 0, cz: 0 }; // pixels per metre, world centre
 function planToScreen(x, z) { return [planCanvas.width * 0.5 + (x - planView.cx) * planView.scale, planCanvas.height * 0.5 + (z - planView.cz) * planView.scale]; }
 function planToWorld(sx, sy) { return [planView.cx + (sx - planCanvas.width * 0.5) / planView.scale, planView.cz + (sy - planCanvas.height * 0.5) / planView.scale]; }
+let trailCache = { v: -1, trails: null };
+function planTrails() { if (trailCache.v !== projVersion) trailCache = { v: projVersion, trails: trailsOf(project, 0, project.duration, dotStep(project, project.duration)) }; return trailCache.trails; }
 function fitPlanView() {
-  const xs = [], zs = [];
-  for (const s of cameraPathSamples()) { xs.push(s.pos[0], s.aim[0]); zs.push(s.pos[2], s.aim[2]); }
-  for (const o of project.objects) if (o.kind === 'pill' || o.kind === 'vehicle' || o.kind === 'cue') { xs.push(o.posStart[0], o.posEnd[0]); zs.push(o.posStart[2], o.posEnd[2]); }
-  for (const o of project.objects) for (const k of o.keyframes || []) if (k.pos && o.kind !== 'light') { xs.push(k.pos[0]); zs.push(k.pos[2]); }
-  if (!xs.length) return;
-  const pad = 4 * setScale(), minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  const bounds = actionBounds(project, planTrails()); if (!bounds) return;
+  const [minX, maxX, minZ, maxZ] = bounds, pad = Math.max(0.5 * setScale(), Math.max(maxX - minX, maxZ - minZ) * 0.35);
   planView.cx = (minX + maxX) / 2; planView.cz = (minZ + maxZ) / 2;
   const w = Math.max(160, planCanvas.width), h = Math.max(120, planCanvas.height);
-  planView.scale = clamp(Math.min(w / Math.max(pad, maxX - minX + pad), h / Math.max(pad, maxZ - minZ + pad)), 3, 80 / setScale());
+  planView.scale = clamp(Math.min(w / Math.max(pad, maxX - minX + pad), h / Math.max(pad, maxZ - minZ + pad)), 3, 420 / setScale());
 }
 
 function drawPlanView(st) {
@@ -704,9 +703,7 @@ function drawPlanView(st) {
     const bw = Math.max(4, (obj.size?.[0] || 1) * planScale);
     const bd = Math.max(4, (obj.size?.[2] || 1) * planScale);
     if (obj.kind === 'pill') {
-      planCtx.fillStyle = obj.color || '#c96a5b';
-      planCtx.beginPath(); planCtx.arc(sx, sy, Math.max(5, bw * 0.65), 0, Math.PI * 2); planCtx.fill();
-      planCtx.strokeStyle = '#fff'; planCtx.lineWidth = 1; planCtx.stroke();
+      drawPerson(planCtx, obj, evaluateObject(obj, st.clocks.storyT, project.duration), toScreen, planScale);
     } else if (obj.kind === 'cue') {
       planCtx.fillStyle = '#f5a623';
       planCtx.beginPath(); planCtx.arc(sx, sy, 4, 0, Math.PI * 2); planCtx.fill();
@@ -723,32 +720,8 @@ function drawPlanView(st) {
     }
   }
 
-  // Moving subjects: dashed travel line start → end
-  for (const obj of project.objects) {
-    if (hasChannel(obj, 'pos')) {
-      planCtx.setLineDash([3, 3]); planCtx.strokeStyle = (obj.color || '#8b92a6') + '99'; planCtx.beginPath();
-      obj.keyframes.filter(k => k.pos).forEach((k, i) => { const q = toScreen(k.pos[0], k.pos[2]); if (i) planCtx.lineTo(...q); else planCtx.moveTo(...q); });
-      planCtx.stroke(); planCtx.setLineDash([]);
-      continue;
-    }
-    if (!obj.posEnd || obj.posEnd.every((v, i) => Math.abs(v - obj.posStart[i]) < 1e-3)) continue;
-    const [ax, ay] = toScreen(obj.posStart[0], obj.posStart[2]), [bx, by] = toScreen(obj.posEnd[0], obj.posEnd[2]);
-    planCtx.setLineDash([3, 3]); planCtx.strokeStyle = (obj.kind === 'pill' ? obj.color : '#8b92a6') + '99';
-    planCtx.beginPath(); planCtx.moveTo(ax, ay); planCtx.lineTo(bx, by); planCtx.stroke(); planCtx.setLineDash([]);
-  }
-
-  // Blue camera path (cached), split at hard cuts
-  planCtx.strokeStyle = '#3b82f6';
-  planCtx.lineWidth = 1.6;
-  const path = cameraPathSamples();
-  planCtx.beginPath();
-  let prevShot = -1;
-  path.forEach((s, i) => {
-    const [sx, sy] = toScreen(s.pos[0], s.pos[2]);
-    if (i === 0 || s.shotIndex !== prevShot) planCtx.moveTo(sx, sy); else planCtx.lineTo(sx, sy);
-    prevShot = s.shotIndex;
-  });
-  planCtx.stroke();
+  // Trails of the camera (blue) and of everything that moves, with even time dots, and the line of action
+  drawTrails(planCtx, project, toScreen, planTrails(), { t: currentT });
   planCtx.lineWidth = 1;
 
   // Active camera FOV wedge
@@ -771,8 +744,8 @@ function drawPlanView(st) {
     planCtx.save();
     planCtx.translate(kx, ky);
     planCtx.rotate(Math.PI / 4);
-    planCtx.fillStyle = idx === selectedKfIndex ? '#ffffff' : '#e59a3c';
-    planCtx.fillRect(-4, -4, 8, 8);
+    planCtx.fillStyle = idx === selectedKfIndex ? '#ffffff' : '#e59a3c'; planCtx.strokeStyle = '#e59a3c';
+    if (kf.through) { planCtx.beginPath(); planCtx.arc(0, 0, 3.5, 0, 7); planCtx.stroke(); } else planCtx.fillRect(-4, -4, 8, 8);
     planCtx.restore();
   });
 
@@ -1259,6 +1232,7 @@ async function takePicture(proj, job) {
   loadProject(proj);
   await modelsReady(); rebuildWorldMeshes();
   let full, panels;
+  if (job.mode === 'motion') return motionPictures(job);
   if (job.mode === 'sheet') ({ sheet: full, panels } = buildFramesSheetCanvas(job.times?.length ? job.times : null, job.times?.length === 2 ? 2 : job.times?.length <= 9 && job.times?.length !== 4 && job.times?.length !== 8 ? 3 : 4));
   else {
     full = document.createElement('canvas'); full.width = job.width; full.height = job.height;
@@ -1273,6 +1247,20 @@ async function takePicture(proj, job) {
     out.jpeg = strip(small.toDataURL('image/jpeg', 0.86));
   }
   return out;
+}
+
+/** A stretch of movement as pictures: strip of moments, map with trails, frames for a small GIF. */
+async function motionPictures(job) {
+  const t0 = clamp(job.t0 || 0, 0, project.duration), t1 = clamp(job.t1 ?? project.duration, t0 + 0.04, project.duration), n = clamp(job.panels || 8, 3, 12), times = Array.from({ length: n }, (_, i) => +(t0 + (t1 - t0) * i / (n - 1)).toFixed(3));
+  const code = (c, q = 0.84) => { const u = c.toDataURL('image/jpeg', q); return u.slice(u.indexOf(',') + 1); }, shrink = (c, w) => { const s = document.createElement('canvas'); s.width = Math.min(w, c.width); s.height = Math.round(c.height * s.width / c.width); const x = s.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, s.width, s.height); return s; };
+  const { sheet } = buildFramesSheetCanvas(times, n <= 6 ? 3 : 4), map = document.createElement('canvas'); map.width = 900; map.height = 640; motionMap(map, project, t0, t1);
+  const frames = []; let fps = 0;
+  if (job.gif) {
+    fps = t1 - t0 > 6 ? 8 : 15; const asp = ASPECTS[project.aspect] || ASPECTS['16:9'], w = asp.ratio >= 1 ? 360 : Math.round(360 * asp.ratio), h = Math.round(w / asp.ratio), c = document.createElement('canvas'); c.width = w & ~1; c.height = h & ~1;
+    const total = Math.min(120, Math.max(2, Math.round((t1 - t0) * fps)));
+    for (let i = 0; i < total; i++) { renderOffscreen(t0 + (t1 - t0) * i / (total - 1), c.width, c.height, { motionBlur: false, dof: false }, (gl) => { c.getContext('2d').drawImage(gl, 0, 0, gl.width, gl.height, 0, 0, c.width, c.height); }); frames.push(code(c, 0.8)); }
+  }
+  return { strip: code(shrink(sheet, 1280)), map: code(map), times, frames, fps };
 }
 
 let webmBusy = false;

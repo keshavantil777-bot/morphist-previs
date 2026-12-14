@@ -38,6 +38,8 @@ const PROJECTS_DIR = path.join(DATA_DIR, 'projects');
 const TRASH_DIR = path.join(PROJECTS_DIR, '.trash');
 const EXPORTS_DIR = path.join(DATA_DIR, 'exports');
 const MODELS_DIR = path.join(DATA_DIR, 'models');       // imported 3D shapes, made on first import
+const STILLS_DIR = path.join(DATA_DIR, 'stills');       // reference pictures pinned to a project
+const CHECKPOINTS_DIR = path.join(DATA_DIR, 'checkpoints');
 const PROFILE_PATH = path.join(DATA_DIR, 'studio.profile.json');
 const LIVE_PATH = path.join(DATA_DIR, '.live_session.json');
 const APP_STATE_PATH = path.join(DATA_DIR, '.app_state.json');
@@ -292,6 +294,26 @@ async function runPicture(payload) {
   } catch (err) { return { ok: false, error: String(err?.message || err) }; }
 }
 
+/** A stretch of the take to judge movement by: strip of moments, top view with trails, and a small looping GIF in exports/. */
+async function runMotion(payload) {
+  const project = payload.project || live.project;
+  if (!project) return { ok: false, error: 'No project to render (open the studio or load a project first).' };
+  try {
+    const r = await takePicture(PORT, repairProject(structuredClone(project)), { mode: 'motion', t0: payload.t0, t1: payload.t1, panels: payload.panels, gif: payload.gif !== false, width: payload.width });
+    const out = { ok: true, mode: 'motion', image: r.strip, map: r.map, times: r.times };
+    if (r.frames?.length) {
+      const name = `${safeName(project.name || 'shot')}_motion_${Date.now()}.gif`, file = path.join(EXPORTS_DIR, name);
+      const done = await new Promise((resolve) => {
+        const c = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(r.fps), '-c:v', 'mjpeg', '-i', '-', '-vf', 'split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', '-loop', '0', file], { windowsHide: true });
+        c.on('error', () => resolve(false)); c.on('close', (code) => resolve(code === 0)); c.stdin.on('error', () => {});
+        for (const f of r.frames) c.stdin.write(Buffer.from(f, 'base64')); c.stdin.end();
+      });
+      if (done && fs.existsSync(file)) Object.assign(out, { gif: file, output: `exports/${name}` });
+    }
+    return out;
+  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+}
+
 /** Six frames from the finished video side by side, so it can be judged without opening it. */
 function videoStrip(file, frames) {
   return new Promise((resolve) => {
@@ -304,6 +326,7 @@ function videoStrip(file, frames) {
 }
 
 function runRender(payload) {
+  if (payload.mode === 'motion') return runMotion(payload);
   if (['still', 'depth', 'sheet', 'preview'].includes(payload.mode)) return runPicture(payload);
   return new Promise((resolve) => {
     const project = payload.project || live.project;
@@ -521,6 +544,40 @@ const server = http.createServer(async (req, res) => {
         broadcast('projects', { deleted: name });
         return sendJSON(res, 200, { ok: true, trashed: `projects/.trash/` });
       }
+    }
+
+    // --- Reference stills (pictures only, kept on this computer) ---
+    if (p === '/api/stills' && req.method === 'POST') {
+      const { filename, data } = await readJSON(req), raw = Buffer.from(String(data || '').replace(/^data:[^,]*,/, ''), 'base64');
+      const kind = raw.length > 12 && (raw[0] === 0x89 && raw[1] === 0x50 ? '.png' : raw[0] === 0xff && raw[1] === 0xd8 ? '.jpg' : raw.toString('latin1', 0, 4) === 'RIFF' && raw.toString('latin1', 8, 12) === 'WEBP' ? '.webp' : null);
+      if (!kind) return sendJSON(res, 400, { ok: false, error: 'A reference still must be a PNG, JPG or WebP picture' });
+      fs.mkdirSync(STILLS_DIR, { recursive: true });
+      const stem = safeName(path.basename(String(filename || 'still'), path.extname(String(filename || '')))); let name = stem + kind;
+      for (let n = 2; fs.existsSync(path.join(STILLS_DIR, name)) && !fs.readFileSync(path.join(STILLS_DIR, name)).equals(raw); n++) name = `${stem}_${n}${kind}`;
+      fs.writeFileSync(path.join(STILLS_DIR, name), raw);
+      return sendJSON(res, 200, { ok: true, file: name });
+    }
+    if (p.startsWith('/api/stills/') && req.method === 'GET') {
+      const want = path.basename(decodeURIComponent(p.slice('/api/stills/'.length))), fp = path.join(STILLS_DIR, want);
+      if (!/\.(png|jpe?g|webp)$/i.test(want) || !fs.existsSync(fp)) return sendJSON(res, 404, { ok: false, error: 'Not found' });
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(fp).toLowerCase()] || 'image/webp', 'Cache-Control': 'no-store' });
+      return fs.createReadStream(fp).on('error', () => res.destroy()).pipe(res);
+    }
+
+    // --- Named checkpoints of the live project ---
+    if (p === '/api/checkpoints') {
+      const body = req.method === 'POST' ? await readJSON(req) : {}, proj = safeName(body.project?.name || url.searchParams.get('project') || live.project?.name || 'untitled'), dir = path.join(CHECKPOINTS_DIR, proj);
+      if (req.method === 'POST') {
+        const data = body.project || live.project; if (!data) return sendJSON(res, 400, { ok: false, error: 'Nothing to keep yet' });
+        if (!String(body.name || '').trim()) return sendJSON(res, 400, { ok: false, error: 'A checkpoint needs a name' });
+        fs.mkdirSync(dir, { recursive: true });
+        writeFileAtomic(path.join(dir, `${safeName(body.name)}.json`), JSON.stringify({ name: String(body.name), savedAt: Date.now(), project: data }));
+        return sendJSON(res, 200, { ok: true, name: String(body.name) });
+      }
+      const items = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => { try { const c = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); return { name: c.name, savedAt: c.savedAt, project: c.project }; } catch { return null; } }).filter(Boolean).sort((a, b) => b.savedAt - a.savedAt) : [];
+      const want = url.searchParams.get('name');
+      if (want) { const c = items.find(i => i.name.toLowerCase() === want.toLowerCase()); return c ? sendJSON(res, 200, { ok: true, ...c }) : sendJSON(res, 404, { ok: false, error: `There is no checkpoint "${want}" (${items.map(i => i.name).join(', ') || 'none saved'})` }); }
+      return sendJSON(res, 200, { ok: true, items: items.map(({ name, savedAt }) => ({ name, savedAt })) });
     }
 
     // --- Imported 3D shapes: raw triangles (Float32, 9 numbers each) in a 1x1x1 box ---

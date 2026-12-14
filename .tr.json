@@ -1,0 +1,855 @@
+{
+  "version": 1,
+  "fps": 24,
+  "duration": 2,
+  "targetModel": "happywan",
+  "aspect": "16:9",
+  "look": "hybrid",
+  "sensor": "full_frame",
+  "shutterAngle": 180,
+  "dofEnabled": true,
+  "motionBlurPreview": false,
+  "autoFocus": true,
+  "autoNormalizeDepth": true,
+  "depthNear": 0.6,
+  "depthFar": 24,
+  "overlay": "thirds",
+  "rig": "robo_arm",
+  "shake": {
+    "enabled": false,
+    "intensity": 0,
+    "frequency": 0.5,
+    "breathing": 0,
+    "walkBob": 0,
+    "seed": 42
+  },
+  "fpvBank": 0,
+  "cuts": [],
+  "timeWarps": [],
+  "notes": [
+    {
+      "t0": 0,
+      "t1": 0.5,
+      "text": "Opens on F0030: bottle in the air in frame right flies back into her outstretched LEFT hand; she catches it"
+    },
+    {
+      "t0": 0.33,
+      "t1": 1.67,
+      "text": "One fast, smooth continuous orbit round her right side to behind her right shoulder, rising chest to head height, 35mm to 28mm"
+    },
+    {
+      "t0": 0.5,
+      "t1": 1.53,
+      "text": "She draws the bottle in across her body in her LEFT hand, label turning to follow the camera"
+    },
+    {
+      "t0": 1.53,
+      "t1": 2,
+      "text": "Lands on F0020: over her shoulder, bottle centre frame, walkway running to the road"
+    }
+  ],
+  "name": "TRTI_01_lyfe_bridge",
+  "trackedSubject": null,
+  "objects": [
+    {
+      "id": "woman",
+      "kind": "pill",
+      "rotY": 0,
+      "name": "Woman (rust hoodie)",
+      "size": [
+        0.45,
+        1.65,
+        0.3
+      ],
+      "color": "#c96a5b",
+      "facingDot": true,
+      "posStart": [
+        0,
+        0,
+        0
+      ],
+      "posEnd": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "bottle",
+      "kind": "cylinder",
+      "rotY": 0,
+      "name": "Tata Lyfe+ bottle",
+      "size": [
+        0.075,
+        0.26,
+        0.075
+      ],
+      "color": "#e8692b",
+      "sides": 12,
+      "posStart": [
+        0.1,
+        2.7,
+        0.7
+      ],
+      "highlight": true,
+      "posEnd": [
+        0.1,
+        2.7,
+        0.7
+      ],
+      "keyframes": [
+        {
+          "t": 0,
+          "pos": [
+            0.52,
+            1.13,
+            1.75
+          ],
+          "rot": [
+            0,
+            0,
+            0
+          ],
+          "easing": "linear"
+        },
+        {
+          "t": 0.367,
+          "pos": [
+            0.38,
+            1.3,
+            0.75
+          ],
+          "rot": [
+            0,
+            -3,
+            2
+          ],
+          "easing": "ease"
+        },
+        {
+          "t": 0.5,
+          "pos": [
+            0.33,
+            1.35,
+            0.52
+          ],
+          "rot": [
+            0,
+            -5,
+            0
+          ],
+          "easing": "ease"
+        },
+        {
+          "t": 1,
+          "pos": [
+            0.15,
+            1.38,
+            0.45
+          ],
+          "rot": [
+            0,
+            -70,
+            0
+          ],
+          "easing": "ease"
+        },
+        {
+          "t": 1.533,
+          "pos": [
+            -0.11,
+            1.37,
+            0.31
+          ],
+          "rot": [
+            0,
+            -150,
+            0
+          ],
+          "easing": "ease"
+        },
+        {
+          "t": 1.8,
+          "pos": [
+            -0.11,
+            1.39,
+            0.31
+          ],
+          "rot": [
+            0,
+            -153,
+            2
+          ],
+          "easing": "ease"
+        },
+        {
+          "t": 2,
+          "pos": [
+            -0.11,
+            1.38,
+            0.31
+          ],
+          "rot": [
+            0,
+            -155,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deck",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Bridge deck",
+      "size": [
+        3.2,
+        0.25,
+        16
+      ],
+      "color": "#888888",
+      "posStart": [
+        0,
+        -0.25,
+        1
+      ],
+      "posEnd": [
+        0,
+        -0.25,
+        1
+      ]
+    },
+    {
+      "id": "rail_L",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Steel rail (her left)",
+      "size": [
+        0.07,
+        1.1,
+        16
+      ],
+      "color": "#888888",
+      "posStart": [
+        1.55,
+        0,
+        1
+      ],
+      "posEnd": [
+        1.55,
+        0,
+        1
+      ]
+    },
+    {
+      "id": "rail_R",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Steel rail (her right)",
+      "size": [
+        0.07,
+        1.1,
+        16
+      ],
+      "color": "#888888",
+      "posStart": [
+        -1.55,
+        0,
+        1
+      ],
+      "posEnd": [
+        -1.55,
+        0,
+        1
+      ]
+    },
+    {
+      "id": "post_L1",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Concrete post",
+      "size": [
+        0.25,
+        1.15,
+        0.25
+      ],
+      "color": "#888888",
+      "posStart": [
+        1.55,
+        0,
+        1.6
+      ],
+      "posEnd": [
+        1.55,
+        0,
+        1.6
+      ]
+    },
+    {
+      "id": "post_L2",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Concrete post",
+      "size": [
+        0.25,
+        1.15,
+        0.25
+      ],
+      "color": "#888888",
+      "posStart": [
+        1.55,
+        0,
+        4.6
+      ],
+      "posEnd": [
+        1.55,
+        0,
+        4.6
+      ]
+    },
+    {
+      "id": "post_R1",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Concrete post",
+      "size": [
+        0.25,
+        1.15,
+        0.25
+      ],
+      "color": "#888888",
+      "posStart": [
+        -1.55,
+        0,
+        1.6
+      ],
+      "posEnd": [
+        -1.55,
+        0,
+        1.6
+      ]
+    },
+    {
+      "id": "post_R2",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Concrete post",
+      "size": [
+        0.25,
+        1.15,
+        0.25
+      ],
+      "color": "#888888",
+      "posStart": [
+        -1.55,
+        0,
+        4.6
+      ],
+      "posEnd": [
+        -1.55,
+        0,
+        4.6
+      ]
+    },
+    {
+      "id": "road",
+      "kind": "plane",
+      "rotY": 0,
+      "name": "Road below",
+      "size": [
+        24,
+        0.002,
+        240
+      ],
+      "color": "#888888",
+      "posStart": [
+        0,
+        -6,
+        80
+      ],
+      "posEnd": [
+        0,
+        -6,
+        80
+      ]
+    },
+    {
+      "id": "bldg_L1",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Glass office",
+      "size": [
+        14,
+        24,
+        18
+      ],
+      "color": "#888888",
+      "posStart": [
+        19,
+        -6,
+        6
+      ],
+      "posEnd": [
+        19,
+        -6,
+        6
+      ]
+    },
+    {
+      "id": "bldg_L2",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Mid-rise",
+      "size": [
+        12,
+        20,
+        16
+      ],
+      "color": "#888888",
+      "posStart": [
+        19,
+        -6,
+        35
+      ],
+      "posEnd": [
+        19,
+        -6,
+        35
+      ]
+    },
+    {
+      "id": "bldg_R1",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Apartment block",
+      "size": [
+        14,
+        32,
+        18
+      ],
+      "color": "#888888",
+      "posStart": [
+        -20,
+        -6,
+        8
+      ],
+      "posEnd": [
+        -20,
+        -6,
+        8
+      ]
+    },
+    {
+      "id": "bldg_R2",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Apartment block",
+      "size": [
+        12,
+        26,
+        16
+      ],
+      "color": "#888888",
+      "posStart": [
+        -20,
+        -6,
+        40
+      ],
+      "posEnd": [
+        -20,
+        -6,
+        40
+      ]
+    },
+    {
+      "id": "bldg_B1",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Block behind",
+      "size": [
+        16,
+        28,
+        14
+      ],
+      "color": "#888888",
+      "posStart": [
+        -6,
+        -6,
+        -30
+      ],
+      "posEnd": [
+        -6,
+        -6,
+        -30
+      ]
+    },
+    {
+      "id": "bldg_B2",
+      "kind": "box",
+      "rotY": 0,
+      "name": "Block behind",
+      "size": [
+        14,
+        22,
+        14
+      ],
+      "color": "#888888",
+      "posStart": [
+        12,
+        -6,
+        -34
+      ],
+      "posEnd": [
+        12,
+        -6,
+        -34
+      ]
+    },
+    {
+      "id": "car1",
+      "kind": "vehicle",
+      "rotY": 0,
+      "name": "Car",
+      "size": [
+        1.85,
+        1.45,
+        4.3
+      ],
+      "color": "#888888",
+      "posStart": [
+        -3,
+        -6,
+        60
+      ],
+      "posEnd": [
+        -3,
+        -6,
+        50
+      ]
+    },
+    {
+      "id": "car2",
+      "kind": "vehicle",
+      "rotY": 0,
+      "name": "Auto",
+      "size": [
+        1.85,
+        1.45,
+        4.3
+      ],
+      "color": "#888888",
+      "posStart": [
+        3,
+        -6,
+        12
+      ],
+      "posEnd": [
+        3,
+        -6,
+        23
+      ]
+    },
+    {
+      "id": "car3",
+      "kind": "vehicle",
+      "rotY": 0,
+      "name": "Car",
+      "size": [
+        1.85,
+        1.45,
+        4.3
+      ],
+      "color": "#888888",
+      "posStart": [
+        -6,
+        -6,
+        90
+      ],
+      "posEnd": [
+        -6,
+        -6,
+        80.6667
+      ]
+    },
+    {
+      "id": "sun",
+      "kind": "light",
+      "rotY": 0,
+      "name": "Low golden sun, backlight",
+      "size": [
+        0.8,
+        0.8,
+        0.1
+      ],
+      "color": "#fff1dc",
+      "light": "key",
+      "posStart": [
+        -4,
+        9,
+        -45
+      ],
+      "posEnd": [
+        -4,
+        9,
+        -45
+      ]
+    }
+  ],
+  "keyframes": [
+    {
+      "t": 0,
+      "pos": [
+        0.47,
+        1.26,
+        2.31
+      ],
+      "aim": [
+        0.47,
+        1.26,
+        0
+      ],
+      "lens": 35,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "robo_snap"
+    },
+    {
+      "t": 0.167,
+      "pos": [
+        0.434,
+        1.262,
+        2.307
+      ],
+      "aim": [
+        0.463,
+        1.261,
+        0.008
+      ],
+      "lens": 35,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 0.333,
+      "pos": [
+        0.225,
+        1.274,
+        2.276
+      ],
+      "aim": [
+        0.425,
+        1.268,
+        0.053
+      ],
+      "lens": 34.8,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 0.5,
+      "pos": [
+        -0.209,
+        1.301,
+        2.142
+      ],
+      "aim": [
+        0.347,
+        1.282,
+        0.141
+      ],
+      "lens": 34.3,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 0.667,
+      "pos": [
+        -0.763,
+        1.344,
+        1.786
+      ],
+      "aim": [
+        0.248,
+        1.301,
+        0.243
+      ],
+      "lens": 33.5,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 0.833,
+      "pos": [
+        -1.196,
+        1.399,
+        1.168
+      ],
+      "aim": [
+        0.164,
+        1.318,
+        0.322
+      ],
+      "lens": 32.6,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 1,
+      "pos": [
+        -1.294,
+        1.46,
+        0.446
+      ],
+      "aim": [
+        0.116,
+        1.326,
+        0.38
+      ],
+      "lens": 31.5,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 1.167,
+      "pos": [
+        -1.059,
+        1.521,
+        -0.116
+      ],
+      "aim": [
+        0.091,
+        1.326,
+        0.465
+      ],
+      "lens": 30.4,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 1.333,
+      "pos": [
+        -0.697,
+        1.576,
+        -0.383
+      ],
+      "aim": [
+        0.061,
+        1.323,
+        0.61
+      ],
+      "lens": 29.5,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 1.5,
+      "pos": [
+        -0.404,
+        1.619,
+        -0.423
+      ],
+      "aim": [
+        0.02,
+        1.321,
+        0.782
+      ],
+      "lens": 28.7,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 1.667,
+      "pos": [
+        -0.241,
+        1.646,
+        -0.38
+      ],
+      "aim": [
+        -0.017,
+        1.32,
+        0.92
+      ],
+      "lens": 28.2,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 1.833,
+      "pos": [
+        -0.18,
+        1.658,
+        -0.346
+      ],
+      "aim": [
+        -0.037,
+        1.32,
+        0.988
+      ],
+      "lens": 28,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "catmull"
+    },
+    {
+      "t": 2,
+      "pos": [
+        -0.17,
+        1.66,
+        -0.34
+      ],
+      "aim": [
+        -0.04,
+        1.32,
+        1
+      ],
+      "lens": 28,
+      "roll": 0,
+      "aperture": 4,
+      "focusDist": null,
+      "easing": "robo_snap"
+    }
+  ],
+  "rigRegions": [],
+  "markers": [
+    {
+      "t": 0,
+      "label": "F0030 start",
+      "color": "#f5c542"
+    },
+    {
+      "t": 0.5,
+      "label": "catch",
+      "color": "#4fd1c5"
+    },
+    {
+      "t": 2,
+      "label": "F0020 end",
+      "color": "#f97373"
+    }
+  ],
+  "rigLimits": {
+    "minDist": 0.3
+  }
+}

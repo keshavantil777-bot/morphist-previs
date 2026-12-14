@@ -64,7 +64,11 @@ export function propChecks(project) {
       }
       const j = worst ? ks.findIndex(k => k.t >= worst.s.st - 0.06) : -1;
       if (worst && j > 0) {
-        const a = ks[j - 1], b = ks[j], d = len(sub(b.pos, a.pos)), took = b.t - a.t, need = Math.max(Math.sqrt(5.77 * d / HAND.maxAccel), 1.875 * d / HAND.maxSpeed, d / 2.5);
+        // the whole flight counts, not only the piece between two keys: keys that are passed at speed belong to it
+        const pace = (i) => len(sub(ks[i + 1].pos, ks[i].pos)) / Math.max(1e-3, ks[i + 1].t - ks[i].t); let i0 = j - 1, i1 = j;
+        while (i0 > 0 && pace(i0 - 1) > 1) i0--; while (i1 < ks.length - 1 && pace(i1) > 1) i1++;
+        let d = 0; for (let i = i0; i < i1; i++) d += len(sub(ks[i + 1].pos, ks[i].pos));
+        const a = ks[i0], b = ks[i1], took = b.t - a.t, need = Math.max(Math.sqrt(5.77 * d / HAND.maxAccel), 1.875 * d / HAND.maxSpeed, d / 2);
         const longer = need > took * 1.05 ? `give it about ${r2(need)}s` : 'let it slow down into the point (easing "ease"), or make it a throw or catch action';
         out.push({ type: 'prop_too_fast', object: o.name, objectId: o.id, t: r2(worst.s.t), segment: [a.t, b.t], value: r2(worst.spd > HAND.maxSpeed ? worst.spd : worst.acc), limit: worst.spd > HAND.maxSpeed ? HAND.maxSpeed : HAND.maxAccel, unit: worst.spd > HAND.maxSpeed ? 'm/s' : 'm/s²', suggestedSeconds: r2(Math.max(need, took)),
           message: `"${o.name}" covers ${r2(d)}m in ${r2(took)}s and ${worst.spd > HAND.maxSpeed ? `reaches ${worst.spd.toFixed(1)}m/s` : `changes speed at ${worst.acc.toFixed(0)}m/s²`}: no hand moves like that. Suggestion: ${longer}` });

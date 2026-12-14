@@ -5,7 +5,8 @@
 //   3. Seedance 2.5 (up to 30s)
 
 import { SENSORS, RIGS, BASIC_PALETTE } from './presets.js';
-import { evaluateCameraAt, evaluateObjectPos, len3, sub3, rigAt, trackedIdAt, cameraUpAt, isHero } from './camera_engine.js';
+import { evaluateCameraAt, evaluateObjectPos, len3, sub3, rigAt, trackedIdAt, cameraUpAt, isHero, movesOf } from './camera_engine.js';
+import { describeActions, solvedActions, handRef, MOTIONS } from './actions.js';
 import { evaluateObject, hasObjectKeys, hasChannel, cueWindow, inExports, objectPoint, playbackAtStory } from './object_engine.js';
 
 /** m:ss or m:ss.s — one consistent timestamp style for every beat (video models key off it). */
@@ -72,12 +73,14 @@ export function describeCameraMove(project, t0, t1) {
     const hit = fb.find(f => Math.abs(f.x) < 0.45 && fa.some(g => g.id === f.id && Math.abs(g.x) < 0.45));
     freeSubj = hit ? (project.objects || []).find(o => o.id === hit.id) : null;
   }
+  // a move that runs round somebody is about that person, whatever the lens points at
+  const around = movesOf(project).find(m => typeof m.key.move?.pivot === 'string' && Math.min(t1, m.end.t) - Math.max(t0, m.key.t) > (t1 - t0) * 0.45)?.key.move.pivot, pivotSubj = around ? (project.objects || []).find(o => o.id === around) : null;
   const aim0 = evaluateCameraAt(project, t0 + 0.02, false).aim;
   for (let i = 0; i <= N; i++) {
     const t = t0 + 0.02 + (t1 - t0 - 0.04) * (i / N);
     const st = evaluateCameraAt(project, t, false);
     const tid = trackedIdAt(project, t);
-    const subj = (project.objects || []).find(o => o.id === tid) || freeSubj;
+    const subj = pivotSubj || (project.objects || []).find(o => o.id === tid) || freeSubj;
     const sp = subj ? evaluateObjectPos(subj, st.clocks.storyT, project.duration) : aim0;
     samples.push({ st, sp, subj });
   }
@@ -140,6 +143,11 @@ const metres = (v) => (v < 0.995 && v < 0.6 ? `${Math.round(v * 100)}cm` : `${v.
 /** [{ t0, t1, text }] in playback seconds, one entry per stretch of movement. */
 export function describeObjectMotion(project, o) {
   if (!hasObjectKeys(o) || !inExports(o)) return [];
+  const first = solvedActions(project).find(a => a.object === o.id && MOTIONS.includes(a.action));   // from here on the action says it
+  if (first) {
+    const by = first.action === 'catch' ? handRef(project, first.by) : null, start = o.keyframes.find(k => k.pos)?.t ?? 0;
+    return first.t0 - start > 0.08 ? [{ t0: playbackAtStory(project, start), t1: playbackAtStory(project, first.t0), text: `${o.name || o.id} ${by ? `flies in towards ${by.person.name}'s ${by.side === 'L' ? 'left' : 'right'} hand` : 'moves into position'}` }] : [];
+  }
   const out = [], ks = o.keyframes, at = (t) => evaluateObject(o, t, project.duration), n = o.name || o.id;
   for (let i = 0; i < ks.length - 1; i++) {
     const a = at(ks[i].t), b = at(ks[i + 1].t - 1e-4), c = at(ks[i + 1].t), mode = ks[i].easing || 'ease';
@@ -160,6 +168,15 @@ export function describeObjectMotion(project, o) {
     if (bits.length) out.push({ t0, t1, text: `${n} ${bits.join(', ')} in ${secs.toFixed(1)}s${hit && dy < -0.01 ? ', stopping dead on impact' : ''}` });
   }
   return out;
+}
+
+/** What people do with props: [{ t0, t1, text }] in playback seconds. */
+const actionLines = (project) => describeActions(project).map(a => ({ ...a, t0: playbackAtStory(project, a.t0), t1: Math.min(project.duration, playbackAtStory(project, a.t1)) }));
+const MOVE_FEEL = { robo_snap: 'a robotic snap: instant acceleration, then a hard, precise stop', trapezoid: 'quick start, steady speed, quick stop', s_curve: 'soft start, steady speed, soft landing', smooth: 'soft start and soft landing, no pause on the way', linear: 'one constant speed', ease_in: 'slow start, getting faster', ease_out: 'fast start, slowing into the last frame' };
+/** "one uninterrupted move …" for the camera gestures inside a shot. */
+function gestureText(project, t0, t1) {
+  const l = movesOf(project).filter(m => m.key.t >= t0 - 0.02 && m.end.t <= t1 + 0.05); if (!l.length) return '';
+  return l.map(m => `${l.length > 1 || m.end.t < t1 - 0.1 || m.key.t > t0 + 0.1 ? `[${fmtTC(m.key.t)}–${fmtTC(m.end.t)}] ` : ''}one uninterrupted move, ${MOVE_FEEL[m.compiled.profile.type] || 'one flowing speed change'}`).join('; ');
 }
 
 /** Playback [from, to] of an effect, from its window or its visible keys. */
@@ -291,7 +308,7 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
   // --- MODE 1: HIGH-RES STILL IMAGE COMP ---
   if (mode === 'image') {
     const st = evaluateCameraAt(project, currentT, false);
-    const note = (project.notes || []).find(n => currentT >= n.t0 && currentT <= n.t1)?.text || 'Photorealistic cinematic film still.';
+    const note = (project.notes || []).find(n => currentT >= n.t0 && currentT <= n.t1)?.text || 'Photorealistic cinematic film still.', doing = actionLines(project).filter(a => currentT >= a.t0 - 0.05 && currentT <= a.t1 + 0.05).map(a => `${a.text}.`);
     return [
       `[IMAGE REFERENCE LOCK]`,
       `Use the attached reference frame as ${describeLook(project.look)}. Lock the exact camera framing, horizon, lens perspective, depth-of-field blur falloff, and subject scale/placement 1:1. Do NOT inherit the black-and-white depth look, flat shading, or capsule shapes.`,
@@ -309,6 +326,7 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
       ``,
       `[SCENE DIRECTION & LIGHTING]`,
       note,
+      ...doing,
       ...(lighting ? [lighting] : []),
       `Natural cinematic lighting, rich micro-textures, authentic film grain, realistic skin pores and fabric physics.`,
       ``,
@@ -338,6 +356,7 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     const slow = (project.slowMoIntent || []).filter(w => w.t0 < t1 && w.t1 > t0);
     const inShot = (m) => m.t0 < t1 - 1e-3 && (m.t1 > t0 + 1e-3 || m.t0 >= t0);
     const motion = (project.objects || []).flatMap(o => describeObjectMotion(project, o)).filter(inShot).sort((x, y) => x.t0 - y.t0);
+    const acts = actionLines(project).filter(inShot), feel = gestureText(project, t0, t1);
     const effects = cues.filter(c => c.shape).map(c => { const [x, y] = cueTimes(project, c); return { t0: x, t1: y, text: `${c.name} (${c.shape})` }; }).filter(e => e.t1 - e.t0 < project.duration - 0.1 && inShot(e));
     const warpTxt = warps.map(w => ` | SPEED RAMP [${fmtTC(Math.max(t0, w.t0))}–${fmtTC(Math.min(t1, w.t1))}]: ${w.name} (subjects ${w.storyScale}x, camera ${w.camScale}x)`).join('');
     const marks = (project.markers || []).filter(m => m.t >= t0 - 1e-3 && m.t < t1 - 1e-3);
@@ -346,16 +365,17 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
     const apTxt = `f/${st0.aperture.toFixed(1)}${Math.abs(st1.aperture - st0.aperture) > 0.25 ? `→f/${st1.aperture.toFixed(1)}` : ''}`;
     // every beat inside the shot, timed when there is more than one (dialogue often lives in the later ones)
     const beats = (project.notes || []).filter(n => n.text && Math.min(n.t1, t1) - Math.max(n.t0, t0) > 0.1).sort((x, y) => x.t0 - y.t0);
+    const said = acts.length ? acts.map(a => `[${fmtTC(Math.max(t0, a.t0))}${a.t1 > a.t0 + 0.05 ? `–${fmtTC(Math.min(t1, a.t1))}` : ''}] ${a.text}.`).join(' ') : '';
     const note = beats.length > 1 ? beats.map(n => `[${fmtTC(Math.max(n.t0, t0))}–${fmtTC(Math.min(n.t1, t1))}] ${n.text}`).join(' ')
-      : beats[0]?.text || 'Action continues seamlessly following the placeholder trajectory.';
+      : beats[0]?.text || said && ' ' || 'Action continues seamlessly following the placeholder trajectory.';
 
     beatLines.push(
-      `[${fmtTC(t0)}–${fmtTC(t1)}] Shot ${i + 1} (${(t1 - t0).toFixed(1)}s) — CAMERA: ${moveTxt}. Rig: ${RIGS[shotRig.rigId]?.name || shotRig.rigId}${shotShake}${trackName ? `, framing locked on ${trackName}` : ''}.\n  OPTICS: ` +
+      `[${fmtTC(t0)}–${fmtTC(t1)}] Shot ${i + 1} (${(t1 - t0).toFixed(1)}s) — CAMERA: ${moveTxt}${feel ? ` — ${feel}` : ''}. Rig: ${RIGS[shotRig.rigId]?.name || shotRig.rigId}${shotShake}${trackName ? `, framing locked on ${trackName}` : ''}.\n  OPTICS: ` +
       `${Math.round(st0.lens)}mm${Math.abs(st1.lens - st0.lens) > 2 ? `→${Math.round(st1.lens)}mm` : ''} ${classifyLens(st0.lens)} ` +
       `(${st0.fovH.toFixed(0)}° H-FOV), ${apTxt}, ${focusTxt}, ${viewAngle(project, st0)} (camera height ${st0.pos[1].toFixed(2)}m, pitch ${st0.pitchDeg.toFixed(0)}°` +
       `${Math.abs(st0.roll) > 1.5 ? `, roll ${st0.roll.toFixed(0)}°` : ''}), ~${st0.distToAim.toFixed(1)}m from subject${warpTxt}.\n` +
       `  FRAMING: opens on ${framingText(project, t0 + 0.05)}${(() => { const a = framingText(project, t0 + 0.05), b = framingText(project, t1 - 0.05); return a !== b ? ` → ends on ${b}` : ''; })()}.\n` +
-      `  ACTION: ${note}` +
+      `  ACTION: ${[note.trim(), said].filter(Boolean).join(' ')}` +
       (motion.length ? `\n  OBJECT MOTION: ${motion.map(m => `[${fmtTC(m.t0)}${m.t1 > m.t0 + 0.05 ? `–${fmtTC(m.t1)}` : ''}] ${m.text}`).join('; ')}.` : '') +
       (effects.length ? `\n  EFFECTS: ${effects.map(e => `[${fmtTC(e.t0)}–${fmtTC(e.t1)}] ${e.text}`).join('; ')}.` : '') +
       slow.map(w => `\n  SLOW-MOTION LOOK [${fmtTC(Math.max(t0, w.t0))}–${fmtTC(Math.min(t1, w.t1))}]: ${w.text || 'shot like high-speed footage'}${w.factor ? ` (about ${w.factor}× slower than real life)` : ''}. The timing in @Video1 is already final; do not slow it down further.`).join('') +

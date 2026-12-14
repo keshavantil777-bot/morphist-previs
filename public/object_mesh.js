@@ -135,10 +135,10 @@ export function poseObject(grp, obj, s) {
   grp.scale.setScalar(s.scale);
   grp.position.set(s.pos[0], s.pos[1], s.pos[2]);
   grp.userData.pivot = [0, 0, 0];
-  if (rx || rz) {   // turn around the middle, not around the foot
-    const v = new THREE.Vector3(0, h / 2, 0).applyEuler(grp.rotation);
-    grp.userData.pivot = [-v.x, h / 2 - v.y, -v.z];
-    grp.position.x -= v.x; grp.position.y += h / 2 - v.y; grp.position.z -= v.z;
+  if (rx || rz) {   // turn around the middle (or the object's own pivot), not around the foot
+    const c = h * (obj.pivot ?? 0.5), v = new THREE.Vector3(0, c, 0).applyEuler(grp.rotation);
+    grp.userData.pivot = [-v.x, c - v.y, -v.z];
+    grp.position.x -= v.x; grp.position.y += c - v.y; grp.position.z -= v.z;
   }
   grp.visible = s.visible;
   if (s.progress !== undefined) grp.userData.animate?.(s.progress);

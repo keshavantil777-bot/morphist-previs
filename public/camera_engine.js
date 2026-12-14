@@ -522,7 +522,7 @@ function toLocal(obj, storyT, dur, p) {
 }
 /** Same for an object with turn / size keys: undo yaw, pitch and roll around its middle, then the scale. */
 function toLocalKeyed(obj, storyT, dur, p) {
-  const s = evaluateObject(obj, storyT, dur), [rx, ry, rz] = s.rot.map(v => -v * Math.PI / 180), h = (obj.size?.[1] || 1) * s.scale / 2;
+  const s = evaluateObject(obj, storyT, dur), [rx, ry, rz] = s.rot.map(v => -v * Math.PI / 180), h = (obj.size?.[1] || 1) * s.scale * (obj.pivot ?? 0.5);
   let [x, y, z] = [p[0] - s.pos[0], p[1] - s.pos[1] - h, p[2] - s.pos[2]], c, n;
   c = Math.cos(ry); n = Math.sin(ry); [x, z] = [x * c + z * n, -x * n + z * c];
   c = Math.cos(rx); n = Math.sin(rx); [y, z] = [y * c - z * n, y * n + z * c];

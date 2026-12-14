@@ -19,7 +19,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import * as ops from './lib/studio_ops.mjs';
-import { CLOCKS, rangeShape, vec3, objectsShape, objectKeysShape, cameraKeyShape, keyframesShape, opticsShape, rigShape, warpsShape, noteShape, markerShape, sceneShape } from './lib/mcp_shapes.mjs';
+import { moveShape, actionShape, targetShape, constraintShape, curve, CLOCKS, rangeShape, vec3, objectsShape, objectKeysShape, cameraKeyShape, keyframesShape, opticsShape, rigShape, warpsShape, noteShape, markerShape, sceneShape } from './lib/mcp_shapes.mjs';
 import { requestAppWindow, codeStamp } from './lib/app_window.mjs';
 import { diffProjects, overwritten, shortList } from './lib/project_diff.mjs';
 
@@ -133,8 +133,8 @@ async function getProfile() {
 /** A handler may return `_image` (base64 JPEG): it is sent as a picture next to the text. */
 const ok = (obj) => {
   if (typeof obj === 'string') return { content: [{ type: 'text', text: obj }] };
-  const { _image, ...rest } = obj;
-  return { content: [{ type: 'text', text: JSON.stringify(rest, null, 2) }, ...(_image ? [{ type: 'image', data: _image, mimeType: 'image/jpeg' }] : [])] };
+  const { _image, _images, ...rest } = obj;
+  return { content: [{ type: 'text', text: JSON.stringify(rest, null, 2) }, ...[_image, ...(_images || [])].filter(Boolean).map(data => ({ type: 'image', data, mimeType: 'image/jpeg' }))] };
 };
 const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: ${err?.message || err}` }] });
 
@@ -153,6 +153,7 @@ function tool(server, name, description, shape, handler) {
 }
 let turn = Promise.resolve();
 const WRITERS = new Set(['studio_set_objects', 'studio_set_object_keys', 'studio_import_model', 'studio_set_camera', 'studio_set_keyframes', 'studio_set_cuts', 'studio_set_optics', 'studio_apply_move',
+  'studio_move', 'studio_retime', 'studio_fix', 'studio_action', 'studio_objfix', 'studio_match_frame', 'studio_place', 'studio_set_curve', 'studio_set_stills',
   'studio_camfix', 'studio_set_rig_and_shake', 'studio_set_time_warp', 'studio_set_notes', 'studio_set_markers', 'studio_apply_scene', 'studio_fit_to_rig']);
 
 /**
@@ -216,9 +217,9 @@ async function mutate(label, fn) {
     }
     const { project: _drop, ...rest } = result, text = typeof label === 'function' ? label(result) : label, gone = diffProjects(project, next).removed;
     const mine = u ? shortList([...u.changes.added.map(x => `new ${x}`), ...u.changes.changed, ...u.changes.removed.map(x => `removed ${x}`)]) : [];
-    const audit = ops.runPhysicsAudit(next);
-    const report = { ...rest, ...(gone.length && !rest.removed?.length ? { removed: shortList(gone, 20) } : {}), ...(mine.length ? { userEditedMeanwhile: mine } : {}),
-      audit: { pass: audit.pass, issues: audit.issues, ...(audit.details.length ? { details: audit.details.map(({ message: _m, ...d }) => d) } : {}) } };
+    const audit = ops.runPhysicsAudit(next), at = result.move ? [result.move.t0, result.move.t1] : result.t !== undefined ? [result.t] : [0, next.duration];
+    const report = { ...rest, framing: Object.fromEntries(at.map(t => [`${+t.toFixed(2)}s`, ops.framingReport(next, t).slice(0, 4).map(f => f.text)])), ...(gone.length && !rest.removed?.length ? { removed: shortList(gone, 20) } : {}), ...(mine.length ? { userEditedMeanwhile: mine } : {}),
+      audit: { pass: audit.pass, issues: audit.issues, ...(audit.details.length ? { details: audit.details.map(({ message: _m, ...d }) => d) } : {}), ...(audit.held ? { held: audit.held } : {}), ...(audit.notes ? { notes: audit.notes.map(n => n.text) } : {}) } };
     if (dryRun) {
       let img; try { img = await picture({ project: next, mode: 'sheet', times: [0, 0.2, 0.4, 0.6, 0.8, 1].map(f => f * next.duration) }); } catch { /* no picture */ }
       return { ok: true, dryRun: 'nothing was changed', label: text, rev: summary.rev, ...report, _image: img?.image };
@@ -248,8 +249,11 @@ export function buildServer() {
       'Use these tools whenever the user talks about their scene, shot, camera or FrameZero, even in casual words ("make the camera circle the person"). ' +
       'All tools edit ONE live project that is mirrored instantly into the studio window on the user\'s screen. The user is usually not a 3D expert: describe results in plain words, not coordinates. ' +
       'Start with studio_open + studio_get_state. Units: metres, degrees, seconds. Axes: +Y up, -Z is "into the scene", an object faces local +Z (its white dot). A position is the middle of an object\'s underside (its base), so y = 0 stands on the ground. ' + CLOCKS + ' ' +
-      'To build or rebuild a scene use ONE studio_apply_scene call: it returns the camera check and a storyboard picture. For products start from the starter product_tabletop. Look at your work with studio_preview; fix "too fast" with studio_fit_to_rig. ' +
-      'Prefer studio_camfix / studio_apply_move for camera changes, check studio_audit, then studio_compile_prompt and studio_render. studio_undo reverts the last change (yours or the user\'s).' },
+      'ORDER OF WORK: 1 set up the scene (studio_new_project with a starter kit, or ONE studio_apply_scene call; products: starter product_tabletop, a person with a prop: person_product). 2 Pin reference stills or framing targets (studio_set_stills). 3 Lock the key poses: studio_match_frame for "this must look like the still", studio_place for film words (MCU, OTS, POV, low angle); keep them with savePose. ' +
+      '4 Connect the poses with studio_move, then the props with studio_action. 5 Read the check that every write returns; repair with the suggested fix (studio_fix), never by nudging numbers by hand. 6 studio_preview with t0 and t1 to see the movement, then studio_compile_prompt and studio_render. ' +
+      'TOOL MAP: go round somebody, snap, whip, push, crane = studio_move (one call, one speed curve; built-in looks = studio_apply_move). Too long / too short = studio_retime. Faster middle = studio_set_curve channel speed. Too fast for the rig = studio_fix (moves) or studio_fit_to_rig (ordinary keys). Small camera correction = studio_camfix; small object correction = studio_objfix. Somebody holds, throws, catches, passes or puts down something = studio_action. Label to the lens = studio_action face_camera or endFacing. Something hangs in the air = throw with hang, or studio_set_time_warp with object. Sharp on one thing while aiming at another = focusTarget. Try first = dryRun. Keep a version = studio_checkpoint. ' +
+      'DON\'T: build an orbit from many studio_set_keyframes keys (it stutters or goes through the person); put robo_snap on every key (it brakes at each one); fake a hand with object positions; answer "over the limit" by shifting keys around; use mode "replace" to change one key; guess coordinates for a framing you can name. ' +
+      'Every write says in words what is in frame and returns rev; if the user changed something meanwhile, a write that would overwrite it is refused: read the state again. left / right of a person are their OWN left and right. studio_undo reverts the last change (yours or the user\'s).' },
   );
 
   // 1. open ------------------------------------------------------------------
@@ -358,6 +362,77 @@ export function buildServer() {
     if (full) out.project = project;
     return out;
   });
+
+  // 4b. camera as gestures, time, fixes ---------------------------------------
+  tool(server, 'studio_move', 'THE tool for camera moves: one gesture from a start pose to an end pose with ONE speed curve, however far it goes. orbit / arc run round a person or object (never through it); robo_snap = fast start, hard brake; overshoot swings past and settles. Poses can be names ("F0030" finds a saved pose, marker or still). Example, a snap orbit round her right side: {type:"orbit", from:"F0030", to:"F0020", around:"woman", direction:"right", t0:0, duration:1.2, profile:{type:"robo_snap",overshoot:0.04}, clear:"shot"}. Returns peak m/s and °/s, the shortest time it could take, the closest distance, and what is in frame at both ends.', {
+    ...moveShape,
+  }, async (a) => mutate((r) => `${r.move.name} ${r.move.t0}–${r.move.t1}s`, (p) => ops.cameraMove(p, a)));
+
+  tool(server, 'studio_retime', 'Make a stretch of the take longer or shorter in one call. scope all (default): camera, props, actions, cuts, notes, markers and speed changes keep step, and what comes after moves along, so the take gets longer / shorter. camera / objects: only those, the rest stays. To speed up only the middle of a move, use studio_set_curve with channel speed.', {
+    ...rangeShape, newDuration: z.number().positive().optional().describe('New length of the stretch in seconds'), scale: z.number().positive().optional().describe('Instead: 0.5 = half as long = twice as fast'),
+    scope: z.enum(['all', 'camera', 'objects']).optional(), object: z.string().optional().describe('Only this object'), ripple: z.boolean().optional().describe('camera / objects: also push their later keys along'),
+  }, async (a) => mutate((r) => `Retimed ${r.retimed.from.join('–')}s → ${r.retimed.to.join('–')}s`, (p) => ops.retimeRange(p, a)));
+
+  tool(server, 'studio_fix', 'Apply one fix the check suggests. lengthen = give a too-fast move the time it needs (everything moves along); reduce_sweep = shorter turn in the same time; soften = flatten its speed to the rig limits; allow_overlimit = AI-only shot, the limits become a note; slow_prop = give a too-fast prop enough time; idle = let a frozen prop sway a little.', {
+    how: z.enum(ops.FIXES), t: z.number().min(0).optional().describe('A time inside the move / problem'), object: z.string().optional().describe('slow_prop, idle: the prop'), amount: z.number().positive().optional().describe('Own value: seconds (lengthen, slow_prop), degrees (reduce_sweep), strength (idle)'),
+  }, async (a) => mutate((r) => `Fix: ${r.fixed}`, (p) => ops.applyFix(p, a)));
+
+  tool(server, 'studio_set_curve', 'Shape how something speeds up and slows down between two keys. channel "speed" = the one speed curve of a whole camera move (e.g. points [[0,0],[0.3,0.1],[0.6,0.85],[1,1]] = fast middle). Also lens, roll, pos, aim for ordinary keys; angle, radius, height for an orbit; pos, rot, scale, opacity, emission for an object.', {
+    channel: z.enum(ops.CURVE_CHANNELS), t: z.number().min(0).optional().describe('Time of the key (or move) where it starts; default the first'), object: z.string().optional(), curve: curve.optional().describe('[x1, y1, x2, y2] handles, or points [[time, progress], …] from [0,0] to [1,1]'), preset: z.string().optional().describe('linear, ease, ease_in, ease_out, early, late, none; for speed: smooth, robo_snap, trapezoid, s_curve, linear, ease_in, ease_out'),
+  }, async (a) => mutate((r) => `Curve: ${r.set}`, (p) => ops.setCurve(p, a)));
+
+  tool(server, 'studio_get_curves', 'Numbers over time, like a graph: camera speed (m/s) and turning (°/s) with the rig limits and peaks, distance to the subject, lens, focus, roll, position; or with object: its position, rotation and speed.', {
+    t0: z.number().min(0).optional(), t1: z.number().min(0).optional(), samples: z.number().int().min(2).max(240).optional().describe('Default 25'), object: z.string().optional(),
+  }, async (a) => ops.getCurves((await getLive()).project, a));
+
+  // 4c. placing and matching ---------------------------------------------------
+  tool(server, 'studio_place', 'Put the camera (or an object) somewhere in film words instead of coordinates, as a key at t. Camera examples: {on:"woman", size:"MCU", side:"front-left", angle:"low"}; {setup:"OTS", over:"woman.shoulder_R", on:"bottle", lens:28}; {setup:"POV", over:"woman", on:"bottle"}; {setup:"two_shot", on:["anna","ben"]}; {rel:"woman.head", side:"front-left", distance:1, height:"low", look:"up 20"}. across / down put the target elsewhere in the frame (%). Object example: {place:"bottle", rel:"table.top"}. left / right are always the person\'s OWN left and right. Parts: person head, face, eyes, chest, shoulder_L, hand_R…; objects top, front, label…; cars driver, bonnet, wheel_FL….', {
+    place: z.string().optional().describe('"camera" (default) or an object id'), t: z.number().min(0).optional(),
+    on: z.union([z.string(), z.array(z.string()).length(2)]).optional().describe('What to film'), size: z.enum(Object.keys(ops.SHOT_SIZES)).optional().describe('ECU, CU, MCU, MS, MLS, FS (full), WS (wide), EWS'),
+    angle: z.enum(Object.keys(ops.ANGLES)).optional(), side: z.enum(ops.SIDES).optional(), setup: z.enum(['OTS', 'POV', 'two_shot', 'insert']).optional(), over: z.string().optional().describe('OTS: whose shoulder; POV: whose eyes'),
+    rel: z.string().optional().describe('Place it relative to this object or part'), distance: z.number().positive().optional(), height: z.union([z.number(), z.enum(['floor', 'low', 'eye', 'high'])]).optional(), look: z.union([z.string(), z.number()]).optional().describe('Tilt: "up 20" or -10'),
+    lens: z.number().min(8).max(300).optional(), across: z.number().optional(), down: z.number().optional(), facing: z.string().optional().describe('Objects: "camera" or an object id'), savePose: z.string().optional().describe('Also keep it as a named pose for studio_move'),
+  }, async (a) => mutate((r) => (r.camera ? `Placed the camera at ${r.t}s` : r.placed), (p) => ops.placeIt(p, a)));
+
+  tool(server, 'studio_match_frame', 'Solve the camera so that things sit exactly where you want them in the picture, for example like in a reference still: {t:0.5, targets:[{object:"woman.face",x:58,y:30},{object:"bottle",x:35,y:31,heightPct:44}], constraints:{camHeight:[0.9,1.1], mustSeeFace:true}}. x / y in % from the left / top, heightPct = height of the object in % of the frame. If no camera can do it with the prop where it is, the prop is moved within arm\'s reach (moveProp:false forbids that). Writes the camera key and returns what was reached per target.', {
+    t: z.number().min(0).optional(), image: z.string().optional().describe('Name of a pinned still: uses its time, and keeps the targets with it for the score in the window'), targets: z.array(targetShape).max(8).optional(), constraints: constraintShape.optional(),
+    moveProp: z.union([z.boolean(), z.string()]).optional(), apply: z.boolean().optional().describe('false = only solve'), savePose: z.string().optional(),
+  }, async (a) => mutate((r) => `Matched the frame at ${r.t}s (${r.worstErrorPct}% off at most)`, (p) => ops.matchFrame(p, a)));
+
+  tool(server, 'studio_set_stills', 'Pin reference pictures (PNG, JPG, WebP on this computer) to moments of the take. The user sees them over the shot (key R) with a match score. Only use files the user named. Also saves named camera poses.', {
+    add: z.array(z.object({ name: z.string().max(40).describe('e.g. "F0030"'), file: z.string().optional().describe('Full path of the picture'), t: z.number().min(0).optional().describe('Default: the marker with that name'), targets: z.array(targetShape).optional() }).strict()).optional(),
+    remove: z.array(z.string()).optional(), savePoses: z.array(z.object({ name: z.string().max(40), t: z.number().min(0) }).strict()).optional().describe('Keep the camera at time t as a named pose'), removePoses: z.array(z.string()).optional(),
+  }, async ({ add = [], remove, savePoses, removePoses }) => {
+    await ensureServer(); const list = [];
+    for (const s of add) {
+      if (!s.file) { list.push(s); continue; }
+      if (!fs.existsSync(s.file)) throw new Error(`File not found: ${s.file}`); if (fs.statSync(s.file).size > 40 * 1024 * 1024) throw new Error(`${path.basename(s.file)} is larger than 40 MB`);
+      const r = (await api('/api/stills', { method: 'POST', body: { filename: path.basename(s.file), data: fs.readFileSync(s.file).toString('base64') }, timeoutMs: 60000 })).data; if (!r.ok) throw new Error(r.error);
+      list.push({ ...s, file: r.file });
+    }
+    return mutate((r) => `Stills: ${r.stills.map(s => s.name).join(', ') || 'none'}`, (p) => { let r = ops.setStills(p, { add: list, remove }); if (savePoses || removePoses) r = { ...r, ...ops.setPoses(r.project, { save: savePoses || [], remove: removePoses || [] }), stills: r.stills }; return r; });
+  });
+
+  tool(server, 'studio_checkpoint', 'Keep the project as it is now under a name ("before snap orbit"), list the kept ones, or go back to one. Going back is itself one undo step.', {
+    save: z.string().max(60).optional(), restore: z.string().optional(), list: z.boolean().optional(),
+  }, async ({ save, restore }) => {
+    const { project, summary } = await getLive();
+    if (save && restore) throw new Error('Use save or restore, not both in one call');
+    if (save) { const r = (await api('/api/checkpoints', { method: 'POST', body: { name: save, project } })).data; if (!r.ok) throw new Error(r.error); return { ok: true, saved: save, rev: summary.rev }; }
+    if (restore) { const r = (await api(`/api/checkpoints?project=${encodeURIComponent(project.name)}&name=${encodeURIComponent(restore)}`)).data; if (!r.ok) throw new Error(r.error); const next = ops.normalizeProject(r.project), d = diffProjects(project, next), live = await pushLive(next, `Back to checkpoint "${restore}"`); return { ok: true, restored: restore, rev: live.rev, changed: shortList([...d.added.map(x => `brought back ${x}`), ...d.changed, ...d.removed.map(x => `removed ${x}`)], 15) }; }
+    return { checkpoints: (await api(`/api/checkpoints?project=${encodeURIComponent(project.name)}`)).data.items.map(i => i.name) };
+  });
+
+  // 4d. props ------------------------------------------------------------------
+  tool(server, 'studio_action', 'THE tool for what people do with props: hold, toss, throw, catch, hand_off, place, drop, spin_reveal, float, plus rules (face_camera, face_object, keep_upright, spin, idle). Flights are real parabolas, hands wind up, give way and sway by themselves, and the video prompt says it in words. Example, catch and keep: [{action:"catch",object:"bottle",by:"woman.hand_L",t0:0.5},{action:"hold",object:"bottle",by:"woman.hand_L",t0:0.5}]. Right hand to left hand with a flip: [{action:"hold",object:"bottle",by:"woman.hand_R",t0:0},{action:"toss",object:"bottle",t0:0.6,from:{attach:"woman.hand_R"},to:{attach:"woman.hand_L"},apexHeight:0.45,flightTime:0.5,spin:{axis:"end_over_end",turns:1}}]. Actions add up; send an id to change one. A prop that has its own movement keys up to a catch keeps them.', {
+    actions: z.array(actionShape).optional(), remove: z.array(z.string()).optional().describe('Action ids'), replace: z.boolean().optional().describe('true = these are all the actions of the project'),
+  }, async (a) => mutate((r) => `Actions: ${r.set.join(', ') || 'removed'}`, (p) => ops.setActions(p, a)));
+
+  tool(server, 'studio_objfix', 'Nudge objects like camfix nudges the camera. nudge (amount metres, direction toward_camera, away_from_camera, up, down, screen_left, screen_right, forward, back, own_left, own_right, x, y, z), turn (amount degrees, axis), scale, shift_keys (by seconds, objects:[…], ripple), copy_keys (to), mirror_keys, pivot (base | middle | top), and rules: face_camera, face_object, keep_upright, spin, idle, remove_rules. With t or t0 / t1 only the keys there change; without, the whole take.', {
+    object: z.string(), op: z.enum(ops.OBJFIX_OPS), t: z.number().min(0).optional(), t0: z.number().min(0).optional(), t1: z.number().min(0).optional(), amount: z.number().optional(), direction: z.string().optional(), axis: z.enum(['x', 'y', 'z']).optional(),
+    by: z.number().optional().describe('Seconds'), objects: z.array(z.string()).optional(), ripple: z.boolean().optional(), to: z.string().optional(), offset: vec3.optional(), about: z.number().optional().describe('mirror_keys: the line to mirror at, metres'), pivot: z.union([z.string(), z.number()]).optional(),
+    target: z.string().optional(), turns: z.number().optional(), maxTurnRate: z.number().positive().optional(), weight: z.number().min(0).max(1).optional(),
+  }, async (a) => mutate((r) => `Object fix: ${r.changed || a.op}`, (p) => ops.objfix(p, a)));
 
   // 5. objects ---------------------------------------------------------------
   tool(server, 'studio_set_objects', 'Add, update or remove scene objects: hero pills (people), boxes, pillars, cones, vehicles, cylinders, spheres, planes, studio coves, imported models, light markers and glowing effects (cues). Also sets the tracked subject. Every position is the middle of the underside. A field that does nothing for that kind is refused by name.', {
@@ -484,12 +559,19 @@ export function buildServer() {
   });
 
   // 13. render ---------------------------------------------------------------
-  tool(server, 'studio_preview', 'Look at one moment right now: a small picture of the live project at playback time t, usually in well under a second. No file is written. Use it after every visual change.', {
-    t: z.number().min(0).describe('PLAYBACK seconds'), width: z.number().int().min(160).max(1280).optional().describe('Pixels (default 640)'),
+  tool(server, 'studio_preview', 'Look at the live project. t = one moment (a small picture, no file). t0 + t1 = a stretch of movement: a strip of moments, the map from above with the trails of camera and props (dots = even time steps: far apart = fast), and a small looping GIF in exports/. Use it after every visual change; use t0 / t1 for moves, throws and catches. Also says in words what is in frame.', {
+    t: z.number().min(0).optional().describe('PLAYBACK seconds'), t0: z.number().min(0).optional().describe('With t1: look at a whole stretch instead'), t1: z.number().min(0).optional(), panels: z.number().int().min(3).max(12).optional().describe('With t0 / t1: pictures in the strip (default 8)'), gif: z.boolean().optional().describe('With t0 / t1: false = no GIF file'),
+    width: z.number().int().min(160).max(1280).optional().describe('Pixels (default 640)'),
     look: z.enum(['hybrid', 'depth', 'greybox', 'sketch']).optional().describe('Only for this picture'),
-  }, async ({ t, width = 640, look }) => {
+  }, async ({ t, t0, t1, panels, gif, width = 640, look }) => {
+    if (t0 !== undefined || t1 !== undefined) {
+      const { project } = await getLive(), a = t0 ?? 0, b = Math.min(t1 ?? project.duration, project.duration); if (!(b > a + 0.05)) throw new Error('t1 must be after t0');
+      const r = await picture({ project: look ? { ...project, look } : project, mode: 'motion', t0: a, t1: b, panels, gif }, false), au = ops.runPhysicsAudit(project);
+      return { ok: true, from: a, to: b, strip: r.times, framing: { [`${a}s`]: ops.framingReport(project, a).slice(0, 4).map(f => f.text), [`${+b.toFixed(2)}s`]: ops.framingReport(project, b).slice(0, 4).map(f => f.text) }, moves: au.moves?.filter(m => m.t1 > a && m.t0 < b), ...(r.gif ? { gif: r.gif } : {}), pictures: 'first the strip, then the map from above', _images: [r.image, r.map] };
+    }
+    if (t === undefined) throw new Error('Give t for one moment, or t0 and t1 for a stretch');
     const { project } = await getLive(), r = await picture({ project: look ? { ...project, look } : project, mode: 'preview', t: Math.min(t, project.duration), width });
-    return { ok: true, t, width: r.width, height: r.height, now: ops.activeObjects(project, t), _image: r.image };
+    return { ok: true, t, width: r.width, height: r.height, now: ops.activeObjects(project, t), framing: ops.framingReport(project, Math.min(t, project.duration)).slice(0, 6).map(f => f.text), _image: r.image };
   });
 
   tool(server, 'studio_render', 'Render the live project. The picture comes back inline and as a file in exports/. modes: still (2K PNG, DOF + adaptive 9–64-sample motion blur), still4k, depth (crisp B&W depth PNG), sheet (storyboard: 12 even steps, or times[], or useMarkers; each panel shows its time, what the objects are doing, and a red border when the camera breaks a rig limit), mp4 (full take or start/end slice; the inline picture is 6 frames from the finished file). Times are PLAYBACK seconds.', {

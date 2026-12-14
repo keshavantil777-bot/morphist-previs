@@ -105,7 +105,8 @@ export function anchorPoint(p, ref, storyT) {
   if (!anchorNames(o).includes(part)) return null;
   if (o.kind === 'pill') return toWorld(bodyAt(p, o, storyT), personParts(o).points[part]);
   const f = PARTS[part], st = drivenState(o, storyT) || evaluateKeys(o, storyT, p.duration), z = (o.size || [1, 1, 1]).map(v => v * (st.scale ?? 1));
-  return add(add(st.pos, [0, o.anchor === 'center' ? 0 : z[1] / 2, 0]), rotate([f[0] * z[0], (f[1] - 0.5) * z[1], f[2] * z[2]], st.rot));
+  const c = o.pivot ?? 0.5;
+  return add(add(st.pos, [0, o.anchor === 'center' ? 0 : z[1] * c, 0]), rotate([f[0] * z[0], (f[1] - c) * z[1], f[2] * z[2]], st.rot));
 }
 /** Same order as the picture: roll, then tilt, then turn. */
 function rotate(v, rot) {
