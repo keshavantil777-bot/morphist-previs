@@ -10,8 +10,8 @@ import { bezier, isBezier, monotoneCurve } from './profiles.js';
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
-export const OBJECT_KINDS = ['pill', 'box', 'pillar', 'cone', 'vehicle', 'cue', 'cylinder', 'sphere', 'plane', 'cove', 'mesh', 'light'];
-export const CUE_SHAPES = ['sphere', 'box', 'strip', 'disc', 'ring', 'burst', 'cone'];
+export const OBJECT_KINDS = ['pill', 'box', 'pillar', 'cone', 'vehicle', 'cue', 'cylinder', 'sphere', 'plane', 'gap', 'mesh', 'light'];
+export const CUE_SHAPES = ['sphere', 'box'];   // THE SHAPE LAW: a glowing ball or a flat glowing slab, nothing else
 export const LIGHT_ROLES = ['key', 'rim', 'strip', 'fill'];
 export const RENDER_IN = ['both', 'previz', 'export'];
 export const OBJECT_EASINGS = ['linear', 'ease', 'catmull', 'hold', 'robo_snap', 'slam', 'bounce', 'ease_in', 'ease_out', 'custom'];
@@ -108,7 +108,7 @@ export function evaluateObject(obj, storyT, duration) { return drivenState(obj, 
 /** The same from its own keys only, before actions and rules. */
 export function evaluateKeys(obj, storyT, duration) {
   const keys = keysOf(obj), pos = keysPos(obj, storyT, duration);
-  const rest = { pos, rot: [0, (obj.rotY || 0) * 180 / Math.PI, 0], scale: 1, visible: true, opacity: defaultOpacity(obj), emission: 1 };
+  const rest = { pos, rot: [0, (obj.rotY || 0) * 180 / Math.PI, 0], scale: 1, visible: true, opacity: 1, emission: 1 };
   if (!keys) return rest;
   const i = keyIndexAt(keys, storyT), before = storyT < keys[0].t - 1e-6;
   // before the first key everything is in its first-key state
@@ -122,7 +122,6 @@ export function evaluateKeys(obj, storyT, duration) {
     emission: Math.max(0, channelAt(keys, i, storyT, 'emission', 1)[0]),
   };
 }
-const defaultOpacity = (o) => (o.kind === 'cue' && o.shape === 'cone' ? 0.35 : 1);
 
 // ---------------------------------------------------------------------------
 // Anchors and body
@@ -146,16 +145,6 @@ export function cueWindow(o, duration) {
   const a = o.cueStart ?? 0;
   return [a, o.cueEnd ?? duration];
 }
-/** 0..1 through the effect's life: rings grow and bursts spray with it. Uses visible keys when there is no cue window. */
-export function cueProgress(o, t, storyT, duration) {
-  let [a, b] = cueWindow(o, duration), now = t;
-  if (o.cueStart === undefined && o.cueEnd === undefined && hasChannel(o, 'visible')) {
-    const ks = o.keyframes, on = ks.filter(k => k.visible === true && k.t <= storyT + 1e-6).pop() || ks.find(k => k.visible === true);
-    const off = on && ks.find(k => k.visible === false && k.t > on.t);
-    a = on?.t ?? 0; b = off?.t ?? duration; now = storyT;
-  }
-  return clamp((now - a) / Math.max(b - a, 1e-3), 0, 1);
-}
 
 /** Everything the renderer needs at playback time t. `pass`: 'director' | 'final' (studio window) | 'export'. */
 export function renderStateAt(o, t, storyT, duration, pass = 'final') {
@@ -163,9 +152,6 @@ export function renderStateAt(o, t, storyT, duration, pass = 'final') {
   if (o.kind === 'cue') {
     const [a, b] = cueWindow(o, duration);
     if (t < a || t > b) s.visible = false;
-    s.progress = cueProgress(o, t, storyT, duration);
-    // a shockwave or spray that never fades would simply vanish: fade it unless the opacity is keyed
-    if ((o.shape === 'ring' || o.shape === 'burst') && !hasChannel(o, 'opacity')) s.opacity = 1 - s.progress * s.progress;
     if (s.opacity < 0.01) s.visible = false;
   }
   if (o.kind === 'light') { if (pass !== 'director') s.visible = false; }
@@ -236,11 +222,11 @@ export function playbackAtStory(project, storyT) {
 // ---------------------------------------------------------------------------
 // Starting sizes for new objects (shared by the studio window and Claude's tools)
 // ---------------------------------------------------------------------------
-const SIZES = { pill: [0.5, 1.8, 0.36], box: [3, 4, 3], pillar: [0.4, 4, 0.4], cone: [1.8, 5, 1.8], vehicle: [1.85, 1.45, 4.3], cue: [0.65, 0.65, 0.65],
-  cylinder: [1, 1, 1], sphere: [1, 1, 1], plane: [6, 0.002, 6], cove: [12, 6, 10], mesh: [1, 1, 1], light: [0.8, 0.8, 0.1] };
+const SIZES = { pill: [0.5, 1.8, 0.35], box: [3, 4, 3], pillar: [0.4, 4, 0.4], cone: [1.8, 5, 1.8], vehicle: [1.85, 1.45, 4.3], cue: [0.65, 0.65, 0.65],
+  cylinder: [1, 1, 1], sphere: [1, 1, 1], plane: [6, 0.002, 6], gap: [3, 2, 3], mesh: [1, 1, 1], light: [0.8, 0.8, 0.1] };
 const TABLETOP_SIZES = { pill: [0.12, 0.3, 0.12], box: [0.3, 0.2, 0.3], pillar: [0.06, 0.5, 0.06], cone: [0.2, 0.3, 0.2], vehicle: [0.08, 0.06, 0.18], cue: [0.15, 0.15, 0.15],
-  cylinder: [0.4, 0.2, 0.4], sphere: [0.15, 0.15, 0.15], plane: [3, 0.002, 3], cove: [8, 3, 6], mesh: [0.3, 0.3, 0.3], light: [0.3, 0.3, 0.04] };
-const CUE_SIZES = { sphere: [0.65, 0.65, 0.65], box: [0.5, 0.5, 0.5], strip: [1.2, 0.06, 0.06], disc: [1, 0.02, 1], ring: [0.3, 0.04, 2], burst: [2, 0.8, 0.04], cone: [1.2, 2, 1.2] };
+  cylinder: [0.4, 0.2, 0.4], sphere: [0.15, 0.15, 0.15], plane: [3, 0.002, 3], gap: [0.4, 0.3, 0.4], mesh: [0.3, 0.3, 0.3], light: [0.3, 0.3, 0.04] };
+const CUE_SIZES = { sphere: [0.65, 0.65, 0.65], box: [1, 2.2, 0.05] };
 export function starterSize(kind, shape = null, tabletop = false) {
   if (kind === 'cue' && shape) return CUE_SIZES[shape].map(v => +(v * (tabletop ? 0.2 : 1)).toFixed(4));
   return [...(tabletop ? TABLETOP_SIZES : SIZES)[kind]];

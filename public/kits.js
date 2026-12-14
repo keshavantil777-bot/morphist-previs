@@ -4,15 +4,15 @@ import { createStarterScene as builtIn, repairProject } from './presets.js';
 import { cameraMove, setActions } from './shot_tools.js';
 
 const thing = (id, name, kind, size, pos, more = {}) => ({ id, name, kind, color: '#888888', size, posStart: pos, posEnd: more.to || pos, rotY: 0, ...more, to: undefined });
-const person = (id, name, color, pos, more = {}) => thing(id, name, 'pill', [0.45, 1.7, 0.3], pos, { color, facingDot: true, body: 'mannequin', ...more });
+const person = (id, name, color, pos, more = {}) => thing(id, name, 'pill', [0.5, 1.75, 0.35], pos, { color, facingDot: true, ...more });
 const key = (t, pos, aim, lens = 35, more = {}) => ({ t, pos, aim, lens, roll: 0, aperture: 2.8, focusDist: null, easing: 'ease', ...more });
 const base = (name, more) => ({ ...builtIn('minimal_void'), name, notes: [], markers: [], cuts: [], timeWarps: [], rigRegions: [], trackedSubject: null, ...more });
 
 const BUILD = {
   person_product() {
     let p = base('person_product', { duration: 5, rig: 'robo_arm', objects: [
-      person('woman', 'Woman', '#c96a5b', [0, 0, 0], { size: [0.45, 1.65, 0.3] }),
-      thing('product', 'Product', 'cylinder', [0.08, 0.24, 0.08], [0.2, 1.1, 0.4], { color: '#4f7cc9', highlight: true, sides: 24 }),
+      person('woman', 'Woman', '#c96a5b', [0, 0, 0], { size: [0.5, 1.65, 0.35] }),
+      thing('product', 'Product', 'cylinder', [0.08, 0.24, 0.08], [0.2, 1.1, 0.4], { color: '#4f7cc9', highlight: true }),
       thing('table', 'Side table', 'box', [0.6, 0.72, 0.5], [1.15, 0, 0.1]),
       thing('wall', 'Back wall', 'box', [26, 8, 0.2], [4, 0, -3.6]),
     ], keyframes: [key(0, [0.5, 1.35, 2.3], [0, 1.25, 0.1], 40)], notes: [{ t0: 0, t1: 5, text: 'She tosses the product from her right hand to her left and shows it to the camera.' }] });
@@ -30,7 +30,7 @@ const BUILD = {
   car_road() {
     return base('car_on_road', { duration: 6, rig: 'fpv_drone', trackedSubject: 'car', depthFar: 60, objects: [
       thing('car', 'Car', 'vehicle', [1.85, 1.45, 4.3], [0, 0, 0], { color: '#c96a5b', highlight: true, to: [0, 0, 48] }),
-      thing('road', 'Road', 'plane', [9, 0.002, 160], [0, 0.002, 30]), thing('kerb_L', 'Kerb left', 'box', [0.3, 0.16, 160], [4.7, 0, 30]), thing('kerb_R', 'Kerb right', 'box', [0.3, 0.16, 160], [-4.7, 0, 30]),
+      thing('road', 'Road', 'plane', [9, 0.002, 160], [0, 0.002, 30]),
       ...[0, 1, 2, 3].flatMap(i => [thing(`house_L${i}`, 'Building', 'box', [8, 9 + (i * 5) % 8, 13], [11.5, 0, -8 + i * 24]), thing(`house_R${i}`, 'Building', 'box', [8, 8 + (i * 7) % 9, 13], [-11.5, 0, 4 + i * 24])]),
       ...[0, 1, 2, 3].map(i => thing(`tree_${i}`, 'Tree', 'cone', [1.8, 4.5, 1.8], [-6, 0, -6 + i * 18])),
     ], keyframes: [key(0, [2.6, 1.1, -7.2], [0, 0.8, 0], 28, { easing: 'ease' }), key(3, [2.9, 1.9, 19.5], [0, 0.8, 24], 28, { easing: 'ease' }), key(6, [3.2, 1.2, 55], [0, 0.8, 48], 28)].map((k, i, l) => ({ ...k, easing: 'catmull', aim: l[i].aim })), notes: [{ t0: 0, t1: 6, text: 'The car drives through the city; the camera chases it, comes alongside and overtakes.' }] });
@@ -56,17 +56,17 @@ const BUILD = {
   },
   food_drink() {
     const p = base('food_and_drink', { duration: 6, rig: 'probe_macro', sceneScale: 'tabletop', depthNear: 0.05, depthFar: 2.5, objects: [
-      thing('dish', 'Dish', 'cylinder', [0.17, 0.06, 0.17], [0, 0.015, 0], { color: '#c96a5b', highlight: true, sides: 32 }), thing('plate', 'Plate', 'cylinder', [0.27, 0.015, 0.27], [0, 0, 0], { sides: 48 }),
-      thing('glass', 'Glass', 'cylinder', [0.07, 0.14, 0.07], [0.22, 0, -0.1], { color: '#4f7cc9', highlight: true, sides: 32 }), thing('counter', 'Counter', 'box', [1.6, 0.04, 0.9], [0, -0.04, -0.1]), thing('backdrop', 'Backdrop', 'cove', [4, 2, 3], [0, -0.04, 0]),
+      thing('dish', 'Dish', 'cylinder', [0.17, 0.06, 0.17], [0, 0.015, 0], { color: '#c96a5b', highlight: true }), thing('plate', 'Plate', 'cylinder', [0.27, 0.015, 0.27], [0, 0, 0], { sides: 48 }),
+      thing('glass', 'Glass', 'cylinder', [0.07, 0.14, 0.07], [0.22, 0, -0.1], { color: '#4f7cc9', highlight: true }), thing('counter', 'Counter', 'box', [1.6, 0.04, 0.9], [0, -0.04, -0.1]), thing('backdrop', 'Backdrop', 'box', [4, 2, 0.1], [0, 0, -1.45]),
       thing('key_light', 'Key light', 'light', [0.4, 0.4, 0.05], [-0.7, 0.8, -0.4], { light: 'key', color: '#fff1dc' }),
     ], keyframes: [key(0, [-0.3, 0.1, 0.32], [0, 0.05, 0], 50, { aperture: 4 })], notes: [{ t0: 0, t1: 6, text: 'A slow macro slide past the dish, ending on the glass.' }] });
     return cameraMove(p, { type: 'arc', around: 'dish', amount: 60, t0: 0, duration: 6, to: { pos: [0.2, 0.13, 0.36], aim: [0.1, 0.06, -0.04], lens: 45, aperture: 4 }, direction: 'counterclockwise', profile: 'linear', name: 'Macro slide' }).project;
   },
   crowd_event() {
-    const crowd = []; for (let r = 0; r < 6; r++) for (let c = 0; c < 7; c++) { const j = Math.sin(r * 12.9 + c * 78.2) * 0.22; crowd.push(thing(`guest_${r}_${c}`, 'Guest', 'pillar', [0.42, 1.62 + j * 0.4, 0.3], [(c - 3) * 1.05 + j, 0, 3.6 + r * 1.05 + j * 0.6])); }
     const p = base('crowd_event', { duration: 7, rig: 'fpv_drone', depthFar: 40, objects: [
       person('performer', 'Performer', '#c96a5b', [0, 0.9, -1.2]), thing('stage', 'Stage', 'box', [8, 0.9, 4], [0, 0, -2]), thing('screen', 'Screen', 'box', [7, 3.6, 0.2], [0, 0.9, -4.3]),
-      ...[-4.6, 4.6].map((x, i) => thing(`tower_${i}`, 'Light tower', 'pillar', [0.4, 6, 0.4], [x, 0, -1])), ...crowd,
+      ...[-4.6, 4.6].map((x, i) => thing(`tower_${i}`, 'Light tower', 'pillar', [0.4, 6, 0.4], [x, 0, -1])),
+      thing('crowd', 'Crowd', 'gap', [8, 1.7, 7], [0, 0, 6.2], { color: '#000000' }),
     ], keyframes: [key(0, [0, 3.2, 14], [0, 2, -1.2], 24)], notes: [{ t0: 0, t1: 7, text: 'The camera flies over the crowd towards the performer on stage.' }] });
     return cameraMove(p, { type: 'path', t0: 0, duration: 7, to: { pos: [1.2, 2.5, 2.2], aim: [0, 2.2, -1.2], lens: 28 }, through: [{ pos: [0.3, 3.4, 8] }], aimAt: 'performer.chest', profile: 'smooth', name: 'Fly over the crowd' }).project;
   },

@@ -374,7 +374,7 @@ export function buildServer() {
   }, async (a) => mutate((r) => `Retimed ${r.retimed.from.join('–')}s → ${r.retimed.to.join('–')}s`, (p) => ops.retimeRange(p, a)));
 
   tool(server, 'studio_fix', 'Apply one fix the check suggests. lengthen = give a too-fast move the time it needs (everything moves along); reduce_sweep = shorter turn in the same time; soften = flatten its speed to the rig limits; allow_overlimit = AI-only shot, the limits become a note; slow_prop = give a too-fast prop enough time; idle = let a frozen prop sway a little.', {
-    how: z.enum(ops.FIXES), t: z.number().min(0).optional().describe('A time inside the move / problem'), object: z.string().optional().describe('slow_prop, idle: the prop'), amount: z.number().positive().optional().describe('Own value: seconds (lengthen, slow_prop), degrees (reduce_sweep), strength (idle)'),
+    how: z.enum(ops.FIXES), t: z.number().min(0).optional().describe('A time inside the move / problem'), object: z.string().optional().describe('slow_prop: the prop'), amount: z.number().positive().optional().describe('Own value: seconds (lengthen, slow_prop), degrees (reduce_sweep)'),
   }, async (a) => mutate((r) => `Fix: ${r.fixed}`, (p) => ops.applyFix(p, a)));
 
   tool(server, 'studio_set_curve', 'Shape how something speeds up and slows down between two keys. channel "speed" = the one speed curve of a whole camera move (e.g. points [[0,0],[0.3,0.1],[0.6,0.85],[1,1]] = fast middle). Also lens, roll, pos, aim for ordinary keys; angle, radius, height for an orbit; pos, rot, scale, opacity, emission for an object.', {
@@ -424,7 +424,7 @@ export function buildServer() {
   });
 
   // 4d. props ------------------------------------------------------------------
-  tool(server, 'studio_action', 'THE tool for what people do with props: hold, toss, throw, catch, hand_off, place, drop, spin_reveal, float, plus rules (face_camera, face_object, keep_upright, spin, idle). Flights are real parabolas, hands wind up, give way and sway by themselves, and the video prompt says it in words. Example, catch and keep: [{action:"catch",object:"bottle",by:"woman.hand_L",t0:0.5},{action:"hold",object:"bottle",by:"woman.hand_L",t0:0.5}]. Right hand to left hand with a flip: [{action:"hold",object:"bottle",by:"woman.hand_R",t0:0},{action:"toss",object:"bottle",t0:0.6,from:{attach:"woman.hand_R"},to:{attach:"woman.hand_L"},apexHeight:0.45,flightTime:0.5,spin:{axis:"end_over_end",turns:1}}]. Actions add up; send an id to change one. A prop that has its own movement keys up to a catch keeps them.', {
+  tool(server, 'studio_action', 'THE tool for what people do with props: hold, toss, throw, catch, hand_off, place, drop, spin_reveal, float, plus rules (face_camera, face_object, keep_upright, spin). People stay limbless pills: "hand_L" is an invisible point the prop is carried at. Flights are real parabolas, props stay rigid, and the video prompt says it in words. Example, catch and keep: [{action:"catch",object:"bottle",by:"woman.hand_L",t0:0.5},{action:"hold",object:"bottle",by:"woman.hand_L",t0:0.5}]. Right hand to left hand with a flip: [{action:"hold",object:"bottle",by:"woman.hand_R",t0:0},{action:"toss",object:"bottle",t0:0.6,from:{attach:"woman.hand_R"},to:{attach:"woman.hand_L"},apexHeight:0.45,flightTime:0.5,spin:{axis:"end_over_end",turns:1}}]. Actions add up; send an id to change one. A prop that has its own movement keys up to a catch keeps them.', {
     actions: z.array(actionShape).optional(), remove: z.array(z.string()).optional().describe('Action ids'), replace: z.boolean().optional().describe('true = these are all the actions of the project'),
   }, async (a) => mutate((r) => `Actions: ${r.set.join(', ') || 'removed'}`, (p) => ops.setActions(p, a)));
 
@@ -435,7 +435,7 @@ export function buildServer() {
   }, async (a) => mutate((r) => `Object fix: ${r.changed || a.op}`, (p) => ops.objfix(p, a)));
 
   // 5. objects ---------------------------------------------------------------
-  tool(server, 'studio_set_objects', 'Add, update or remove scene objects: hero pills (people), boxes, pillars, cones, vehicles, cylinders, spheres, planes, studio coves, imported models, light markers and glowing effects (cues). Also sets the tracked subject. Every position is the middle of the underside. A field that does nothing for that kind is refused by name.', {
+  tool(server, 'studio_set_objects', 'Add, update or remove scene objects: hero pills (people), boxes, pillars, cones, vehicles, cylinders, spheres, planes, black gaps, imported models, light markers and timed flashes (cues). THE SHAPE LAW: one plain primitive per thing, real metres; never assemble limbs, car details, foliage, furniture detail, particles, fluids or crowds. Use ONE gap where smoke, water, fire or a crowd belongs. Also sets the tracked subject. Every position is the middle of the underside. A field that does nothing for that kind is refused by name.', {
     ...objectsShape,
   }, async (a) => mutate(
     (r) => `Objects: ${r.touched.length ? 'set ' + r.touched.join(', ') : ''}${r.removed.length ? ' removed ' + r.removed.join(', ') : ''}${a.trackedSubject !== undefined ? ` · tracking ${a.trackedSubject || 'off'}` : ''}`.trim(),

@@ -1,3 +1,42 @@
+# ⛔ SACRED SHAPE & PREVIS LAW (NEVER VIOLATE)
+
+**FrameZero is an optical signal generator for AI image and video models, NOT a 3D modelling app.**
+A 3D reference carries TWO signals: (1) camera / depth / optics, (2) silhouette / motion. **AI models copy BOTH.** Limbs, sculpted cars,
+leaves or textured props get traced into stiff plastic CGI. Dumb primitives are not a shortcut, they ARE the breakthrough: a camera and
+a depth map to follow, and nobody to copy.
+
+**GOLDEN RULE: NEVER enhance, beautify, sculpt, bevel, subdivide, rig or upgrade the silhouette of ANY blocking shape.** If a shape
+starts to look like a "nice 3D model", you have broken the studio. This outranks any wish for realism in a later request or document;
+only an explicit order from the owner to change THIS LAW may touch it. Locked by `tests/test_shapes.mjs` (part of `npm test`): never
+loosen that test to make a change pass. Shapes are built in ONE place, `public/object_mesh.js`; limits are in `public/shape_law.js`.
+
+### The complete catalog: nothing more, nothing less
+| Kind | Exactly | Never |
+| :--- | :--- | :--- |
+| **`pill`** person / hero | 1 limbless capsule (0.50 × 1.80 × 0.35 m) + 1 optional tiny white dot on +Z at eye level. **Max 2 meshes** | heads, necks, shoulders, torsos, arms, hands, fingers, legs, feet, joints, mannequins, skeletons, clothing, walk cycles, limb animation |
+| **`box`** wall, building, room, table, plinth, slab, stairs (stacked) | 1 box, no bevel | window cutouts, handles, mouldings, trims, balconies, furniture detail |
+| **`pillar` / `cylinder`** column, post, pole, pipe, round product | 1 cylinder, 12–16 segments | lamp heads, capitals, wires, brackets, tapered ornament |
+| **`cone`** tree, spire | 1 cone, 10–12 segments (a trunk cylinder only if explicitly asked) | branches, twigs, leaves, noise |
+| **`vehicle`** | 1 box + 4 cylinder wheels (2 for a bike). **Max 5 meshes** | sculpted bodies, windshields, mirrors, lights, bumpers, interiors |
+| **product** (`pill` / `box` / `cylinder` / `sphere`) | 1 bounding primitive in real proportions | sculpted caps / necks, labels, embossing. Only exception: `mesh`, the user's OWN imported file |
+| **`gap`** smoke, fire, water, rain, crowd, chaos | nothing, or 1 pure black box the AI fills in | particles, waves, billboards, fire shaders, volumetrics, crowd meshes |
+| **`cue`** flash, portal, wipe | 1 glowing sphere or flat slab, visible only in [cueStart, cueEnd] | flares, explosion meshes, rings, bursts, beams, halos |
+| **ground / `plane`** | 1 flat plane | rendered checkerboards, grid lines, road markings |
+
+(`light` is a planning marker of the 3D view; it is never in the Final Shot or an export.)
+
+### The other locked laws
+1. **Middle Gap look:** `hybrid` is the default. Surroundings = pure View-Z depth (near white, far black, normalized per shot). Subjects, hero
+   products and cues = one muted flat colour, at most ~15 % directional wrap. Zero textures, PBR, normal maps, baked light, cast shadows, AO, gloss, neon.
+2. **Real metres:** person 0.50 × 1.80 × 0.35, car 1.85 × 1.45 × 4.30, doorway 1.0 × 2.10, corridor 2.4–3.0 wide, ceiling 2.8–3.2, lane 3.5, facade 12–18.
+3. **Rigid volumes only:** position + yaw + optional tilt on clean paths. Never invent bounce, sway, wobble, limb swing, head turns or squash and stretch.
+   "hand_L", "face" … are invisible reference points (`public/body.js`), never geometry.
+4. **No z-fighting, clean exports:** coplanar faces stay ≥ 0.02 m apart (`layers()`). Guides, grids, frustums and gizmos NEVER appear in stills, depth, sheets, WebM or MP4.
+5. **Optical fidelity over geometry fidelity:** sophistication lives in lens, sensor, DOF, shutter blur, rigs, shake, cuts and speed ramps, never in meshes.
+6. **Prompt mapping is mandatory:** `compilePrompt` translates every active shape type into reality and bans primitive bleed.
+
+---
+
 # FrameZero Studio — Claude Guide
 
 Local, browser-based 3D camera / optical previs studio (vanilla Three.js r170 + Node 20+) that replaces
@@ -9,7 +48,7 @@ Not built: storyboard→project, external model API dispatch — ask before addi
 
 ## Run / Test
 ```
-npm test                  # tests/run_all.mjs → app, robust, studio (UI), mcp (stdio), previz (objects, loops, fit), acceptance (sneaker loop, ≤ 8 calls)
+npm test                  # tests/run_all.mjs → app, robust, studio (UI), mcp (stdio), previz (objects, loops, fit), acceptance (sneaker loop, ≤ 8 calls), motion, **shapes (the shape lock)**
 npm run qa -- qa_screenshots/<dir>   # stress variations A–E via MCP → stills, sheets, MP4s, UI shots
 claude mcp add framezero -- node "<repo>/mcp.mjs"   # MCP (auto-starts serve.mjs if it is not running)
 npm run install-app       # builds "FrameZero Studio.exe" (csc) + desktop shortcut; node app/make_assets.mjs remakes the icon
@@ -57,7 +96,7 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   `public/object_mesh.js` — its Three.js bodies. `public/fit_rig.js` — retimes camera keys until the rig limits hold.
 - Movement: `public/profiles.js` (speed profiles), `public/moves.js` (a move = ONE gesture stored on its first key as `key.move`,
   compiled on the fly; keys in between are `through: true`), `public/actions.js` (`project.actions`: hold, catch, toss … solved
-  into prop + hand motion), `public/body.js` (hands, arms), `public/retime.js`, `public/framing.js` (framing in words, solver),
+  into prop + hand motion), `public/body.js` (invisible reference points), `public/retime.js`, `public/framing.js` (framing in words, solver),
   `public/shot_check.js` (the camera check + fixes). `public/shot_tools.js` = the operations shared by the window AND the tools
   (project in → `{project, …}` out); `lib/shot_tools.mjs` / `lib/project_diff.mjs` only re-export.
 - Window: `public/curve_panel.js` (speed graph), `inspector.js` (panel of the picked move / point / thing / action),

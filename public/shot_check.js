@@ -34,7 +34,7 @@ export function overAllowed(project, keyT) {
 }
 
 const size = (o) => Math.max(...(o.size || [1]));
-const isProp = (o) => !['pill', 'cue', 'light', 'plane', 'cove', 'vehicle', 'cone', 'pillar'].includes(o.kind) && size(o) <= 0.6;
+const isProp = (o) => !['pill', 'cue', 'light', 'plane', 'gap', 'vehicle', 'cone', 'pillar'].includes(o.kind) && size(o) <= 0.6;
 
 /** Props near people: too violent for a hand, dead still in mid-air, or not in the hand that is meant to hold them. */
 export function propChecks(project) {
@@ -73,19 +73,6 @@ export function propChecks(project) {
         out.push({ type: 'prop_too_fast', object: o.name, objectId: o.id, t: r2(worst.s.t), segment: [a.t, b.t], value: r2(worst.spd > HAND.maxSpeed ? worst.spd : worst.acc), limit: worst.spd > HAND.maxSpeed ? HAND.maxSpeed : HAND.maxAccel, unit: worst.spd > HAND.maxSpeed ? 'm/s' : 'm/s²', suggestedSeconds: r2(Math.max(need, took)),
           message: `"${o.name}" covers ${r2(d)}m in ${r2(took)}s and ${worst.spd > HAND.maxSpeed ? `reaches ${worst.spd.toFixed(1)}m/s` : `changes speed at ${worst.acc.toFixed(0)}m/s²`}: no hand moves like that. Suggestion: ${longer}` });
       }
-    }
-    // dead still in somebody's reach, with nothing under it
-    let run = 0, best = null;
-    const rests = (s) => project.objects.some(q => { if (q === o || ['pill', 'cue', 'light'].includes(q.kind)) return false; const a = evaluateObject(q, s.st, dur).pos, top = a[1] + (['plane', 'cove'].includes(q.kind) ? 0 : q.size[1]); return Math.abs(s.p[1] - top) < 0.04 && Math.abs(s.p[0] - a[0]) <= q.size[0] / 2 + 0.05 && Math.abs(s.p[2] - a[2]) <= q.size[2] / 2 + 0.05; });
-    for (let i = 1; i < S.length; i++) {
-      const same = S[i].on && len(sub(S[i].p, S[i - 1].p)) < 2e-5 && S[i].r.every((v, c) => Math.abs(v - S[i - 1].r[c]) < 0.005);
-      run = same ? run + 1 : 0;
-      if (run && (!best || run > best.n)) best = { n: run, i };
-    }
-    if (best && best.n * step >= 1) {
-      const s = S[best.i - best.n], secs = best.n * step;
-      if (s.p[1] > 0.3 && nearBody(s, 1.0) && !rests(s)) out.push({ type: 'prop_frozen', object: o.name, objectId: o.id, t: r2(s.t), value: r2(secs), limit: 1, unit: 's',
-        message: `"${o.name}" hangs perfectly still for ${secs.toFixed(1)}s next to a person: it looks frozen, not held. Suggestion: let a hand hold it (it then sways a little), or add a small sway` });
     }
   }
   return { details: out, held };
@@ -133,7 +120,6 @@ export function suggestFix(project, d, moves) {
   }
   if (d.type === 'path_through') return { text: `Go around instead: one orbit around "${d.object}"`, tool: 'studio_move', args: { type: 'orbit', around: d.objectId, ...(seg ? { t0: seg[0], t1: seg[1] } : {}), direction: 'shortest' } };
   if (d.type === 'prop_too_fast') return { text: `Give it ${d.suggestedSeconds}s, or use a throw / catch action`, tool: 'studio_fix', args: { t: d.t, object: d.objectId, how: 'slow_prop' } };
-  if (d.type === 'prop_frozen') return { text: 'Add a small natural sway', tool: 'studio_fix', args: { t: d.t, object: d.objectId, how: 'idle' } };
   if (d.type === 'prop_not_in_hand') return { text: 'Move the catch or the person closer, or change the time', tool: 'studio_action', args: { action: 'catch', object: d.object } };
   if (d.type === 'distance') return { text: `Keep the camera at least ${d.limit}m away (minRadius on an orbit), or set rigLimits.minDist for this shot`, tool: 'studio_camfix', args: { op: 'closer', amount: -r2(Math.max(0.05, d.limit - d.value + 0.05)), ...(seg ? { t0: seg[0], t1: seg[1] } : { t: d.t }) } };
   return null;

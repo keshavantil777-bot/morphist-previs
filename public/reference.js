@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id), esc = (s) => String(s ?? '').repl
 export function initReference(host) {
   const s = { on: false, opacity: 0.5, pin: false };
   const still = () => { const l = host.project().stills || [], t = host.currentT(); return l.length ? l.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a)) : null; };
-  const targets = (p) => p.objects.filter(o => !['light', 'plane', 'cove'].includes(o.kind)).flatMap(o => (o.kind === 'pill' && o.size[1] > 0.9 ? [[`${o.id}.face`, `${o.name}’s face`], [`${o.id}.hand_L`, `${o.name}’s left hand`], [`${o.id}.hand_R`, `${o.name}’s right hand`]] : [[o.id, o.name]]));
+  const targets = (p) => p.objects.filter(o => !['light', 'plane', 'gap'].includes(o.kind)).flatMap(o => (o.kind === 'pill' && o.size[1] > 0.9 ? [[`${o.id}.face`, `${o.name}’s face`], [`${o.id}.hand_L`, `${o.name}’s left hand`], [`${o.id}.hand_R`, `${o.name}’s right hand`]] : [[o.id, o.name]]));
   let sig = '';
   function bar() {
     const p = host.project(), r = still(), list = targets(p), score = r ? matchScore(p, r, host.currentT()) : null, now = [s.on, s.pin, r?.name, r?.t, r?.targets?.length, score, list.length, host.currentT().toFixed(2)].join('|'); if (now === sig) return; sig = now;

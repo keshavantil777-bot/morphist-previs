@@ -1,18 +1,18 @@
 // FrameZero Studio — what people do with props, as named actions instead of positions: hold, toss, catch, hand over, place, drop…
-// plus rules a prop follows for a while (face the camera, stay upright, spin, sway). They are stored in project.actions on the
-// STORY clock and turned into motion here: flights are real parabolas, hands wind up, give way on a catch and sway while holding.
+// plus rules a prop follows for a while (face the camera, stay upright, spin). They are stored in project.actions on the
+// STORY clock and turned into motion here: flights are real parabolas and a held prop is carried rigidly (THE SHAPE LAW: no sway, wobble or bounce is ever invented).
 //
 // project.actions: [{ id, action, object, t0, t1?, by?: "woman.hand_L", from?: {attach|point}, to?: {attach|point|on}, flightTime?, apexHeight?,
 //                     spin?: {axis, turns}, endFacing?: 'camera'|objectId, hang?, height?, amount?, maxTurnRate?, weight?, blend?, target? }]
-import { personParts, elbow } from './body.js';
+import { personParts } from './body.js';
 import { evaluateKeys, hasObjectKeys } from './object_engine.js';
 import { evaluateClocks, smootherstep } from './clocks.js';
 
 export const G = 9.81;
 export const MOTIONS = ['hold', 'toss', 'throw', 'catch', 'hand_off', 'place', 'drop', 'spin_reveal', 'float'];
-export const RULES = ['face_camera', 'face_object', 'keep_upright', 'spin', 'idle'];
+export const RULES = ['face_camera', 'face_object', 'keep_upright', 'spin'];
 export const ACTION_KINDS = [...MOTIONS, ...RULES];
-export const ACTION_NAMES = { hold: 'Hold', toss: 'Toss', throw: 'Throw', catch: 'Catch', hand_off: 'Hand over', place: 'Put down', drop: 'Drop', spin_reveal: 'Spin reveal', float: 'Float', face_camera: 'Face camera', face_object: 'Face object', keep_upright: 'Stay upright', spin: 'Spin', idle: 'Sway' };
+export const ACTION_NAMES = { hold: 'Hold', toss: 'Toss', throw: 'Throw', catch: 'Catch', hand_off: 'Hand over', place: 'Put down', drop: 'Drop', spin_reveal: 'Spin reveal', float: 'Float', face_camera: 'Face camera', face_object: 'Face object', keep_upright: 'Stay upright', spin: 'Spin' };
 export const SPIN_AXES = { x: 0, y: 1, z: 2, end_over_end: 0, flat: 1, roll: 2 };
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], sub = (a, b) => add(a, b, -1), len = (a) => Math.hypot(a[0], a[1], a[2]);
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x), near = (d) => ((d + 180) % 360 + 360) % 360 - 180, DEG = 180 / Math.PI;
@@ -78,12 +78,6 @@ const toLocal = (b, w) => turnOnly(b.yaw, sub(w, b.pos));
 export function handAt(p, person, side, storyT) {
   const q = p.actions?.length ? runOf(p)?.hand(`${person.id}.${side}`, storyT) : null;
   return toWorld(bodyAt(p, person, storyT), q || personParts(person).points[`rest_${side}`]);
-}
-/** Shoulder, elbow and hand of both arms in the person's own space (for the mannequin). */
-export function armsAt(p, person, storyT) {
-  const parts = personParts(person), b = bodyAt(p, person, storyT), out = {};
-  for (const side of ['L', 'R']) { const a = parts.points[`shoulder_${side}`]; out[side] = { shoulder: a, ...elbow(a, toLocal(b, handAt(p, person, side, storyT)), parts.upperArm, parts.foreArm) }; }
-  return out;
 }
 
 const PARTS = { top: [0, 1, 0], cap: [0, 1, 0], bottom: [0, 0, 0], base: [0, 0, 0], center: [0, 0.5, 0], front: [0, 0.5, 0.5], label: [0, 0.5, 0.5], back: [0, 0.5, -0.5], left: [0.5, 0.5, 0], right: [-0.5, 0.5, 0],
@@ -167,7 +161,6 @@ function compile(p) {
     if (from > ks[0].t) { const q = handLocal(h.key, from), f = ks.findLast(k => k.t <= from); if (f?.follow && f.until > from) f.until = from; pushHand(h.key, from + 1e-3, q); }
   };
   const reachOf = (h, w, t) => { const parts = personParts(h.person); return len(sub(w, toWorld(bodyAt(p, h.person, t), parts.points[`shoulder_${h.side}`]))) - parts.armLen; };
-  const sway = (t, a = 1) => [Math.sin(t * 1.9) * 0.004 * a, Math.sin(t * 1.45 + 1) * 0.006 * a, Math.sin(t * 1.15 + 2) * 0.003 * a];
   const handPos = (h, t) => toWorld(bodyAt(p, h.person, t), handLocal(h.key, t) || restOf(h));
 
   // --- per object: stretches of motion, one after the other. Positions are the MIDDLE of the object ---
@@ -177,25 +170,21 @@ function compile(p) {
   const push = (o, s) => segs(o.id).push(s);
   const movesLater = (o, t) => hasObjectKeys(o) && o.keyframes.some(k => k.pos && k.t > t + 0.02);
 
-  const inHand = (a, o, h, t0, { wobble = false } = {}) => {
+  const inHand = (a, o, h, t0) => {
     const prev = segAt(o, t0 - 1e-4), follow = movesLater(o, t0) && prev.base && reachOf(h, base(o).pos(t0), t0) < 0.05;
-    const r0 = prev.rot(t0), yaw0 = bodyAt(p, h.person, t0).yaw * DEG, shake = (t) => (wobble ? 9 * Math.exp(-(t - t0) / 0.13) * Math.sin((t - t0) * 30) : 0), grow = (t) => smootherstep((t - t0) / 0.4);
-    const rot = (t) => { const r = follow ? base(o).rot(t) : [r0[0], r0[1] + bodyAt(p, h.person, t).yaw * DEG - yaw0, r0[2]]; return [r[0], r[1], r[2] + shake(t) + Math.sin(t * 1.3) * 0.6 * grow(t)]; };
+    const r0 = prev.rot(t0), yaw0 = bodyAt(p, h.person, t0).yaw * DEG;
+    const rot = (t) => { const r = follow ? base(o).rot(t) : [r0[0], r0[1] + bodyAt(p, h.person, t).yaw * DEG - yaw0, r0[2]]; return r; };
     if (follow) {   // the prop has its own path from here on: the hand goes with it
       const last = Math.min(o.keyframes.filter(k => k.pos).at(-1).t, num(a.t1, dur)); let worst = 0, when = t0;
       followHand(h, t0, last, base(o).pos);
       for (let t = t0; t <= last; t += 1 / 24) { const r = reachOf(h, base(o).pos(t), t); if (r > worst) { worst = r; when = t; } }
       if (worst > 0.05) say(a, 'prop_not_in_hand', `"${o.name}" moves ${Math.round(worst * 100)} cm out of reach of the ${sideWord(h)} hand that holds it`, { t: when, value: +worst.toFixed(2), limit: 0.05, unit: 'm' });
     }
-    push(o, { t0, hand: h, pos: (t) => add(handPos(h, t), sway(t), grow(t)), rot });
+    push(o, { t0, hand: h, pos: (t) => handPos(h, t), rot });
     held.push({ object: o.id, hand: h, t0, t1: dur });
     return follow;
   };
   const letGo = (o, t) => { const x = held.filter(s => s.object === o.id).at(-1); if (x && x.t1 > t) x.t1 = t; };
-  const giveWay = (h, t, v, then = carryOf(h)) => {   // the hand rides the momentum for a moment, then settles
-    const q = handLocal(h.key, t), vl = turnOnly(bodyAt(p, h.person, t).yaw, v), k = Math.min(1, 4 / (len(vl) || 1));
-    pushHand(h.key, t + 0.11, add(q, vl, 0.03 * k)); pushHand(h.key, t + 0.5, then);
-  };
   const facing = (who, t, c) => { const q = who === 'camera' ? cameraProbe?.(p, t) : anchorPoint(p, who, t); return q ? yawTo(c, q) : null; };
   const spinner = (a, r0, t0, T, endAt) => {   // constant turning rate, like anything in free flight; ends facing the lens when asked
     const ax = SPIN_AXES[a.spin?.axis ?? 'x'] ?? 0, total = 360 * num(a.spin?.turns, 0); let end = null;
@@ -224,14 +213,14 @@ function compile(p) {
         const T = num(a.flightTime, 0.5), C = toWorld(b0, pose), f = solveFlight(add(a.from.point, [0, half(o), 0]), C, { flightTime: T });
         push(o, { t0: t0 - T, pos: (t) => f.at(Math.max(0, t - t0 + T)), rot: spinner(a, r0, t0 - T, T, C) });
         approach(h, t0); pushHand(h.key, t0, pose, turnOnly(b0.yaw, f.v1).map(v => v * 0.4));
-        inHand(a, o, h, t0, { wobble: true }); giveWay(h, t0, f.v1, pose); a.flightTime = T; continue;
+        inHand(a, o, h, t0); pushHand(h.key, t0 + 0.5, pose); a.flightTime = T; continue;
       }
       if (cur.hand?.key === h.key) { if (a.pose) { approach(h, t0 + 0.4, 0.4); pushHand(h.key, t0 + 0.4, a.pose); } continue; }   // a toss already put it there
       const far = reachOf(h, c0, t0), v = sub(c0, cur.pos(Math.max(0, t0 - 1 / 60))).map(x => x * 60);
       if (far > 0.05 && a.action === 'catch') say(a, 'prop_not_in_hand', `"${o.name}" is ${Math.round(far * 100)} cm out of reach of the ${sideWord(h)} hand when it should be caught`, { value: +far.toFixed(2), limit: 0.05, unit: 'm' });
       if (a.action === 'hold' && (far > 0.05 || (first && !hasObjectKeys(o)))) { approach(h, t0); pushHand(h.key, t0, pose); inHand(a, o, h, t0); continue; }
       approach(h, t0); pushHand(h.key, t0, toLocal(b0, c0), turnOnly(b0.yaw, v).map(x => x * 0.4));
-      if (!inHand(a, o, h, t0, { wobble: a.action === 'catch' && len(v) > 0.8 })) { if (a.action === 'catch') giveWay(h, t0, v, pose); else pushHand(h.key, t0 + 0.5, pose); }
+      if (!inHand(a, o, h, t0)) pushHand(h.key, t0 + 0.5, pose);
     } else if (a.action === 'toss' || a.action === 'throw') {
       const h = handRef(p, a.from?.attach) || cur.hand;
       if (h && cur.hand?.key !== h.key) { if (cur.hand) say(a, 'action', `"${o.name}" is in the ${sideWord(cur.hand)} hand, not in the ${sideWord(h)} one, when it is thrown`); approach(h, Math.max(0.03, t0 - 0.25)); pushHand(h.key, Math.max(0, t0 - 0.25), a.pose || carryOf(h)); }
@@ -256,7 +245,7 @@ function compile(p) {
         const far = reachOf(home, f.to, t1), b1 = bodyAt(p, home.person, t1);
         if (far > 0.05) say(a, 'prop_not_in_hand', `"${o.name}" lands ${Math.round(far * 100)} cm out of reach of the ${sideWord(home)} hand`, { t: t1, value: +far.toFixed(2), limit: 0.05, unit: 'm' });
         approach(home, t1, Math.min(0.35, f.T * 0.6)); pushHand(home.key, t1, toLocal(b1, f.to), turnOnly(b1.yaw, f.v1).map(v => v * 0.4));
-        inHand(a, o, home, t1, { wobble: true }); giveWay(home, t1, f.v1);
+        inHand(a, o, home, t1); pushHand(home.key, t1 + 0.5, carryOf(home));
       } else {   // arrives in the open: hangs there, or lies where it landed
         const hang = num(a.hang, 0); if (hang) a.t1 = t1 + hang;
         push(o, { t0: t1, pos: (t) => add(f.to, [0, hang ? Math.sin((t - t1) * 2.6) * 0.012 * smootherstep((t - t1) / 0.25) : 0, 0]), rot: (t) => { const r = turn(t1); return [r[0], r[1] + (hang ? Math.sin((t - t1) * 1.7) * 2.5 : 0), r[2]]; } });
@@ -271,7 +260,7 @@ function compile(p) {
       for (const h of [A, B]) pushHand(h.key, tm + 0.12, toLocal(bodyAt(p, h.person, tm + 0.12), M));
       pushHand(A.key, tm + 0.55, restOf(A)); pushHand(B.key, tm + T / 2 + 0.25, carryOf(B));
     } else if (a.action === 'place' || a.action === 'drop') {
-      const under = () => { let y = 0; for (const s of p.objects) { if (s === o || ['cue', 'light', 'pill'].includes(s.kind)) continue; const q = bodyAt(p, s, t0), l = toLocal(q, c0), top = q.pos[1] + (s.kind === 'plane' || s.kind === 'cove' ? 0 : s.size[1]); if (Math.abs(l[0]) <= s.size[0] / 2 && Math.abs(l[2]) <= s.size[2] / 2 && top <= c0[1] + 0.01) y = Math.max(y, top); } return y; };
+      const under = () => { let y = 0; for (const s of p.objects) { if (s === o || ['cue', 'light', 'pill', 'gap'].includes(s.kind)) continue; const q = bodyAt(p, s, t0), l = toLocal(q, c0), top = q.pos[1] + (s.kind === 'plane' ? 0 : s.size[1]); if (Math.abs(l[0]) <= s.size[0] / 2 && Math.abs(l[2]) <= s.size[2] / 2 && top <= c0[1] + 0.01) y = Math.max(y, top); } return y; };
       if (a.action === 'drop') {
         const floor = under() + half(o), fall = Math.max(0.001, c0[1] - floor), T = Math.sqrt(2 * fall / G), hop = Math.min(0.05, fall * 0.06), th = 2 * Math.sqrt(2 * hop / G); a.t1 = t0 + T + th;
         letGo(o, t0); if (cur.hand) { pushHand(cur.hand.key, t0 + 0.001, handLocal(cur.hand.key, t0)); pushHand(cur.hand.key, t0 + 0.5, restOf(cur.hand)); }
@@ -292,7 +281,7 @@ function compile(p) {
       const turn = spinner(a, r0, t0, T, c0);
       push(o, { ...cur, base: false, t0, rot: (t) => turn(t0 + T * smootherstep((t - t0) / T)) });
     } else if (a.action === 'float') {
-      const T = Math.max(0.1, num(a.t1, dur) - t0), amt = num(a.amount, 0.015), rise = num(a.height, 0); a.t1 = t0 + T; letGo(o, t0);
+      const T = Math.max(0.1, num(a.t1, dur) - t0), amt = 0, rise = num(a.height, 0); a.t1 = t0 + T; letGo(o, t0);
       push(o, { t0, pos: (t) => { const x = t - t0, k = smootherstep(x / Math.min(0.5, T / 3)); return add(c0, [Math.sin(x * 1.3) * amt * 0.4 * k, rise * smootherstep(x / Math.min(1.2, T)) + Math.sin(x * 2.4) * amt * k, 0]); }, rot: (t) => [r0[0], r0[1] + Math.sin((t - t0) * 1.1) * 3, r0[2]] });
     }
   }
@@ -328,8 +317,7 @@ function compile(p) {
       if (a.action === 'spin' && t > t1) { r[SPIN_AXES[a.spin?.axis ?? 'y'] ?? 1] += 360 * num(a.spin?.turns, 1); continue; }   // it stays as it was turned
       const w = num(a.weight, 1) * (a.t0 <= 1e-3 ? 1 : smootherstep((t - a.t0) / bl)) * (t1 >= dur - 1e-3 ? 1 : smootherstep((t1 - t) / bl));
       if (t < a.t0 || t > t1 || w <= 0) continue;
-      if (a.action === 'idle') { const m = num(a.amount, 1) * w; c = add(c, sway(t, m * 2)); r = [r[0] + Math.sin(t * 1.6) * 1.2 * m, r[1] + Math.sin(t * 1.1) * 1.8 * m, r[2]]; }
-      else if (a.action === 'keep_upright') { r[0] = near(r[0]) * (1 - w); r[2] = near(r[2]) * (1 - w); }
+      if (a.action === 'keep_upright') { r[0] = near(r[0]) * (1 - w); r[2] = near(r[2]) * (1 - w); }
       else if (a.action === 'spin') r[SPIN_AXES[a.spin?.axis ?? 'y'] ?? 1] += 360 * num(a.spin?.turns, 1) * clamp((t - a.t0) / Math.max(0.05, Math.min(t1, dur) - a.t0), 0, 1);
       else { const y = faceYaw(a, o, t, c); if (y !== null) r[1] += near(y + num(a.offset, 0) - r[1]) * w; }
     }
@@ -368,7 +356,7 @@ export function describeActions(p) {
     else if (a.action === 'place') push(`${who ? `${who} puts ${it} down` : `${cap(it)} is set down`}${a.to?.on && obj(a.to.on) ? ` on ${the(obj(a.to.on))}` : ''} gently`);
     else if (a.action === 'drop') push(`${who ? `${who} drops ${it}` : `${cap(it)} drops`}; it falls under its own weight and comes to rest`);
     else if (a.action === 'spin_reveal') push(`${cap(it)} turns ${n ? `${Math.round(Math.abs(n) * 360)}°` : 'round'} to reveal its front${face}`);
-    else if (a.action === 'float') push(`${cap(it)} floats weightlessly, bobbing slightly`);
+    else if (a.action === 'float') push(`${cap(it)} floats weightlessly`);
     else if (a.action === 'face_camera') push(`${cap(it)} keeps its front towards the camera`, a.t1 ?? p.duration);
     else if (a.action === 'face_object' && a.target) { const g = obj(String(a.target).split('.')[0]); if (g) push(`${cap(it)} keeps facing ${the(g)}`, a.t1 ?? p.duration); }
     else if (a.action === 'spin') push(`${cap(it)} spins ${Math.round(Math.abs(num(a.spin?.turns, 1)) * 360)}°`, a.t1 ?? p.duration);

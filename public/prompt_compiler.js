@@ -188,13 +188,8 @@ function cueTimes(project, c) {
   return cueWindow(c, project.duration);
 }
 const CUE_TEXT = {
-  ring: (c) => `Expanding ring "${c.name}" is a shockwave racing outward over the surface to about ${metres((c.size?.[2] || 1) * 2)} across: real dust, air and pressure, never a solid hoop`,
-  burst: (c) => `Particle burst "${c.name}" is dust and small debris thrown out about ${metres((c.size?.[0] || 1) / 2)} from the impact, never floating balls`,
-  disc: (c) => `Flat glowing disc "${c.name}" is a pool of light on the surface, never an object`,
-  strip: (c) => `Glowing strip "${c.name}" is a real light strip with a soft glow on nearby surfaces`,
-  box: (c) => `Glowing box "${c.name}" is a lit panel or practical light with natural spill`,
-  cone: (c) => `Translucent cone "${c.name}" is a volumetric light beam through haze, never a solid shape`,
-  sphere: (c) => `Glowing sphere "${c.name}" is a practical light flash / transition pulse illuminating nearby surfaces, never a floating orb`,
+  box: (c) => `The flat glowing slab "${c.name}" marks where and when a real ${c.name} happens, with natural light spill; never a solid panel`,
+  sphere: (c) => `The glowing sphere "${c.name}" marks where and when a real ${c.name} happens, lighting nearby surfaces; never a floating orb`,
 };
 
 function colourWord(hex) {
@@ -298,8 +293,12 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
   if (hasCones)    mappingLines.push('- All pointed cone shapes in the background are real pine trees (never rocks, spikes, or crystals).');
   if (hasPillars)  mappingLines.push('- Upright vertical pillars/posts are real architectural bollards/lamp posts (never people).');
   if (hasVehicles) mappingLines.push('- Boxy vehicle shapes are realistic parked/moving cars with natural reflections.');
-  props.filter(p => p.kind === 'cove').forEach(p => mappingLines.push(`- The curved surface "${p.name}" is a seamless studio backdrop with no visible edge or corner.`));
-  props.filter(p => p.kind === 'cylinder').forEach(p => mappingLines.push(`- The ${(p.sides || 48) < 16 ? `${p.sides}-sided` : 'round'} block "${p.name}" is a real display plinth / solid object with a clean surface.`));
+  const names = (k) => [...new Set(props.filter(p => k.includes(p.kind)).map(p => `"${p.name}"`))].slice(0, 10).join(', ');
+  if (names(['box'])) mappingLines.push(`- Plain grey boxes and slabs (${names(['box'])}) are real architecture, furniture and surfaces with true materials and detail, never bare blocks.`);
+  if (names(['cylinder', 'sphere'])) mappingLines.push(`- The plain round shapes (${names(['cylinder', 'sphere'])}) are real solid objects / display plinths with clean natural surfaces.`);
+  if (names(['plane'])) mappingLines.push(`- The flat surface (${names(['plane'])}) is real ground, floor or road with natural texture.`);
+  props.filter(p => p.kind === 'gap').forEach(p => mappingLines.push(`- The pure black gap "${p.name}" (about ${p.size.map(v => +v.toFixed(1)).join(' × ')} m) is where real ${p.name.toLowerCase()} goes. Keep it strictly inside that volume; no black box ever appears.`));
+  mappingLines.push('- PRIMITIVE BLEED BAN: no capsule, pill, white dot, box, cylinder, cone or black volume from the reference may be visible in the result; they only mark position, size and timing.');
   cues.forEach(c => {
     if (CUE_TEXT[c.shape]) { const [a, b] = cueTimes(project, c); mappingLines.push(`- ${CUE_TEXT[c.shape](c)} (${+a.toFixed(2)}s–${+b.toFixed(2)}s).`); return; }
     mappingLines.push(`- Brief glowing sphere "${c.name}" (${c.cueStart ?? 0}s–${c.cueEnd ?? 0.3}s) is a practical light flash / transition pulse illuminating nearby surfaces — never a floating orb.`);
@@ -427,7 +426,7 @@ function rigSummaryLine(project, rig, cuts) {
 
 function soundLines(project, cues) {
   const out = ['- Natural diegetic location ambience; footsteps and movement synced to the subjects on screen.'];
-  for (const c of cues) if (!c.shape || ['sphere', 'ring', 'burst'].includes(c.shape)) out.push(`- [${fmtTC(cueTimes(project, c)[0])}] ${c.name}: sharp transient hit / whoosh synced exactly to the light flash.`);
+  for (const c of cues) if (!c.shape || c.shape === 'sphere') out.push(`- [${fmtTC(cueTimes(project, c)[0])}] ${c.name}: sharp transient hit / whoosh synced exactly to the light flash.`);
   for (const w of project.timeWarps || []) {
     if (w.storyScale < 0.5) out.push(`- [${fmtTC(w.t0)}–${fmtTC(w.t1)}] ${w.name}: audio slows and stretches into a low, muffled drone; snaps back to real time at ${fmtTC(w.t1)}.`);
     else if (w.storyScale > 1.5) out.push(`- [${fmtTC(w.t0)}–${fmtTC(w.t1)}] ${w.name}: accelerated whoosh / pitch rise.`);

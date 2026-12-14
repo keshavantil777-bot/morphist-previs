@@ -38,7 +38,7 @@ export class Inspector {
   vec(f, label, v) { return `<div class="ins-row ins-vec"><span>${label}</span><span class="xyz">${v.map((x, i) => `<input type="number" step="0.05" data-f="${f}.${i}" value="${+x.toFixed(3)}"/>`).join('')}</span></div>`; }
   head(title, sub) { return `<div class="section-title"><span>${esc(title)}</span></div>${sub ? `<p class="hint">${sub}</p>` : ''}`; }
   hands(p) { return Object.fromEntries(p.objects.filter(o => o.kind === 'pill' && o.size[1] > 0.9).flatMap(o => [[`${o.id}.hand_L`, `${o.name}: left hand`], [`${o.id}.hand_R`, `${o.name}: right hand`]])); }
-  things(p, kinds) { return Object.fromEntries(p.objects.filter(o => !['light', 'plane', 'cove'].includes(o.kind) && (!kinds || kinds.includes(o.kind))).map(o => [o.id, o.name])); }
+  things(p, kinds) { return Object.fromEntries(p.objects.filter(o => !['light', 'plane', 'gap'].includes(o.kind) && (!kinds || kinds.includes(o.kind))).map(o => [o.id, o.name])); }
 
   // --- a camera move
   theMove(p = this.host.project()) { return movesOf(p).find(m => Math.abs(m.key.t - this.pick.id) < 2e-3); }
@@ -73,10 +73,9 @@ export class Inspector {
     const s = evaluateObject(o, evaluateClocks(p, this.host.currentT()).storyT, p.duration), person = o.kind === 'pill' && o.size[1] > 0.9, prop = !person && ['cylinder', 'mesh', 'sphere', 'box', 'pill'].includes(o.kind), acts = (p.actions || []).filter(a => a.object === id), has = (r) => acts.some(a => a.action === r), hands = this.hands(p);
     const words = describeActions(p).filter(d => d.object === id), probs = actionProblems(p).filter(x => x.object === id);
     return this.head(o.name, `Now at ${s.pos.map(v => v.toFixed(2)).join(', ')} m, turned ${s.rot.map(v => `${Math.round(v)}°`).join(', ')}${s.visible === false ? ', hidden' : ''}.`)
-      + (person ? this.sel('body', 'Figure', o.body || '', { '': 'Plain pill', mannequin: 'Jointed, with arms and hands' }) : '')
       + (prop ? `${words.length ? `<ul class="ins-list">${acts.filter(a => !RULES.includes(a.action)).map(a => `<li><button class="btn-link" data-do="action" data-v="${esc(a.id)}">${n2(a.t0)}s ${ACTION_NAMES[a.action]}</button> <button class="btn-link danger" data-do="delaction" data-v="${esc(a.id)}" title="Delete">✕</button></li>`).join('')}</ul>` : ''}${probs.map(x => `<div class="ins-box bad">${esc(x.text)}</div>`).join('')}
         ${Object.keys(hands).length ? `<div class="ins-add">${this.sel('newAction', 'At the red line', this.newAction || 'catch', ADDABLE)}${['place', 'drop', 'float', 'spin_reveal'].includes(this.newAction) ? '' : this.sel('newHand', 'Hand', this.newHand || Object.keys(hands)[0], hands)}${this.btn('add', 'Add', '', 'btn-primary')}</div>` : '<p class="hint">Add a person to have something caught, thrown or held.</p>'}
-        ${this.chk('rule.face_camera', 'Front always towards the camera', has('face_camera'))}${this.chk('rule.keep_upright', 'Stays upright', has('keep_upright'))}${this.chk('rule.idle', 'Sways a little (natural)', has('idle'))}` : '')
+        ${this.chk('rule.face_camera', 'Front always towards the camera', has('face_camera'))}${this.chk('rule.keep_upright', 'Stays upright', has('keep_upright'))}` : '')
       + this.sel('pivot', 'Tips around its', o.pivot === 0 ? '0' : o.pivot === 1 ? '1' : '0.5', { 0: 'base', 0.5: 'middle', 1: 'top' })
       + `<div class="ins-row"><span>Move 5 cm</span><span class="ins-nudge">${[['screen_left', '←'], ['screen_right', '→'], ['up', '↑'], ['down', '↓'], ['toward_camera', 'closer'], ['away_from_camera', 'away']].map(([d, l]) => this.btn('nudge', l, d)).join('')}</span></div>`;
   }
@@ -117,7 +116,7 @@ export class Inspector {
     if (kind === 'object') {
       const o = p.objects.find(x => x.id === id); if (!o) return; if (f === 'newAction' || f === 'newHand') { this[f] = v; this.draw(); return; }
       if (f.startsWith('rule.')) { const r = f.slice(5), old = (p.actions || []).find(a => a.object === id && a.action === r); H.apply((q) => (v ? setActions(q, { actions: [{ action: r, object: id, t0: 0 }] }) : setActions(q, { remove: [old.id] })), v ? ACTION_NAMES[r] : `No more: ${ACTION_NAMES[r]}`); return; }
-      if (f === 'pivot') { H.apply((q) => objfix(q, { object: id, op: 'pivot', pivot: Number(v) }), 'Changed what it tips around'); return; } if (f === 'body') { if (v) o.body = v; else delete o.body; H.rebuild(); H.commit('Changed the figure'); }
+      if (f === 'pivot') { H.apply((q) => objfix(q, { object: id, op: 'pivot', pivot: Number(v) }), 'Changed what it tips around'); return; }
       return;
     }
     if (kind === 'action') {

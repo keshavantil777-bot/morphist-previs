@@ -83,8 +83,8 @@ export function createBasicPillMaterial(hexColor, isCue = false) {
       void main() {
         vec3 lightDir = normalize(vec3(0.35, 0.75, 0.55));
         float ndl = dot(normalize(vNormal), lightDir) * 0.5 + 0.5;
-        // Linear-light shade range ~= 0.86 .. 1.03 on the displayed (sRGB) value
-        float shade = mix(0.72, 1.07, ndl);
+        // Linear-light shade range ~= 0.89 .. 1.03 on the displayed (sRGB) value
+        float shade = mix(0.76, 1.06, ndl);
         gl_FragColor = vec4(uColor * shade, 1.0);
       }
     `,

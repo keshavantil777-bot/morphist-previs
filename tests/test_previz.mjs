@@ -37,12 +37,11 @@ await rep.step('bullet time slows object keys like everything else', () => {
 });
 await rep.step('effect shapes have the documented sizes; lights and previz-only things stay out of exports', () => {
   const box = (o) => { const g = buildGeometry({ id: 'X', kind: 'cue', ...o }); g.computeBoundingBox(); const b = g.boundingBox; return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z, b.min.y]; };
-  assert(near(box({ shape: 'strip', size: [1.2, 0.06, 0.06] }), [1.2, 0.06, 0.06, 0]), 'strip');
-  assert(near(box({ shape: 'disc', size: [1, 0.02, 1] }).slice(0, 2), [1, 0.02], 0.01), 'disc');
-  assert(near(box({ shape: 'cone', size: [1.2, 2, 1.2] }).slice(0, 2), [1.2, 2], 0.01), 'cone');
-  const ring = { id: 'R', kind: 'cue', shape: 'ring', size: [0.1, 0.02, 0.4], cueStart: 4.85, cueEnd: 5.6, posStart: [0, 0, 0] };
+  assert(near(box({ shape: 'box', size: [1.2, 0.06, 0.06] }), [1.2, 0.06, 0.06, 0]), 'slab');
+  assert(near(box({ shape: 'sphere', size: [1, 1, 1] }).slice(0, 2), [1, 1], 0.02), 'sphere');
+  const ring = { id: 'R', kind: 'cue', shape: 'box', size: [0.1, 0.02, 0.4], cueStart: 4.85, cueEnd: 5.6, posStart: [0, 0, 0] };
   const s = (t) => renderStateAt(ring, t, t, 10, 'export');
-  assert(!s(4.8).visible && s(4.9).opacity > 0.95 && s(5.4).opacity < 0.6 && !s(5.7).visible && s(5.225).progress > 0.49, 'ring life');
+  assert(!s(4.8).visible && s(4.9).visible && s(5.4).opacity === 1 && !s(5.7).visible, 'shows only in its frames');
   const lamp = { id: 'L', kind: 'light', size: [1, 1, 1], posStart: [0, 0, 0] }, aid = { id: 'P', kind: 'box', renderIn: 'previz', size: [1, 1, 1], posStart: [0, 0, 0] };
   assert(!inExports(lamp) && !renderStateAt(lamp, 1, 1, 10, 'export').visible && renderStateAt(lamp, 1, 1, 10, 'director').visible, 'light');
   assert(!renderStateAt(aid, 1, 1, 10, 'export').visible && renderStateAt(aid, 1, 1, 10, 'final').visible, 'previz');
@@ -80,8 +79,8 @@ await rep.step('a held top-down shot does not turn', () => {
 });
 await rep.step('ignored fields are errors that name the field', () => {
   const p = table(), up = (o) => () => ops.setObjects(p, { upsert: [o] });
-  throwsNaming(up({ id: 'X', kind: 'box', size: [1, 1, 1], posStart: [0, 0, 0], sides: 6 }), 'sides');
-  throwsNaming(up({ id: 'X', kind: 'pill', shape: 'ring' }), 'shape');
+  throwsNaming(up({ id: 'X', kind: 'box', size: [1, 1, 1], posStart: [0, 0, 0], model: 'x' }), 'model');
+  throwsNaming(up({ id: 'X', kind: 'pill', shape: 'box' }), 'shape');
   throwsNaming(() => ops.setObjectKeys(p, { id: 'NOBODY', keyframes: [{ t: 0 }] }), 'NOBODY');
   const r = ops.setObjects(p, { upsert: [{ id: 'B', kind: 'box', size: [1, 1, 1], posStart: [0, 0, 0], cueStart: 2, cueEnd: 4 }] }).project.objects.find(o => o.id === 'B');
   assert(!evaluateObject(r, 1, 10).visible && evaluateObject(r, 3, 10).visible && !evaluateObject(r, 5, 10).visible, 'cueStart on a box');
@@ -168,9 +167,9 @@ try {
   });
   await rep.step('window: new shapes, effects, loop, tabletop; speed fixed with one button', async () => {
     const n = await ev(() => FRAMEZERO_API.getProject().objects.length);
-    await click('btnAddShape'); await menu('Hexagon'); await click('btnAddEffect'); await menu('Shockwave');
+    await click('btnAddShape'); await menu('Round block'); await click('btnAddEffect'); await menu('Glowing slab');
     const p = await ev(() => FRAMEZERO_API.getProject()), [hex, ring] = p.objects.slice(n);
-    assert(hex.kind === 'cylinder' && hex.sides === 6 && ring.shape === 'ring' && ring.size[2] < 1, JSON.stringify([hex, ring]));
+    assert(hex.kind === 'cylinder' && !('sides' in hex) && ring.shape === 'box' && ring.size[2] < 1, JSON.stringify([hex, ring]));
     await click('chkLoop'); await sleep(60); const q = await ev(() => FRAMEZERO_API.getProject());
     assert(q.loop === true && near(q.keyframes[0].pos, q.keyframes.at(-1).pos), 'loop');
     await load({ ...table(), keyframes: [cam(0, [0.8, 0.5, 0.8]), cam(1, [1.2, 0.5, 0.5]), cam(1.3, [-1.4, 0.6, 1.4]), cam(10, [-0.8, 0.5, 0.8])] });

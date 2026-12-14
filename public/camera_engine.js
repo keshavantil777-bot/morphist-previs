@@ -551,9 +551,6 @@ function segmentHitsObject(obj, storyT, dur, a, b) {
   if (!SOLID_KINDS.has(obj.kind) || isHidden(obj, storyT, dur)) return false;
   const [w, h, d] = obj.size || [1, 1, 1];
   const la = toLocal(obj, storyT, dur, a), lb = toLocal(obj, storyT, dur, b);
-  if (obj.body === 'mannequin') {   // narrower at the head, so a look over the shoulder really is one
-    return slab([-w * 0.42, 0, -d * 0.35], [w * 0.42, h * 0.82, d * 0.35], la, lb) || slab([-h * 0.045, h * 0.82, -h * 0.05], [h * 0.045, h, h * 0.05], la, lb);
-  }
   // round shapes: use 80% of the box footprint so a glancing edge is not counted
   const k = ROUND_KINDS.has(obj.kind) ? 0.8 : 1;
   const mn = [-w / 2 * k, 0, -d / 2 * k], mx = [w / 2 * k, h * (obj.kind === 'cone' ? 0.85 : 1), d / 2 * k];

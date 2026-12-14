@@ -1,4 +1,5 @@
 // FrameZero Studio — Cinema Sensors, Rigs, Basic Palette, 13 Camera Moves & Starter Scenes
+import { conformObject } from './shape_law.js';
 import { OBJECT_KINDS, CUE_SHAPES, LIGHT_ROLES, RENDER_IN, OBJECT_EASINGS } from './object_engine.js';
 import { MOVE_TYPES, AIM_MODES } from './moves.js';
 import { PROFILE_TYPES, validCurve } from './profiles.js';
@@ -316,8 +317,8 @@ export function createStarterScene(id = 'alley_chase') {
       trackedSubject: 'HERO_PRODUCT',
       objects: [
         { id: 'HERO_PRODUCT', name: 'Hero product', kind: 'box', color: '#c96a5b', size: [0.11, 0.12, 0.30], highlight: true, posStart: [0, 0.35, 0], posEnd: [0, 0.35, 0], rotY: 0 },
-        { id: 'PLINTH', name: 'Plinth', kind: 'cylinder', sides: 48, color: '#8a8a8c', size: [0.60, 0.35, 0.60], posStart: [0, 0, 0], posEnd: [0, 0, 0], rotY: 0 },
-        { id: 'BACKDROP', name: 'Seamless backdrop', kind: 'cove', color: '#6c6f76', size: [8, 3, 6], posStart: [0, 0, 0], posEnd: [0, 0, 0], rotY: 0 },
+        { id: 'PLINTH', name: 'Plinth', kind: 'cylinder', color: '#8a8a8c', size: [0.60, 0.35, 0.60], posStart: [0, 0, 0], posEnd: [0, 0, 0], rotY: 0 },
+        { id: 'BACKDROP', name: 'Studio wall', kind: 'box', color: '#6c6f76', size: [8, 3, 0.1], posStart: [0, 0, -2.95], posEnd: [0, 0, -2.95], rotY: 0 },
         { id: 'KEY_LIGHT', name: 'Key light', kind: 'light', light: 'key', color: '#fff1dc', size: [0.4, 0.4, 0.05], posStart: [0.9, 1.3, 0.9], posEnd: [0.9, 1.3, 0.9], rotY: 0 },
         { id: 'RIM_LIGHT', name: 'Rim light', kind: 'light', light: 'rim', color: '#cfe0ff', size: [0.15, 0.6, 0.05], posStart: [-0.9, 0.7, -0.9], posEnd: [-0.9, 0.7, -0.9], rotY: 0 },
       ],
@@ -372,9 +373,9 @@ export function createStarterScene(id = 'alley_chase') {
       depthFar: 22.0,
       trackedSubject: null, // each shot keys its own aim: A in shot 1, B in the reverse angle
       objects: [
-        { id: 'CHAR_A', name: 'Character A', kind: 'pill', color: '#c96a5b', size: [0.50, 1.78, 0.36], facingDot: true,
+        { id: 'CHAR_A', name: 'Character A', kind: 'pill', color: '#c96a5b', size: [0.50, 1.78, 0.35], facingDot: true,
           posStart: [-1.1, 0, 0], posEnd: [-1.1, 0, 0], rotY: Math.PI / 2 },
-        { id: 'CHAR_B', name: 'Character B', kind: 'pill', color: '#5d7ea3', size: [0.52, 1.82, 0.36], facingDot: true,
+        { id: 'CHAR_B', name: 'Character B', kind: 'pill', color: '#5d7ea3', size: [0.52, 1.82, 0.35], facingDot: true,
           posStart: [1.1, 0, 0], posEnd: [1.1, 0, 0], rotY: -Math.PI / 2 },
         { id: 'TABLE', name: 'Cafe Table', kind: 'box', color: '#888888', size: [1.2, 0.78, 0.9],
           posStart: [0, 0, 0], posEnd: [0, 0, 0], rotY: 0 },
@@ -408,7 +409,7 @@ export function createStarterScene(id = 'alley_chase') {
       depthFar: 24.0,
       trackedSubject: 'HERO',
       objects: [
-        { id: 'HERO', name: 'Hero Subject', kind: 'pill', color: '#c96a5b', size: [0.50, 1.80, 0.36], facingDot: true,
+        { id: 'HERO', name: 'Hero Subject', kind: 'pill', color: '#c96a5b', size: [0.50, 1.80, 0.35], facingDot: true,
           posStart: [0, 0, 2], posEnd: [0, 0, -6], rotY: Math.PI },
       ],
       keyframes: [
@@ -424,7 +425,7 @@ export function createStarterScene(id = 'alley_chase') {
 
   // Default: Night Alley Chase (3 shots + Bullet Time)
   const objects = [
-    { id: 'HERO', name: 'Hero Runner', kind: 'pill', color: '#c96a5b', size: [0.52, 1.80, 0.36], facingDot: true,
+    { id: 'HERO', name: 'Hero Runner', kind: 'pill', color: '#c96a5b', size: [0.52, 1.80, 0.35], facingDot: true,
       posStart: [0, 0, 6], posEnd: [0, 0, -14], rotY: Math.PI },
     { id: 'CHASER', name: 'Pursuer', kind: 'pill', color: '#5d7ea3', size: [0.54, 1.84, 0.38], facingDot: true,
       posStart: [-0.9, 0, 10.2], posEnd: [-0.7, 0, -10.5], rotY: Math.PI },
@@ -598,10 +599,11 @@ export function repairProject(p) {
   for (const o of p.objects) {
     if (o.id == null || o.id === '' || ids.has(String(o.id))) { let n = 1; while (ids.has(`OBJ_${n}`) || p.objects.some(x => x.id === `OBJ_${n}`)) n++; o.id = `OBJ_${n}`; }
     ids.add(String(o.id));
+    if ('sides' in o || 'body' in o || o.kind === 'cove' || o.kind === 'cue' && o.shape) conformObject(o);   // THE SHAPE LAW
     if (!OBJECT_KINDS.includes(o.kind)) o.kind = 'box';
     if (typeof o.name !== 'string') o.name = String(o.name ?? o.id);
     if (o.color !== undefined && !/^#[0-9a-f]{6}$/i.test(o.color)) o.color = o.kind === 'pill' ? '#c96a5b' : '#888888';
-    vec(o, 'size', [0.5, 1.8, 0.36]);
+    vec(o, 'size', [0.5, 1.8, 0.35]);
     if (o.size.some(v => !(v > 0))) o.size = o.size.map(v => (v > 0 ? v : 0.1));
     vec(o, 'posStart', [0, 0, 0]);
     vec(o, 'posEnd', o.posStart);
@@ -611,8 +613,6 @@ export function repairProject(p) {
     if (o.light !== undefined && !LIGHT_ROLES.includes(o.light)) o.light = 'key';
     if (o.anchor !== undefined && !['base', 'center'].includes(o.anchor)) delete o.anchor;
     if (o.pivot !== undefined && !(o.pivot >= 0 && o.pivot <= 1)) delete o.pivot;
-    if (o.body !== undefined && o.body !== 'mannequin') delete o.body;
-    if (o.sides !== undefined && !(Number.isInteger(o.sides) && o.sides >= 3 && o.sides <= 96)) o.sides = 48;
     if (o.model !== undefined && typeof o.model !== 'string') delete o.model;
     for (const k of ['cueStart', 'cueEnd']) if (o[k] !== undefined && !Number.isFinite(o[k])) delete o[k];
     if (o.keyframes !== undefined) repairObjectKeys(o);

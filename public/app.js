@@ -8,8 +8,8 @@ import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, syncMoveKeys, lim
 import { renderStateAt, hasObjectKeys, hasChannel, evaluateObject, isAnimated, objectSpeedAt, activityAt, upsertObjectKey, startObjectKeys, starterSize } from './object_engine.js';
 import { fitToRig } from './fit_rig.js';
 import { KITS, createStarterScene } from './kits.js';
-import { buildBody, cueMaterial, poseObject, poseArms, modelsReady } from './object_mesh.js';
-import { armsAt } from './actions.js';
+import { buildBody, cueMaterial, poseObject, modelsReady } from './object_mesh.js';
+import { layers } from './shape_law.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
@@ -83,6 +83,7 @@ groundGeo.rotateX(-Math.PI / 2);
 const depthMat = createDepthMaterial(0.6, 26.0);
 const greyMat = new THREE.MeshStandardMaterial({ color: 0x7c828d, roughness: 0.88, metalness: 0.0 });
 const groundGreyMat = new THREE.MeshStandardMaterial({ color: 0x3b3f47, roughness: 0.95, metalness: 0.0 });
+const gapMat = new THREE.MeshBasicMaterial({ color: 0x000000 });   // the void the AI model fills in
 const sketchWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf6f6f4 });
 const groundMesh = new THREE.Mesh(groundGeo, depthMat);
 worldGroup.add(groundMesh);
@@ -196,18 +197,18 @@ let depthLook = false, plainDepth = false;   // plainDepth: the exported depth m
 function rebuildWorldMeshes() {
   for (const [, grp] of meshMap) worldGroup.remove(grp);
   meshMap.clear();
+  const flat = layers(project); groundMesh.position.y = flat.ground;   // no two faces on one plane
 
   for (const obj of project.objects) {
     const grp = new THREE.Group();
     grp.userData.objId = obj.id;
-    const [w, h, d] = obj.size || [1, 1, 1];
+    grp.userData.lift = flat.lift.get(obj.id) || 0;
     const body = buildBody(obj, grp, greyMat, () => { bumpVersion(); rebuildWorldMeshes(); });   // again once a 3D model has loaded
-    grp.add(body);
 
     // Subtle wireframe edge helper for Sketch look
-    if (!grp.userData.animate) {
+    {
       const edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(body.geometry, obj.kind === 'mesh' || obj.kind === 'sphere' ? 35 : 1),
+        new THREE.EdgesGeometry(body.geometry,  35),
         new THREE.LineBasicMaterial({ color: 0x22252c })
       );
       edges.name = 'edges';
@@ -215,36 +216,10 @@ function rebuildWorldMeshes() {
       grp.add(edges);
     }
 
-    // White front-facing dot on Hero Pill (+Z in local space)
-    if (obj.kind === 'pill' && obj.facingDot !== false) {
-      const doll = obj.body === 'mannequin', dotR = doll ? 0.014 * h : Math.max(0.04, Math.min(w, d) * 0.18);
-      const dotMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(dotR, 40, 28),
-        new THREE.MeshBasicMaterial({ color: 0xffffff })
-      );
-      dotMesh.name = 'facingDot';
-      if (doll) dotMesh.position.set(0, h * 0.925, h * 0.061); else dotMesh.position.set(0, h * 0.80, d * 0.5 + dotR * 0.25);
-      grp.add(dotMesh);
-    }
-
-    // Vehicle wheels
-    if (obj.kind === 'vehicle') {
-      const wGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 32);
-      wGeo.rotateZ(Math.PI / 2);
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const wh = new THREE.Mesh(wGeo, new THREE.MeshBasicMaterial({ color: 0x16181d }));
-          wh.name = 'wheel';
-          wh.position.set(sx * (w * 0.48), 0.32, sz * (d * 0.33));
-          grp.add(wh);
-        }
-      }
-    }
-
     // Store dedicated basic-color pill material on group
     const solid = ownColor(obj);
     grp.userData.basicMat = obj.kind === 'cue' ? cueMaterial(obj) : createBasicPillMaterial(obj.color || '#c96a5b');
-    grp.userData.greyMat = obj.kind === 'light' ? new THREE.MeshBasicMaterial({ color: new THREE.Color(obj.color || '#ffffff') })
+    grp.userData.greyMat = obj.kind === 'gap' ? gapMat : obj.kind === 'light' ? new THREE.MeshBasicMaterial({ color: new THREE.Color(obj.color || '#ffffff') })
       : new THREE.MeshStandardMaterial({ color: solid ? new THREE.Color(obj.color || '#c96a5b') : 0x7c828d, roughness: 0.82 });
     if (obj.highlight && solid) {   // the depth look keeps its distances and gains a tint of the object's colour
       const m = grp.userData.tintMat = depthMat.clone();
@@ -288,7 +263,8 @@ function applyRenderLook(look, forDirectorView = false) {
     if (edges) edges.visible = (effectiveLook === 'sketch' && obj.kind !== 'pill' && !obj.highlight);
     if (dot) dot.visible = (effectiveLook !== 'depth' && obj.facingDot !== false);
 
-    if (effectiveLook === 'hybrid') {
+    if (obj.kind === 'gap') body.material = gapMat;
+    else if (effectiveLook === 'hybrid') {
       // YOUR "MIDDLE GAP" LOOK: Hero pill/cue in clean basic color; all environment in B&W Depth Mask!
       body.material = ownColor(obj) ? grp.userData.basicMat : depthMat;
     } else if (effectiveLook === 'depth') {
@@ -298,7 +274,7 @@ function applyRenderLook(look, forDirectorView = false) {
     } else {
       body.material = obj.kind === 'cue' && obj.shape ? grp.userData.basicMat : grp.userData.greyMat;   // shaped effects fade, which grey paint cannot
     }
-    if (grp.userData.arms) for (const s of ['L', 'R']) for (const m of Object.values(grp.userData.arms[s])) m.material = body.material;
+    for (const m of grp.children) if (m.name === 'wheel') m.material = body.material;
   }
 }
 
@@ -328,7 +304,6 @@ function setSceneAtTime(t, includeShake = true) {
     if (!grp) continue;
     const s = renderStateAt(obj, t, st.clocks.storyT, project.duration, renderPass);
     poseObject(grp, obj, s);
-    if (grp.userData.arms) poseArms(grp, armsAt(project, obj, st.clocks.storyT));
     if (depthLook && obj.kind === 'cue' && s.opacity < 0.5) grp.visible = false;   // a faint veil has no distance of its own
   }
 
@@ -787,9 +762,9 @@ planCanvas.addEventListener('pointerdown', (e) => {
   // Pills / props: drag their current position (shifts start+end together)
   const st = evaluateCameraAt(project, currentT, false);
   // small things first: a click on the shoe must not grab the backdrop it stands on
-  const area = (o) => (['cove', 'plane'].includes(o.kind) ? 1e6 : 0) + (o.size?.[0] || 1) * (o.size?.[2] || 1);
+  const area = (o) => (o.kind === 'plane' ? 1e6 : 0) + (o.size?.[0] || 1) * (o.size?.[2] || 1);
   for (const obj of [...project.objects].sort((a, b) => area(a) - area(b))) {
-    if (['cove', 'plane'].includes(obj.kind) && obj.id !== selectedObjId) continue;
+    if (obj.kind === 'plane' && obj.id !== selectedObjId) continue;
     const p = evaluateObjectPos(obj, st.clocks.storyT, project.duration);
     const [sx, sy] = planToScreen(p[0], p[2]);
     const r = Math.max(8, (obj.size?.[0] || 1) * planView.scale * 0.5);
@@ -1453,8 +1428,8 @@ function setExportStatus(msg) {
 }
 
 let easyUI = null;   // easy_ui.js: start screen, help, Claude panel, camera check
-const KIND_NAMES = { pill: 'Person', box: 'Wall / box', pillar: 'Pillar', cone: 'Tree', vehicle: 'Vehicle', cue: 'Effect', cylinder: 'Round block', sphere: 'Ball', plane: 'Flat surface', cove: 'Backdrop', mesh: '3D model', light: 'Light' };
-const SHAPE_NAMES = { '': 'Flash ball', sphere: 'Glowing ball', box: 'Glowing box', strip: 'Glowing strip', disc: 'Glowing disc', ring: 'Shockwave ring', burst: 'Particle burst', cone: 'Light beam' };
+const KIND_NAMES = { pill: 'Person', box: 'Wall / box', pillar: 'Pillar', cone: 'Tree', vehicle: 'Vehicle', cue: 'Effect', cylinder: 'Round block', sphere: 'Ball', plane: 'Flat surface', gap: 'Black gap', mesh: '3D model', light: 'Light' };
+const SHAPE_NAMES = { '': 'Flash ball', sphere: 'Glowing ball', box: 'Glowing slab' };
 const LIGHT_NAMES = { key: 'Main light', rim: 'Light from behind', strip: 'Light strip', fill: 'Soft fill light' };
 function fmtTime(s) {
   const m = Math.floor(s / 60);
@@ -1546,15 +1521,13 @@ function syncObjectInspector() {
     el('objShape').innerHTML = Object.entries(choices).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
     el('objShape').value = obj.kind === 'cue' ? obj.shape || '' : obj.light || 'key';
   }
-  show('objSidesRow', obj.kind === 'cylinder');
-  if (document.activeElement !== el('objSides')) el('objSides').value = obj.sides || 64;
   show('objShowRow', obj.kind !== 'light', '');   // '' keeps pro-only hiding in charge
   el('objRenderIn').value = obj.renderIn || 'both';
   const keyed = hasObjectKeys(obj);
   show('objKeyedRow', keyed);
   show('btnObjStill', keyed, '');
   document.querySelectorAll('.obj-line').forEach(x => { x.style.display = keyed && hasChannel(obj, 'pos') ? 'none' : 'block'; });
-  el('objSizeLabel').textContent = obj.shape === 'ring' ? 'Size: first radius, thickness, last radius (m)' : obj.shape === 'burst' ? 'Size: spread, height, particle size (m)' : 'Size: width, height, depth (m)';
+  el('objSizeLabel').textContent = 'Size: width, height, depth (m)';
   inspectorSig = ''; syncObjectLive();
   document.getElementById('objDotRow').style.display = obj.kind === 'light' ? 'none' : 'flex';
   document.getElementById('objFacingDot').parentElement.style.display = obj.kind === 'pill' ? '' : 'none';
@@ -1703,7 +1676,7 @@ function initStaticUI() {
       const kind = btn.dataset.add;
       const id = `${kind.toUpperCase()}_${Date.now().toString().slice(-3)}`;
       const defaults = {
-        pill:    { name: 'Hero Pill',  size: [0.5, 1.8, 0.36], color: '#c96a5b', posStart: [0, 0, 0], posEnd: [0, 0, -4], facingDot: true },
+        pill:    { name: 'Hero Pill',  size: [0.5, 1.8, 0.35], color: '#c96a5b', posStart: [0, 0, 0], posEnd: [0, 0, -4], facingDot: true },
         box:     { name: 'Wall / Box', size: [3, 4, 3],        color: '#888888', posStart: [4, 0, -3], posEnd: [4, 0, -3] },
         pillar:  { name: 'Pillar',     size: [0.4, 4, 0.4],    color: '#888888', posStart: [-2.5, 0, -2], posEnd: [-2.5, 0, -2] },
         cone:    { name: 'Pine Tree',  size: [1.8, 5, 1.8],    color: '#888888', posStart: [3, 0, -6], posEnd: [3, 0, -6] },
@@ -1724,7 +1697,7 @@ function initStaticUI() {
   const addObject = (kind, name, extra = {}) => {
     const hero = project.objects.find(o => o.id === trackedIdAt(project, currentT)), at = hero ? evaluateObjectPos(hero, storyNow(), project.duration) : [0, 0, 0], k = setScale();
     const size = starterSize(kind, extra.shape, project.sceneScale === 'tabletop');
-    const pos = kind === 'cove' ? [0, 0, 0] : kind === 'plane' ? [0, 0, 0] : kind === 'light' ? [at[0] + 2 * k, 2 * k + at[1], at[2] + 2 * k] : kind === 'cue' ? at : [at[0] + 1.2 * k, 0, at[2]];
+    const pos = kind === 'plane' ? [0, 0, 0] : kind === 'light' ? [at[0] + 2 * k, 2 * k + at[1], at[2] + 2 * k] : kind === 'cue' ? at : [at[0] + 1.2 * k, 0, at[2]];
     const id = `${kind.toUpperCase()}_${Date.now().toString().slice(-5)}`;
     project.objects.push({ id, kind, name, rotY: 0, size, color: '#888888', posStart: pos.map(r3), posEnd: pos.map(r3), ...extra });
     selectedObjId = id;
@@ -1733,18 +1706,17 @@ function initStaticUI() {
   };
   const under = (b) => { const r = b.getBoundingClientRect(); return [r.left, r.bottom + 2]; };
   el('btnAddShape').addEventListener('click', (e) => showMenu([
-    { label: 'Round block', action: () => addObject('cylinder', 'Round block', { sides: 64 }) },
-    { label: 'Hexagon block', action: () => addObject('cylinder', 'Hexagon block', { sides: 6 }) },
+    { label: 'Round block', action: () => addObject('cylinder', 'Round block') },
     { label: 'Ball', action: () => addObject('sphere', 'Ball') },
     { label: 'Flat surface', action: () => addObject('plane', 'Flat surface') },
-    { label: 'Studio backdrop', action: () => addObject('cove', 'Studio backdrop') },
+    { label: 'Black gap (the AI fills in smoke, water, a crowd)', action: () => addObject('gap', 'Smoke', { color: '#000000' }) },
     { label: 'Light (guide only, not in the picture)', action: () => addObject('light', 'Main light', { light: 'key', color: '#ffe9c9' }) },
     { sep: true },
     { label: '3D model from a file…  (GLB, glTF, OBJ)', action: () => el('fileImportModel').click() },
   ], ...under(e.currentTarget)));
-  el('btnAddEffect').addEventListener('click', (e) => showMenu(['ring', 'burst', 'strip', 'disc', 'cone', 'sphere', 'box'].map(shape => ({
+  el('btnAddEffect').addEventListener('click', (e) => showMenu(['sphere', 'box'].map(shape => ({
     label: SHAPE_NAMES[shape],
-    action: () => addObject('cue', SHAPE_NAMES[shape], { shape, color: shape === 'ring' ? '#d8cfc0' : '#f5a623', cueStart: r3(currentT), cueEnd: r3(Math.min(project.duration, currentT + (['ring', 'burst'].includes(shape) ? 0.75 : 2))) }),
+    action: () => addObject('cue', SHAPE_NAMES[shape], { shape, color: '#f5a623', cueStart: r3(currentT), cueEnd: r3(Math.min(project.duration, currentT + 0.3)) }),
   })), ...under(e.currentTarget)));
   el('fileImportModel').addEventListener('change', async (e) => {
     const f = e.target.files[0]; e.target.value = '';
@@ -1784,9 +1756,8 @@ function initStaticUI() {
     const was = JSON.stringify(o.size) === JSON.stringify(starterSize('cue', o.shape, project.sceneScale === 'tabletop'));
     if (o.name === SHAPE_NAMES[o.shape || '']) o.name = SHAPE_NAMES[el.value];
     if (el.value) o.shape = el.value; else delete o.shape;
-    if (was || ['ring', 'burst'].includes(el.value)) o.size = starterSize('cue', o.shape, project.sceneScale === 'tabletop');   // their three numbers mean something else
+    if (was) o.size = starterSize('cue', o.shape, project.sceneScale === 'tabletop');   // their three numbers mean something else
   });
-  el('objSides').addEventListener('change', (e) => { const o = project.objects.find(x => x.id === selectedObjId); if (o) { o.sides = clamp(Math.round(+e.target.value) || 64, 3, 64); rebuildWorldMeshes(); } });
   bindObjField('objRenderIn', (o, el) => { if (el.value === 'both') delete o.renderIn; else o.renderIn = el.value; });
   ['objKX', 'objKY', 'objKZ'].forEach((id, i) => bindObjField(id, (o, f) => {
     if (f.value === '' || !Number.isFinite(+f.value)) return;
@@ -2713,6 +2684,9 @@ function frameDirectorOn(id) {
 }
 
 window.FRAMEZERO_DEBUG = {
+  /** What is really in the scene: every mesh of every object, for the shape lock test. */
+  shapes: () => [...meshMap].map(([id, grp]) => { const meshes = []; grp.traverse(m => { if (m.isMesh) meshes.push({ name: m.name, type: m.geometry.type, vertices: m.geometry.attributes.position.count, instanced: !!m.isInstancedMesh, material: m.material === depthMat ? 'depth' : m.material === gapMat ? 'gap' : m.material.type, textured: !!(m.material.map || m.material.normalMap || m.material.bumpMap), shadow: m.castShadow || m.receiveShadow }); }); return { id, kind: project.objects.find(o => o.id === id)?.kind, meshes }; }),
+  world: () => ({ extra: worldGroup.children.filter(c => c !== groundMesh && ![...meshMap.values()].includes(c)).length, groundY: groundMesh.position.y, shadows: glRenderer.shadowMap.enabled }),
   frameDirectorOn,
   directorScreenOf(kind, id) {
     const v = new THREE.Vector3();

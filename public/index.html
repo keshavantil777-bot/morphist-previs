@@ -88,8 +88,8 @@
             <button class="btn btn-sm" data-add="cone">+ Tree</button>
             <button class="btn btn-sm" data-add="vehicle">+ Vehicle</button>
             <button class="btn btn-sm" data-add="cue" title="A short flash, such as an impact or explosion">+ Flash effect</button>
-            <button class="btn btn-sm" id="btnAddShape" title="Round block, ball, floor, studio backdrop, light or a 3D file of your own">+ More shapes</button>
-            <button class="btn btn-sm" id="btnAddEffect" title="Shockwave ring, particles, glowing strip, light beam">+ More effects</button>
+            <button class="btn btn-sm" id="btnAddShape" title="Round block, ball, floor, black gap, light guide or a 3D file of your own">+ More shapes</button>
+            <button class="btn btn-sm" id="btnAddEffect" title="A glowing ball or a glowing slab, for a few frames">+ More effects</button>
             <input id="fileImportModel" type="file" accept=".glb,.gltf,.obj" hidden />
           </div>
         </div>
@@ -118,10 +118,6 @@
           <div class="field" id="objShapeRow">
             <label id="objShapeLabel">Effect shape</label>
             <select id="objShape"></select>
-          </div>
-          <div class="field" id="objSidesRow">
-            <label>Number of sides (64 = round)</label>
-            <input id="objSides" type="number" min="3" max="64" step="1" />
           </div>
           <div class="field" id="objKeyedRow">
             <label>At the red line: sideways, height, depth (m)</label>

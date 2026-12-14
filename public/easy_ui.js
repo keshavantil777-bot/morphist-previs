@@ -141,11 +141,10 @@ export function initEasyUI(host) {
     .replace(/^Passing over the subject turns the picture (\d+)°\/s.*/, 'Passing straight above turns the whole picture too fast ($1° per second). Give that part more time.')
     .replace(/^(?:Shot (\d+): )?the camera flies through "(.+)"/, 'The camera flies straight through “$2”. Let it go around.')
     .replace(/^"(.+)" covers ([\d.]+)m in ([\d.]+)s and .*/, '“$1” travels $2 m in $3 s. No hand moves that fast, it would look wrong.')
-    .replace(/^"(.+)" hangs perfectly still.*/, '“$1” hangs perfectly still. Real hands always move a little.')
     .replace(/^Loop seam: /, 'The end does not flow into the start: ').replace(/;/g, ',')
     .replace(/with the subject hidden/, 'with the main subject hidden').replace(/(^|: )subject hidden behind/, '$1the main subject is hidden behind')
     .replace(/: (\d+) words in ([\d.]+)s \(.*\)/, ': $1 words in $2 s is faster than people talk. Give it more time or fewer words.');
-  const FIX_NAMES = { lengthen: 'Give it more time', reduce_sweep: 'Turn less', soften: 'Flatten the speed', allow_overlimit: 'Allow it (AI only)', slow_prop: 'Slow it down', idle: 'Let it sway a little' };
+  const FIX_NAMES = { lengthen: 'Give it more time', reduce_sweep: 'Turn less', soften: 'Flatten the speed', allow_overlimit: 'Allow it (AI only)', slow_prop: 'Slow it down' };
   const fixes = (d, i) => { const f = d.fix; if (!f) return ''; const list = f.tool === 'studio_fix' ? [f.args.how, ...(f.other || [])] : f.tool === 'studio_move' && f.args.around ? ['around'] : f.other || []; return list.length ? `<div class="audit-fix">${list.map(h => `<button class="btn btn-xs" data-fix="${h}" data-i="${i}">${h === 'around' ? 'Go around it' : FIX_NAMES[h] || h}</button>`).join('')}</div>` : ''; };
   function drawAudit() {
     if (!audit) return;

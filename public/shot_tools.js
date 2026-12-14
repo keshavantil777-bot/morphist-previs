@@ -170,7 +170,7 @@ export function retimeRange(project, a) {
   return { project: p, retimed: r };
 }
 
-export const FIXES = ['lengthen', 'reduce_sweep', 'soften', 'allow_overlimit', 'slow_prop', 'idle'];
+export const FIXES = ['lengthen', 'reduce_sweep', 'soften', 'allow_overlimit', 'slow_prop'];
 /** One suggested fix of the check, applied. */
 export function applyFix(project, { how, t, object, amount }) {
   let p = normalizeProject(project);
@@ -199,7 +199,6 @@ export function applyFix(project, { how, t, object, amount }) {
   }
   if (!object) bad(`how "${how}" needs object`);
   const o = byId(p, object);
-  if (how === 'idle') { p.actions = (p.actions || []).filter(a => !(a.object === o.id && a.action === 'idle')).concat({ id: newId(p, 'idle'), action: 'idle', object: o.id, t0: 0, ...(amount ? { amount } : {}) }); p.actions.sort((a, b) => a.t0 - b.t0); return { project: p, fixed: `"${o.name}" sways a little all the time now` }; }
   const d = runPhysicsAudit(p).details.find(x => x.type === 'prop_too_fast' && x.objectId === o.id && (t === undefined || Math.abs(x.t - t) < 0.3)); if (!d) bad(`"${o.name}" does not move too fast${t === undefined ? '' : ` near ${t}s`}`);
   const want = amount ?? Math.max(d.suggestedSeconds, 0.1), ks = o.keyframes, i = ks.findIndex(k => Math.abs(k.t - d.segment[0]) < 1e-3), b = ks.find(k => Math.abs(k.t - d.segment[1]) < 1e-3), add = want - (b.t - ks[i].t);
   // one flowing movement: the keys passed at speed in between made it stop and start
@@ -214,7 +213,7 @@ export function applyFix(project, { how, t, object, amount }) {
 const newId = (p, kind) => { let n = 1; while ((p.actions || []).some(a => a.id === `${kind}_${n}`)) n++; return `${kind}_${n}`; };
 const USES = {
   hold: ['by', 'pose'], catch: ['by', 'from', 'flightTime', 'pose', 'spin', 'endFacing'], toss: ['from', 'to', 'flightTime', 'apexHeight', 'spin', 'endFacing', 'hang'], throw: ['from', 'to', 'flightTime', 'apexHeight', 'spin', 'endFacing', 'hang'],
-  hand_off: ['from', 'to'], place: ['to'], drop: [], spin_reveal: ['spin', 'endFacing'], float: ['height', 'amount'], face_camera: ['maxTurnRate', 'weight', 'blend', 'offset'], face_object: ['target', 'maxTurnRate', 'weight', 'blend', 'offset'], keep_upright: ['weight', 'blend'], spin: ['spin'], idle: ['amount', 'blend', 'weight'] };
+  hand_off: ['from', 'to'], place: ['to'], drop: [], spin_reveal: ['spin', 'endFacing'], float: ['height'], face_camera: ['maxTurnRate', 'weight', 'blend', 'offset'], face_object: ['target', 'maxTurnRate', 'weight', 'blend', 'offset'], keep_upright: ['weight', 'blend'], spin: ['spin'] };
 export const ACTION_FIELDS = USES;
 export function setActions(project, { actions = [], remove = [], replace = false } = {}) {
   const p = normalizeProject(project); let list = replace ? [] : [...(p.actions || [])];
@@ -246,7 +245,7 @@ export function actionReport(p) {
   return { actions: solved, inWords: describeActions(p).map(d => `${r3(d.t0)}s: ${d.text}`), inHand: heldSpans(p).map(h => `${h.object}: ${h.hand.person.id}.hand_${h.hand.side} ${r3(h.t0)}–${r3(Math.min(h.t1, p.duration))}s`), ...(actionProblems(p).length ? { problems: actionProblems(p).map(x => x.text) } : {}) };
 }
 
-export const OBJFIX_OPS = ['nudge', 'turn', 'scale', 'shift_keys', 'copy_keys', 'mirror_keys', 'pivot', 'face_camera', 'face_object', 'keep_upright', 'spin', 'idle', 'remove_rules'];
+export const OBJFIX_OPS = ['nudge', 'turn', 'scale', 'shift_keys', 'copy_keys', 'mirror_keys', 'pivot', 'face_camera', 'face_object', 'keep_upright', 'spin', 'remove_rules'];
 export function objfix(project, a) {
   let p = normalizeProject(project); const o = byId(p, a.object), st = (t) => storyAt(p, clamp(t, 0, p.duration));
   const ranged = a.t !== undefined || a.t0 !== undefined || a.t1 !== undefined, t0 = a.t ?? a.t0 ?? 0, t1 = a.t ?? a.t1 ?? p.duration;

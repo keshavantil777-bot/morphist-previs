@@ -117,12 +117,10 @@ try {
     await load(bridge({ catch: false, keyframes: [FRONT, { ...BEHIND, t: 1.2 }] }));
     const a = await call('studio_audit'), d = a.details.find(x => x.type === 'path_through'); assert(d && d.objectId === 'woman' && d.t > 0.2 && d.t < 1.2, JSON.stringify(a.issues)); return `${d.message || d.text} at ${d.t}s`.slice(0, 140);
   });
-  await rep.step('T11 a too fast catch and a frozen prop are flagged with a way out', async () => {
+  await rep.step('T11 a too fast catch is flagged with a way out', async () => {
     await load(bridge()); let a = await call('studio_audit'); const fast = a.details.find(x => x.type === 'prop_too_fast'); assert(fast?.suggestedSeconds > 0.4 && fast.objectId === 'bottle', JSON.stringify(a.issues));
     const f = await call('studio_fix', { how: 'slow_prop', object: 'bottle' }); assert(!f.audit.details?.some(x => x.type === 'prop_too_fast' && x.t < 0.6), JSON.stringify(f.audit.issues));
-    await load(bridge({ duration: 4, objects: [bridge().objects[0], { ...bridge({ catch: false }).objects[1], keyframes: [{ t: 0, pos: [0.4, 1.2, 0.8] }, { t: 1, pos: [0.3, 1.3, 0.5] }, { t: 4, pos: [0.3, 1.3, 0.5] }] }] }));
-    a = await call('studio_audit'); const still = a.details.find(x => x.type === 'prop_frozen'); assert(still && JSON.stringify(still.fix).includes('idle'), JSON.stringify(a.issues));
-    const g = await call('studio_fix', { how: 'idle', object: 'bottle' }); assert(!g.audit.details?.some(x => x.type === 'prop_frozen'), JSON.stringify(g.audit.issues)); return `give it ${fast.suggestedSeconds}s; ${g.fixed}`;
+    return `give it ${fast.suggestedSeconds}s`;
   });
   await rep.step('T12 catch and hold as actions: stays in her hand, and the prompt says so', async () => {
     await load(bridge());
