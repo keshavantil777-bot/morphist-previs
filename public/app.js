@@ -3,11 +3,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
-import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, createStarterScene, safeName, repairProject, captureMoveFrom, applySavedMoveTo, activeCuts, setDuration } from './presets.js';
+import { SENSORS, ASPECTS, BASIC_PALETTE, nextPillIdentity, RIGS, CAMERA_MOVES, buildMoveKeyframes, safeName, repairProject, captureMoveFrom, applySavedMoveTo, activeCuts, setDuration } from './presets.js';
 import { evaluateCameraAt, evaluateObjectPos, runPhysicsAudit, syncMoveKeys, limitsFor, cameraUpAt, smootherstep, momentStatus, rigRegionAt, rigAt, trackedIdAt, shutterWindow, applyBuiltInMoveTo, clamp, len3, sub3 } from './camera_engine.js';
 import { renderStateAt, hasObjectKeys, hasChannel, evaluateObject, isAnimated, objectSpeedAt, activityAt, upsertObjectKey, startObjectKeys, starterSize } from './object_engine.js';
 import { fitToRig } from './fit_rig.js';
-import { buildBody, cueMaterial, poseObject, modelsReady } from './object_mesh.js';
+import { KITS, createStarterScene } from './kits.js';
+import { buildBody, cueMaterial, poseObject, poseArms, modelsReady } from './object_mesh.js';
+import { armsAt } from './actions.js';
 import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
@@ -209,13 +211,13 @@ function rebuildWorldMeshes() {
 
     // White front-facing dot on Hero Pill (+Z in local space)
     if (obj.kind === 'pill' && obj.facingDot !== false) {
-      const dotR = Math.max(0.04, Math.min(w, d) * 0.18);
+      const doll = obj.body === 'mannequin', dotR = doll ? 0.014 * h : Math.max(0.04, Math.min(w, d) * 0.18);
       const dotMesh = new THREE.Mesh(
         new THREE.SphereGeometry(dotR, 40, 28),
         new THREE.MeshBasicMaterial({ color: 0xffffff })
       );
       dotMesh.name = 'facingDot';
-      dotMesh.position.set(0, h * 0.80, d * 0.5 + dotR * 0.25);
+      if (doll) dotMesh.position.set(0, h * 0.925, h * 0.061); else dotMesh.position.set(0, h * 0.80, d * 0.5 + dotR * 0.25);
       grp.add(dotMesh);
     }
 
@@ -290,6 +292,7 @@ function applyRenderLook(look, forDirectorView = false) {
     } else {
       body.material = obj.kind === 'cue' && obj.shape ? grp.userData.basicMat : grp.userData.greyMat;   // shaped effects fade, which grey paint cannot
     }
+    if (grp.userData.arms) for (const s of ['L', 'R']) for (const m of Object.values(grp.userData.arms[s])) m.material = body.material;
   }
 }
 
@@ -319,6 +322,7 @@ function setSceneAtTime(t, includeShake = true) {
     if (!grp) continue;
     const s = renderStateAt(obj, t, st.clocks.storyT, project.duration, renderPass);
     poseObject(grp, obj, s);
+    if (grp.userData.arms) poseArms(grp, armsAt(project, obj, st.clocks.storyT));
     if (depthLook && obj.kind === 'cue' && s.opacity < 0.5) grp.visible = false;   // a faint veil has no distance of its own
   }
 

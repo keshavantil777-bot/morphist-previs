@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { anchorOf } from './object_engine.js';
 import { createBasicPillMaterial } from './optical_post.js';
+import { personParts } from './body.js';
 
 const PARTICLES = 60;
 
@@ -24,6 +25,31 @@ function coveGeometry(w, h, d) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx); g.computeVertexNormals();
   return g;
+}
+
+/** One geometry out of several (positions and normals only). */
+function merged(list) {
+  const pos = [], nor = []; for (const g0 of list) { const g = g0.index ? g0.toNonIndexed() : g0; pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); return g;
+}
+/** Jointed stand-in figure: head, neck, chest, hips and legs. The arms are separate, they follow the hands. */
+function mannequinGeometry(obj) {
+  const p = personParts(obj), H = p.H, sx = p.shoulderW / 2, limb = (r, a, b) => { const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), L = A.distanceTo(B), g = new THREE.CapsuleGeometry(r, Math.max(0.01, L), 8, 16); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize())); return g.translate(...A.lerp(B, 0.5).toArray()); };
+  const head = new THREE.SphereGeometry(0.5, 28, 20).scale(p.headW, p.headH, p.headW * 1.15).translate(0, H - p.headH / 2, 0.006 * H), chest = new THREE.CapsuleGeometry(0.5, 0.7, 10, 24).scale(sx * 1.72, 0.175 * H, 0.125 * H).translate(0, 0.715 * H, 0);
+  const hips = new THREE.SphereGeometry(0.5, 24, 16).scale(sx * 1.5, 0.15 * H, 0.125 * H).translate(0, 0.525 * H, 0), waist = new THREE.CylinderGeometry(sx * 0.66, sx * 0.62, 0.12 * H, 24).scale(1, 1, 0.72).translate(0, 0.6 * H, 0);
+  return merged([head, limb(0.027 * H, [0, 0.83 * H, 0], [0, 0.885 * H, 0]), chest, waist, hips, ...[-1, 1].flatMap(s => [limb(0.04 * H, [s * sx * 0.48, 0.5 * H, 0], [s * sx * 0.46, 0.28 * H, 0.005 * H]), limb(0.03 * H, [s * sx * 0.46, 0.28 * H, 0.005 * H], [s * sx * 0.45, 0.045 * H, -0.005 * H]), new THREE.SphereGeometry(0.5, 14, 10).scale(0.05 * H, 0.035 * H, 0.14 * H).translate(s * sx * 0.45, 0.0175 * H, 0.03 * H)])]);
+}
+/** Upper arm, forearm and hand for both sides: bone meshes placed by poseArms. */
+function addArms(obj, grp, material) {
+  const p = personParts(obj), H = p.H, bone = (r, L) => new THREE.CapsuleGeometry(r, L, 6, 14).translate(0, L / 2, 0), make = (g) => { const m = new THREE.Mesh(g, material); m.userData.objId = obj.id; grp.add(m); return m; };
+  grp.userData.arms = Object.fromEntries(['L', 'R'].map(s => [s, { upper: make(bone(0.025 * H, p.upperArm)), fore: make(bone(0.02 * H, p.foreArm)), hand: make(new THREE.SphereGeometry(0.5, 14, 10).scale(0.045 * H, 0.055 * H, 0.05 * H)) }]));
+}
+const UP = new THREE.Vector3(0, 1, 0);
+export function poseArms(grp, arms) {
+  for (const s of ['L', 'R']) {
+    const m = grp.userData.arms[s], a = arms[s], A = new THREE.Vector3(...a.shoulder), E = new THREE.Vector3(...a.elbow), B = new THREE.Vector3(...a.hand);
+    m.upper.position.copy(A); m.upper.quaternion.setFromUnitVectors(UP, E.clone().sub(A).normalize()); m.fore.position.copy(E); m.fore.quaternion.setFromUnitVectors(UP, B.clone().sub(E).normalize()); m.hand.position.copy(B);
+  }
 }
 
 /** Unit-box geometry of an imported model (see lib/model_import.mjs), or null while it is loading. */
@@ -50,7 +76,7 @@ export function buildGeometry(obj, onModel) {
   const [w, h, d] = obj.size || [1, 1, 1];
   const up = (g, y = h * 0.5) => g.translate(0, y, 0);
   switch (obj.kind) {
-    case 'pill': { const r = Math.max(obj.size && Math.min(w, d) < 0.1 ? 0.005 : 0.05, Math.min(w, d) * 0.5); return up(new THREE.CapsuleGeometry(r, Math.max(0.02, h - 2 * r), 16, 48)); }
+    case 'pill': if (obj.body === 'mannequin') return mannequinGeometry(obj); else { const r = Math.max(obj.size && Math.min(w, d) < 0.1 ? 0.005 : 0.05, Math.min(w, d) * 0.5); return up(new THREE.CapsuleGeometry(r, Math.max(0.02, h - 2 * r), 16, 48)); }
     case 'pillar': return up(new THREE.CylinderGeometry(w * 0.5, w * 0.5, h, 40));
     case 'cylinder': { const n = obj.sides || 48; return facet(up(new THREE.CylinderGeometry(w * 0.5, w * 0.5, h, n)).scale(1, 1, d / w), n); }
     case 'cone': return up(new THREE.ConeGeometry(w * 0.5, h, 40));
@@ -113,6 +139,7 @@ export function buildBody(obj, grp, material, onModel) {
       pos.needsUpdate = true; body.geometry.computeBoundingSphere();
     };
   }
+  if (obj.kind === 'pill' && obj.body === 'mannequin') addArms(obj, grp, material);
   if (obj.kind === 'cove' || obj.kind === 'plane') body.userData.thin = true;
   body.name = 'body';
   body.userData.objId = obj.id;

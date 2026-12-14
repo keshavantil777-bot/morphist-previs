@@ -127,7 +127,7 @@ export function describeCameraMove(project, t0, t1) {
   if (Math.abs(roll) > 90) parts.push([100, `${Math.abs(roll) >= 300 ? 'full barrel roll' : `rolls ${Math.round(Math.abs(roll))}°`}`]);
   else if (Math.abs(roll) > 6) parts.push([Math.abs(roll) / 30, `Dutch-rolls ${Math.round(roll)}°`]);
   const dl = b.st.lens - a.st.lens;
-  if (Math.abs(dl) > 4) parts.push([Math.abs(dl) / 15, `${dl > 0 ? 'zooms in' : 'zooms out'} ${Math.round(a.st.lens)}→${Math.round(b.st.lens)}mm${travel > 0.5 && Math.sign(dDist) === Math.sign(dl) ? ' (dolly-zoom / vertigo)' : ''}`]);
+  if (Math.abs(dl) > 4) parts.push([Math.abs(dl) / 15, `${dl > 0 ? 'zooms in' : 'zooms out'} ${Math.round(a.st.lens)}→${Math.round(b.st.lens)}mm${!orbits && travel > 0.5 && Math.sign(dDist) === Math.sign(dl) ? ' (dolly-zoom / vertigo)' : ''}`]);
   if (!parts.length) parts.push([0, travel < 0.08 * k ? (subjTravel > 0.5 * k ? `static, locked-off as ${name} moves through frame` : 'static, locked-off') : 'subtle drift, near-static']);
   parts.sort((x, y) => y[0] - x[0]);       // signature moves (orbit / whip / barrel roll) always survive the cut
   const spd = travel / Math.max(0.1, t1 - t0);
