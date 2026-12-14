@@ -17,6 +17,8 @@ const EXPECTED_TOOLS = [
   'studio_set_keyframes', 'studio_set_cuts', 'studio_set_optics', 'studio_apply_move', 'studio_camfix',
   'studio_set_rig_and_shake', 'studio_set_time_warp', 'studio_set_notes', 'studio_audit', 'studio_render',
   'studio_compile_prompt', 'studio_undo', 'studio_redo', 'studio_set_markers',
+  'studio_move', 'studio_retime', 'studio_fix', 'studio_set_curve', 'studio_get_curves', 'studio_place', 'studio_match_frame',
+  'studio_set_stills', 'studio_checkpoint', 'studio_action', 'studio_objfix',
 ];
 
 const rep = makeReporter('test_mcp');
@@ -51,7 +53,7 @@ try {
     return { out, ms: Date.now() - t0, pollMs: ms };
   };
 
-  await rep.step('tools/list exposes all 29 tools', async () => {
+  await rep.step('tools/list exposes all 40 tools', async () => {
     const { tools } = await client.listTools();
     const names = tools.map(t => t.name);
     const missing = EXPECTED_TOOLS.filter(n => !names.includes(n));
@@ -300,7 +302,7 @@ try {
     const s = await call('studio_save_project', { name: 'mcp_e2e_saved' });
     assert(s.ok && fs.existsSync(path.join(srv.dataDir, 'projects', 'mcp_e2e_saved.json')), 'save');
     const l = await call('studio_list_projects', {});
-    assert(l.saved.some(x => x.name === 'mcp_e2e_saved') && l.starters.length === 5, 'list');
+    assert(l.saved.some(x => x.name === 'mcp_e2e_saved') && l.starters.length === 12, 'list');
     await callLive('studio_load_project', { name: 'mcp_e2e' }, p => p.name === 'mcp_e2e');
     await callLive('studio_load_project', { name: 'mcp_e2e_saved' }, p => p.name === 'mcp_e2e_saved');
     return `${l.saved.length} saved`;

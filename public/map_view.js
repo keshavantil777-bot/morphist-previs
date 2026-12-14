@@ -32,8 +32,13 @@ export function trailsOf(project, t0, t1, step) {
 export function actionBounds(project, trails) {
   const xs = [], zs = [], add = (p) => { xs.push(p[0]); zs.push(p[2]); };
   for (const run of trails.camera) for (const s of run) add(s.pos);
-  for (const x of trails.objects) for (const s of x.pts) add(s.pos);
-  for (const o of project.objects || []) if (isHero(o) || o.kind === 'cue') { add(o.posStart || [0, 0, 0]); }
+  const acting = new Set((project.actions || []).map(a => a.object)), main = (o) => o.kind === 'pill' || o.kind === 'cue' || o.highlight || acting.has(o.id) || o.id === project.trackedSubject;
+  for (const o of project.objects || []) if (main(o)) add(o.posStart || [0, 0, 0]);
+  for (const x of trails.objects) if (main(x.o)) for (const s of x.pts) add(s.pos);
+  if (xs.length) {   // other traffic counts only where it comes near: a far car must not shrink the shot to a dot
+    const b = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)], r = Math.max(1.5, b[1] - b[0], b[3] - b[2]) * 0.6;
+    for (const x of trails.objects) if (!main(x.o)) for (const { pos: p } of x.pts) if (p[0] > b[0] - r && p[0] < b[1] + r && p[2] > b[2] - r && p[2] < b[3] + r) add(p);
+  } else for (const x of trails.objects) for (const s of x.pts) add(s.pos);
   if (!xs.length) return null;
   return [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
 }

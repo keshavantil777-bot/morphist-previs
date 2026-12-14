@@ -6,14 +6,6 @@ const store = {   // private windows can refuse storage; the studio must still o
   set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
 
-const STARTER_CARDS = [
-  { id: 'alley_chase', name: 'Chase scene', text: 'Someone runs through an alley. 3 shots with bullet time.' },
-  { id: 'dialogue_two', name: 'Two people talking', text: 'A conversation, filmed over the shoulder.' },
-  { id: 'product_tabletop', name: 'Product video', text: 'A product on a plinth, filmed up close. For ads and loops.' },
-  { id: 'product_comp', name: 'Product photo', text: 'One object on a stand, for a picture or an ad.' },
-  { id: 'minimal_void', name: 'Empty stage', text: 'One person and nothing else. Build your own.' },
-];
-
 const CLAUDE_EXAMPLES = [
   'In FrameZero, make a slow orbit around the person and blur the background.',
   'In FrameZero, create a 10 second chase with 3 shots and bullet time at the end.',
@@ -27,6 +19,8 @@ const SHORTCUTS = [
   ['← →', 'One frame back or forward'], ['↑ ↓', 'Previous or next camera point'], ['Ctrl Z', 'Undo (also Claude’s changes)'], ['Ctrl Shift Z', 'Redo'],
   ['W / E', 'Move or turn in the 3D view'], ['T', 'Aim the camera at the person'], ['M', 'Add a marker'], ['I', 'Photo mode'],
   ['1 2 3', 'Change the views'], ['P', 'Projects'],
+  ['G', 'Speed graph'], ['R', 'Reference picture over the shot'], ['F', 'Find the picked thing on the map'], ['Shift F', 'Show the whole timeline'],
+  ['Shift drag', 'On the time ruler: loop a part. On the end of that part or of a move: change its length'],
 ];
 
 /**
@@ -52,8 +46,8 @@ export function initEasyUI(host) {
   // ---------------------------------------------------------------- windows (Esc and a click outside close them)
   const show = (id, on) => { $(id).style.display = on ? 'flex' : 'none'; };
   const isOpen = (id) => $(id).style.display !== 'none';
-  const closeWelcome = () => { show('welcome', false); store.set('framezero_welcomed', '1'); };
-  function openWelcome() { show('helpModal', false); show('welcome', true); $('btnWelcomeContinue').focus(); }
+  const closeWelcome = () => host.home.close();
+  function openWelcome() { show('helpModal', false); host.home.open(); }
   function openHelp() { show('helpModal', true); $('btnCloseHelp').focus(); }
   function closeAll() {
     const any = ['welcome', 'helpModal', 'promptModal', 'activityPanel', 'auditPanel'].some(isOpen);
@@ -61,24 +55,13 @@ export function initEasyUI(host) {
     for (const id of ['helpModal', 'promptModal', 'activityPanel', 'auditPanel']) show(id, false);
     return any;
   }
-  for (const id of ['helpModal', 'promptModal', 'welcome']) $(id).addEventListener('pointerdown', (e) => { if (e.target.id === id) closeAll(); });
+  for (const id of ['helpModal', 'promptModal']) $(id).addEventListener('pointerdown', (e) => { if (e.target.id === id) closeAll(); });
   window.addEventListener('keydown', (e) => {
     const inWindow = ['welcome', 'helpModal', 'promptModal'].some(isOpen);
     if (e.key === 'Escape' && closeAll()) { e.stopImmediatePropagation(); return; }
     if (inWindow && !e.ctrlKey && !e.metaKey) e.stopImmediatePropagation();   // no editing behind an open window
     else if (e.key === '?' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) openHelp();
   }, true);
-
-  // ---------------------------------------------------------------- start screen
-  for (const s of STARTER_CARDS) {
-    const b = document.createElement('button');
-    b.className = 'starter'; b.dataset.starter = s.id;
-    b.innerHTML = `<img src="starters/${s.id}.jpg" alt="" /><b>${s.name}</b><span>${s.text}</span>`;
-    b.addEventListener('click', () => { closeWelcome(); host.startFrom(s.id, s.name); });
-    $('welcomeStarters').appendChild(b);
-  }
-  $('btnWelcomeContinue').addEventListener('click', closeWelcome);
-  $('btnWelcomeProjects').addEventListener('click', () => { closeWelcome(); host.openProjects(); });
 
   // ---------------------------------------------------------------- help
   $('helpBody').innerHTML = `
@@ -156,9 +139,14 @@ export function initEasyUI(host) {
     .replace(/^Speed ([\d.]+)m\/s exceeds (.+) limit \(([\d.]+)m\/s\)/, 'The camera travels too fast for “$2” ($1 m per second, the limit is $3). Give the move more time.')
     .replace(/^Min subject distance ([\d.]+)m < (.+) min ([\d.]+)m/, 'The camera comes closer ($1 m) than “$2” can ($3 m). Move it back a little.')
     .replace(/^Passing over the subject turns the picture (\d+)°\/s.*/, 'Passing straight above turns the whole picture too fast ($1° per second). Give that part more time.')
+    .replace(/^(?:Shot (\d+): )?the camera flies through "(.+)"/, 'The camera flies straight through “$2”. Let it go around.')
+    .replace(/^"(.+)" covers ([\d.]+)m in ([\d.]+)s and .*/, '“$1” travels $2 m in $3 s. No hand moves that fast, it would look wrong.')
+    .replace(/^"(.+)" hangs perfectly still.*/, '“$1” hangs perfectly still. Real hands always move a little.')
     .replace(/^Loop seam: /, 'The end does not flow into the start: ').replace(/;/g, ',')
-    .replace(/subject hidden behind/, 'the person is hidden behind').replace(/with the subject hidden/, 'with the person hidden')
+    .replace(/with the subject hidden/, 'with the main subject hidden').replace(/(^|: )subject hidden behind/, '$1the main subject is hidden behind')
     .replace(/: (\d+) words in ([\d.]+)s \(.*\)/, ': $1 words in $2 s is faster than people talk. Give it more time or fewer words.');
+  const FIX_NAMES = { lengthen: 'Give it more time', reduce_sweep: 'Turn less', soften: 'Flatten the speed', allow_overlimit: 'Allow it (AI only)', slow_prop: 'Slow it down', idle: 'Let it sway a little' };
+  const fixes = (d, i) => { const f = d.fix; if (!f) return ''; const list = f.tool === 'studio_fix' ? [f.args.how, ...(f.other || [])] : f.tool === 'studio_move' && f.args.around ? ['around'] : f.other || []; return list.length ? `<div class="audit-fix">${list.map(h => `<button class="btn btn-xs" data-fix="${h}" data-i="${i}">${h === 'around' ? 'Go around it' : FIX_NAMES[h] || h}</button>`).join('')}</div>` : ''; };
   function drawAudit() {
     if (!audit) return;
     const b = $('auditBadge'), n = audit.issues.length;
@@ -167,14 +155,17 @@ export function initEasyUI(host) {
     if (!isOpen('auditPanel')) return;
     $('auditBody').innerHTML = (audit.pass
       ? '<p>A real camera could make this move, and the person stays visible.</p>'
-      : `<p>You can still save everything. These are the spots a real camera crew would struggle with:</p><ul class="audit-list">${audit.details.map(d => `<li>${host.escapeHtml(plain(d.message))}${Number.isFinite(d.t) ? ` <button class="btn-link" data-seek="${+d.t}">Show second ${(+d.t).toFixed(1)}</button>` : ''}</li>`).join('')}</ul>${audit.details.some(d => ['rotation', 'speed', 'image_spin'].includes(d.type)) ? '<button id="btnFitRig" class="btn btn-primary btn-sm" title="Keeps every camera position and only changes the timing">Fix the speed for me</button>' : '<p>Giving the move more time, or choosing it again from “2 Camera”, usually fixes it.</p>'}`)
+      : `<p>You can still save everything. These are the spots a real camera crew would struggle with:</p><ul class="audit-list">${audit.details.map((d, i) => `<li${Number.isFinite(d.t) ? ` data-seek="${+d.t}"` : ''}>${host.escapeHtml(plain(d.message))}${Number.isFinite(d.t) ? ` <button class="btn-link" data-seek="${+d.t}">Show second ${(+d.t).toFixed(1)}</button>` : ''}${fixes(d, i)}</li>`).join('')}</ul>${audit.details.some(d => ['rotation', 'speed', 'image_spin'].includes(d.type)) ? '<button id="btnFitRig" class="btn btn-primary btn-sm" title="Keeps every camera position and only changes the timing">Fix the speed for me</button>' : '<p>Giving the move more time, or choosing it again from “2 Camera”, usually fixes it.</p>'}`)
       + `<p style="color:var(--muted);margin-top:8px;">Fastest turn ${audit.maxRot}° per second, top speed ${audit.maxSpeed} m per second${audit.minDist != null ? `, closest distance ${audit.minDist} m` : ''}.</p>`;
   }
   $('auditBadge').addEventListener('click', () => { show('activityPanel', false); show('auditPanel', !isOpen('auditPanel')); drawAudit(); });
   $('auditBody').addEventListener('click', (e) => {
-    if (e.target.id === 'btnFitRig') host.toast(host.fitRig(), 'ok');
+    if (e.target.dataset.fix) host.fixIssue(audit.details[+e.target.dataset.i], e.target.dataset.fix);
+    else if (e.target.id === 'btnFitRig') host.toast(host.fitRig(), 'ok');
     else if (e.target.dataset.seek) host.seek(+e.target.dataset.seek);
   });
+  // hovering a note already shows the moment it is about
+  $('auditBody').addEventListener('pointerover', (e) => { const li = e.target.closest('li[data-seek]'); if (li && !li.contains(e.relatedTarget)) host.seek(+li.dataset.seek); });
   $('btnCloseAudit').addEventListener('click', () => show('auditPanel', false));
 
   // ---------------------------------------------------------------- saved files
@@ -186,6 +177,7 @@ export function initEasyUI(host) {
   let workTimer = null;
   return {
     closeAll,
+    audit: () => audit,
     onAudit(a) { audit = a; drawAudit(); },
     onServer(on) {
       const changed = on !== serverOn;
@@ -204,6 +196,7 @@ export function initEasyUI(host) {
       clearTimeout(workTimer);
       workTimer = setTimeout(() => { working = false; drawClaude(); }, 2500);
     },
-    maybeWelcome() { if (!store.get('framezero_welcomed')) openWelcome(); },
+    /** The start screen comes first, unless the settings say otherwise or this window only reloaded itself. */
+    maybeWelcome(startWith) { let seen = null; try { seen = sessionStorage.getItem('framezero_home_seen'); } catch { /* private window */ } if (!store.get('framezero_welcomed') || (startWith !== 'resume' && !seen)) openWelcome(); },
   };
 }

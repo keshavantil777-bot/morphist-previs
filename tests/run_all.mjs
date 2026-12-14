@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const dir = path.dirname(fileURLToPath(import.meta.url));
 let ok = true;
-for (const f of ['test_app.mjs', 'test_robust.mjs', 'test_studio.mjs', 'test_mcp.mjs', 'test_previz.mjs', 'test_acceptance.mjs']) {
+for (const f of ['test_app.mjs', 'test_robust.mjs', 'test_studio.mjs', 'test_mcp.mjs', 'test_previz.mjs', 'test_acceptance.mjs', 'test_motion.mjs']) {
   console.log(`\n━━━ ${f} ━━━`);
   const r = spawnSync(process.execPath, [path.join(dir, f)], { stdio: 'inherit', env: process.env });
   if (r.status !== 0) ok = false;

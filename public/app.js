@@ -14,6 +14,12 @@ import { Timeline, showMenu, closeFloating } from './timeline.js';
 import { createDepthMaterial, createBasicPillMaterial, CinemaOpticalPipeline } from './optical_post.js';
 import { compilePrompt } from './prompt_compiler.js';
 import { initEasyUI } from './easy_ui.js';
+import { CurvePanel } from './curve_panel.js';
+import { Inspector, movePoints } from './inspector.js';
+import { initReference } from './reference.js';
+import { initHome, STARTER_CARDS } from './home.js';
+import { applyFix, cameraMove, setPoses } from './shot_tools.js';
+import { diffProjects, shortList } from './project_diff.js';
 import { trailsOf, actionBounds, dotStep, drawTrails, drawPerson, motionMap } from './map_view.js';
 
 // ============================================================================
@@ -538,6 +544,7 @@ function renderFrame() {
     finalCtx.save(); finalCtx.globalAlpha = 0.85;
     finalCtx.drawImage(ghosts, ox, oy); finalCtx.restore();
   }
+  reference?.draw(finalCtx, ox, oy, rw, rh);
   drawCompositionOverlay(finalCtx, ox, oy, rw, rh, project.overlay);
 
   // Border around active aspect frame
@@ -844,6 +851,8 @@ document.getElementById('btnPlanFit').addEventListener('click', fitPlanView);
 let finalDragging = false, lastMX = 0, lastMY = 0;
 
 finalCanvas.addEventListener('pointerdown', (e) => {
+  const fr = finalCanvas._frameRect, box = finalCanvas.getBoundingClientRect();
+  if (fr && reference?.click(((e.clientX - box.left) * finalCanvas.width / box.width - fr.ox) / fr.rw, ((e.clientY - box.top) * finalCanvas.height / box.height - fr.oy) / fr.rh)) return;
   if (pickFocusMode || e.altKey) {
     pickFocusAtMouse(e);
     pickFocusMode = false;
@@ -1006,9 +1015,18 @@ const timeline = new Timeline(document.getElementById('tlCanvas'), {
     syncOpticsUI();
   },
   evalCam: (t) => evaluateCameraAt(project, t, false),
+  selectedMove: () => timeline?.selMove ?? null,
+  moveNeeds: (m) => { const r = easyUI?.audit()?.moves?.find(x => Math.abs(x.t0 - m.key.t) < 0.02); return r && !r.fits && !r.overLimitAllowed && r.minDuration > r.duration ? r.minDuration : null; },
+  onPick: (kind, id) => { if (kind === 'action') return inspector?.select('action', id); if (kind) { gizmoTarget = 'camera'; document.getElementById('btnGizmoCam').classList.add('active'); updateGizmoAttachment(); } inspector?.select(kind, id); },
+  onRange: (r) => { toast(r ? 'This part now plays in a loop. Esc stops that' : 'The whole take plays again'); },
+  retimed: () => { if (currentT > project.duration) currentT = project.duration; rebuildWorldMeshes(); timeline.fit(); },
+  makeMove: (sel) => { const l = [...sel].sort((a, b) => a.t - b.t); makeMove(l[0].t, 'path', l.length > 1 ? l.at(-1).t : null); },
+  dissolveMove: (m) => { const k = project.keyframes.find(q => q.t === m.key.t); delete k.move; for (const q of project.keyframes) if (q.through && q.t > m.key.t && q.t < m.end.t) { delete q.through; } timeline.selMove = null; inspector.select('key', k.t); timeline.host.commit('Back to ordinary points'); },
+  addThrough: () => { upsertCameraAtPlayhead({}, true); const k = project.keyframes[selectedKfIndex]; k.through = true; timeline.host.commit('Added a pass-through point'); },
+  wake: () => wake(),
   selectKey: (idx) => { if (idx >= 0) { selectedKfIndex = idx; syncOpticsUI(); } },
   selectedKey: () => selectedKfIndex,
-  selectObject: (id) => { selectedObjId = id; gizmoTarget = 'object'; document.getElementById('btnGizmoCam').classList.remove('active'); updateGizmoAttachment(); rebuildObjectListUI(); },
+  selectObject: (id) => { selectedObjId = id; gizmoTarget = 'object'; document.getElementById('btnGizmoCam').classList.remove('active'); updateGizmoAttachment(); rebuildObjectListUI(); inspector?.select('object', id); },
   shotBounds: (t) => shotBounds(t),
   live: (label) => { noteAction(label); bumpVersion(); },
   selectedObject: () => selectedObjId,
@@ -1019,6 +1037,57 @@ const timeline = new Timeline(document.getElementById('tlCanvas'), {
   toast: (m) => toast(m),
   onZoom: (z) => { const el = document.getElementById('tlZoom'); el.value = String(Math.round(Math.log(z) / Math.log(40) * 100)); },
 });
+
+// ---------------------------------------------------------------- the picked thing, the speed graph, reference pictures
+const hostBase = {
+  project: () => project, version: () => projVersion, currentT: () => currentT, seek: (t) => timeline.host.seek(t, { scrub: true }), commit: (l) => timeline.host.commit(l), live: (l) => timeline.host.live(l), toast: (m, k) => toast(m, k), wake: () => wake(),
+  selectedMove: () => timeline.selMove, selectedObject: () => selectedObjId, picture: (f) => timeline.picture(f),
+  /** Runs one of the shared operations on the project. done(result) may return a sentence for the person. */
+  apply: (fn, label, done = null) => {
+    let r; try { r = fn(structuredClone(project)); } catch (e) { toast(escapeHtml(e.message), 'warn'); return false; }
+    adoptEdit(r.project, label); const say = done?.(r); if (say) toast(escapeHtml(say), 'ok'); return true;
+  },
+};
+function adoptEdit(next, label) { project = repairProject(next); currentT = Math.min(currentT, project.duration); rebuildWorldMeshes(); timeline.host.commit(label); renderTimeline(); }
+async function uploadStill(file) { const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(new Error('The picture could not be read')); r.readAsDataURL(file); }); const d = await (await fetch('/api/stills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: file.name, data }) })).json(); if (!d.ok) throw new Error(d.error); return d.file; }
+const roundable = () => project.objects.find(o => o.id === project.trackedSubject) || project.objects.find(o => o.kind === 'pill') || project.objects.find(o => o.highlight);
+/** Points from t0 to the next one (or to t1) become one named move. */
+function makeMove(t0, type, t1 = null) {
+  const { start, end } = shotBounds(t0), to = t1 ?? project.keyframes.find(k => k.t > t0 + 1e-3 && !k.through && (k.t < end - 1e-3 || end >= project.duration - 1e-3))?.t; void start;
+  if (to == null) return toast('There is no later camera point in this shot. Move the red line and save another view first');
+  if (hostBase.apply((p) => movePoints(p, t0, to, type, roundable()?.id), type === 'orbit' ? 'Circle around it' : 'One move', (r) => `One move now: ${r.move.name}, up to ${r.move.peakSpeed} m per second`)) { timeline.pickMove(t0); }
+}
+const graph = new CurvePanel(document.getElementById('graphWrap'), { ...hostBase, timeline, selectMove: (t) => timeline.pickMove(t), onToggle: (on) => { timeline.compact = on; document.getElementById('btnGraph').classList.toggle('active', on); try { localStorage.setItem('framezero_graph', on ? '1' : '0'); } catch { /* private window */ } timeline.dirty = true; wake(); } });
+const inspector = new Inspector(document.getElementById('inspector'), {
+  ...hostBase, graph: (c) => graph.open(true, c), makeMove, roundable, rebuild: () => rebuildWorldMeshes(), audit: () => easyUI?.audit(), pickAction: (id) => { timeline.selAction = id; timeline.dirty = true; },
+  isMoving: (id) => { const o = project.objects.find(x => x.id === id); return hasChannel(o, 'pos'); },
+  loop: (t0, t1) => { timeline.range = { t0, t1 }; currentT = t0; timeline.dirty = true; if (!isPlaying) togglePlay(); },
+  savePose: (t) => { const name = `View ${(project.poses || []).length + 1}`; hostBase.apply((p) => setPoses(p, { save: [{ name, t }] }), `Saved "${name}"`, () => `Saved as “${name}”. Claude can use it by that name`); },
+});
+const reference = HEADLESS ? null : initReference({ ...hostBase, uploadStill });
+/** One-click fixes of the camera check. */
+function fixIssue(d, how) {
+  if (how === 'around') return hostBase.apply((p) => cameraMove(p, { type: 'orbit', around: d.objectId, from: { t: d.segment[0] }, to: { t: d.segment[1] }, t0: d.segment[0], t1: d.segment[1], direction: 'shortest' }), 'Goes around it now', (r) => `The camera now goes around (${r.move.sweepDeg}°), never closer than ${r.move.closest?.metres ?? '?'} m`);
+  return hostBase.apply((p) => applyFix(p, { how, t: d.t, object: d.objectId }), 'Fixed a camera note', (r) => r.fixed);
+}
+/** F: brings the picked thing into the map. */
+function framePlanOn() {
+  const o = project.objects.find(x => x.id === selectedObjId), m = timeline.selMove != null, trail = planTrails().objects.find(x => x.o.id === selectedObjId);
+  if (m || !o) { planView.needsFit = true; return; }
+  const pts = trail ? trail.pts.map(p => p.pos) : [evaluateObjectPos(o, storyNow(), project.duration)], xs = pts.map(p => p[0]), zs = pts.map(p => p[2]), pad = Math.max(0.6 * setScale(), Math.max(...(o.size || [1]).filter((_, i) => i !== 1)) * 2.4);
+  planView.cx = (Math.min(...xs) + Math.max(...xs)) / 2; planView.cz = (Math.min(...zs) + Math.max(...zs)) / 2; planView.scale = clamp(Math.min(planCanvas.width / (Math.max(...xs) - Math.min(...xs) + pad), planCanvas.height / (Math.max(...zs) - Math.min(...zs) + pad)), 3, 420 / setScale());
+}
+
+// What changed while the person was not looking
+let lastSeen = null;
+function noteRemoteChange(before, meta) {
+  if (before.name !== project.name) { hideChanges(); return; }   // another project was opened
+  lastSeen ||= before; const d = diffProjects(lastSeen, project), n = d.added.length + d.removed.length + d.changed.length; if (!n) return hideChanges();
+  document.getElementById('changeText').innerHTML = `<b>${meta.source === 'mcp' ? 'Claude' : 'Another window'}</b> changed ${n} thing${n === 1 ? '' : 's'}`;
+  document.getElementById('changeList').innerHTML = shortList([...d.added.map(x => `Added: ${x}`), ...d.changed.map(x => `Changed: ${x}`), ...d.removed.map(x => `Removed: ${x}`)], 30).map(x => `<li>${escapeHtml(x)}</li>`).join('');
+  document.getElementById('changeBar').style.display = '';
+}
+function hideChanges() { lastSeen = null; document.getElementById('changeBar').style.display = 'none'; document.getElementById('changeList').hidden = true; }
 
 function bumpVersion() {
   projVersion++;
@@ -1434,6 +1503,7 @@ function rebuildObjectListUI() {
       updateGizmoAttachment();
       rebuildObjectListUI();
       syncObjectInspector();
+      timeline.selMove = null; timeline.selAction = null; inspector.select('object', obj.id);
     });
     row.addEventListener('dblclick', () => {
       followSubject(obj.id);
@@ -2011,9 +2081,12 @@ function initStaticUI() {
     else if (e.key === '[') timeline.jumpMarker(-1);
     else if (e.key === ']') timeline.jumpMarker(1);
     else if (k === 'o') setOnion(!onion.on);
-    else if (k === 'f') { timeline.fit(); document.getElementById('tlZoom').value = '0'; }
+    else if (k === 'f' && e.shiftKey) { timeline.fit(); document.getElementById('tlZoom').value = '0'; }
+    else if (k === 'f') framePlanOn();
+    else if (k === 'g') graph.open(!graph.isOpen);
+    else if (k === 'r') reference?.toggle();
     else if (e.key === '.') frameDirectorOn(gizmoTarget === 'camera' ? 'camera' : selectedObjId);
-    else if (k === 'escape') { if (document.body.classList.contains('image-comp')) setImageComp(false); closeProjectDrawer(); }
+    else if (k === 'escape') { if (timeline.range) { timeline.range = null; timeline.dirty = true; } if (document.body.classList.contains('image-comp')) setImageComp(false); closeProjectDrawer(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); timeline.deleteSelectedKeys(); }
     else if (e.key === 'Home') { currentT = 0; syncOpticsUI(); }
     else if (e.key === 'End') { currentT = project.duration; syncOpticsUI(); }
@@ -2283,7 +2356,8 @@ function connectLive() {
 }
 
 function applyRemoteProject(next, meta, announce) {
-  const keepT = currentT;
+  const keepT = currentT, before = project;
+  if (announce && meta?.source === 'mcp') home?.close();   // Claude is working: show it
   const prevName = project.name;
   project = repairProject(structuredClone(next));
   lastSnap = JSON.stringify(project);
@@ -2304,6 +2378,7 @@ function applyRemoteProject(next, meta, announce) {
     toast(`<b>${who}:</b> ${escapeHtml(meta.label || 'Updated project')}`, meta.source === 'mcp' ? 'mcp' : '');
     if (meta.source === 'mcp') easyUI?.onClaudeWork();
     pulseBadge();
+    noteRemoteChange(before, meta);
   }
 }
 
@@ -2343,6 +2418,7 @@ async function liveHistory(dir) {
     if (!d.ok) { toast(dir === 'undo' ? 'Nothing to undo' : 'Nothing to redo'); return; }
     if (d.project && JSON.stringify(d.project) !== lastSnap) applyRemoteProject(d.project, null, false);
     setLiveStatus(true, d);
+    hideChanges();
     toast(`${dir === 'undo' ? 'Undo' : 'Redo'}: ${escapeHtml(d.reverted || '')}`);
   } catch { toast('The studio is not running. Open FrameZero Studio from the desktop again', 'warn'); }
 }
@@ -2412,7 +2488,9 @@ const STARTERS = [
   { id: 'dialogue_two', name: 'Two people talking', meta: 'Over the shoulder, 2 shots' },
   { id: 'product_tabletop', name: 'Product video', meta: '10 s, product on a plinth' },
   { id: 'minimal_void', name: 'Empty stage', meta: 'One person, nothing else' },
+  ...KITS,
 ];
+void STARTER_CARDS;
 
 const startFromExample = (id, name) => switchToProject(createStarterScene(id), `Opened example: ${name}`, 'untouched');
 
@@ -2577,7 +2655,7 @@ function loadProject(nextProj, { preserveTime = false } = {}) {
   selectedObjId = project.trackedSubject || project.objects[0]?.id || null;
   selectedKfIndex = 0;
   lastSnap = JSON.stringify(project);
-  timeline.resetSelection();
+  timeline.resetSelection(); timeline.range = null; hideChanges(); inspector.select(null);
   timeline.fit();
   bumpVersion();
   rebuildWorldMeshes();
@@ -2607,6 +2685,8 @@ window.FRAMEZERO_API = {
   }),
   setTime: (t) => { currentT = clamp(t, 0, project.duration); syncOpticsUI(); renderFrame(); return currentT; },
   timeline: () => timeline,
+  graph: { open: (on = true, c = 'speed') => { graph.open(on, c); graph.draw(); }, read: () => graph.read(), handle: (t) => graph.handle(t) },
+  inspector: () => inspector, reference: () => reference,
   flushSync: () => flushSync(),
   save: () => saveProjectToServer(false),
 };
@@ -2660,9 +2740,23 @@ window.FRAMEZERO_DEBUG = {
 // ============================================================================
 // BOOT & MAIN LOOP
 // ============================================================================
-easyUI = HEADLESS ? null : initEasyUI({ toast, copyText, escapeHtml, startFrom: startFromExample, openProjects: openProjectDrawer, timeline, fitRig, seek: (t) => { setPlaying(false); currentT = clamp(t, 0, project.duration); timeline.ensureVisible(currentT); syncOpticsUI(); } });
+let profileReady = Promise.resolve();
+async function openSaved(name) {
+  try { const pj = repairProject(await (await fetch(`/api/projects/${encodeURIComponent(name)}`)).json()); if (safeName(pj.name) !== name) pj.name = name; if (pj.name === project.name && JSON.stringify(pj) === lastSnap) return; await switchToProject(pj, `Opened project "${name}"`, 'disk'); }
+  catch { toast(`Could not open "${escapeHtml(name)}": the file is damaged. It was left as it is.`, 'warn'); }
+}
+const home = HEADLESS ? null : initHome({ toast: (m, k) => toast(m, k), profile: () => profile, setProfile: (p) => { profile = p; }, project: () => project, projectName: () => project.name, uploadStill, startFrom: startFromExample, openProjects: openProjectDrawer, openSaved,
+  open: async (p, label, from) => { await switchToProject(p, label, from); await saveProjectToServer(true); } });
+easyUI = HEADLESS ? null : initEasyUI({ home, fixIssue, toast, copyText, escapeHtml, startFrom: startFromExample, openProjects: openProjectDrawer, timeline, fitRig, seek: (t) => { setPlaying(false); currentT = clamp(t, 0, project.duration); timeline.ensureVisible(currentT); syncOpticsUI(); } });
 initStaticUI();
-fetch('/api/profile')
+document.getElementById('btnHome').addEventListener('click', () => home.open());
+document.getElementById('btnGraph').addEventListener('click', () => graph.open(!graph.isOpen));
+document.getElementById('btnGraphClose').addEventListener('click', () => graph.open(false));
+document.getElementById('btnChangeClose').addEventListener('click', hideChanges);
+document.getElementById('btnChangeShow').addEventListener('click', () => { const l = document.getElementById('changeList'); l.hidden = !l.hidden; });
+document.getElementById('btnChangeUndo').addEventListener('click', () => liveHistory('undo'));
+try { if (localStorage.getItem('framezero_graph') === '1' && !HEADLESS) graph.open(true); } catch { /* private window */ }
+profileReady = fetch('/api/profile')
   .then(r => r.ok ? r.json() : null)
   .then(p => { if (p) { profile = p; renderSavedMovesUI(); } })
   .catch(() => { renderSavedMovesUI(); });
@@ -2673,7 +2767,7 @@ syncedSnap = HEADLESS ? lastSnap : '';
 setSaveState('dirty', '● Unsaved');
 setLiveStatus(false);
 connectLive();
-easyUI?.maybeWelcome();
+profileReady.then(() => easyUI?.maybeWelcome(profile?.startWith));
 
 // Full frame rate while something can change, 4 redraws a second otherwise: an idle window must not heat the laptop or
 // slow down a video render on the same graphics chip.
@@ -2689,6 +2783,8 @@ function animate(now) {
   lastFrameMs = now;
   if (isPlaying) {
     currentT += dt * (shuttle || 1);
+    const part = timeline.range;   // a looped stretch plays round and round
+    if (part && shuttle >= 0 && (currentT > part.t1 || currentT < part.t0 - 0.05)) currentT = part.t0;
     if (currentT > project.duration) currentT = shuttle > 1 ? project.duration : 0;
     if (currentT < 0) { currentT = 0; if (shuttle < 0) { shuttle = 0; setPlaying(false); } }
     if (shuttle > 1 && currentT >= project.duration) { shuttle = 0; setPlaying(false); }
@@ -2707,7 +2803,7 @@ function animate(now) {
   if (!isPlaying && currentT === drawnT && performance.now() > awakeUntil && now - lastDrawMs < 250) return;
   lastDrawMs = now; drawnT = currentT;
   renderFrame();
-  timeline.draw();
+  timeline.draw(); graph.draw(); inspector.draw(); reference?.update();
   syncObjectLive();
 }
 wake();

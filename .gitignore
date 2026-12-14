@@ -6,3 +6,7 @@ qa_screenshots/cycle_*/
 .app_state.json
 FrameZero Studio.exe
 models/
+stills/
+checkpoints/
+templates/
+.thumbs/

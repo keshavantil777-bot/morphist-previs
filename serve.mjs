@@ -39,6 +39,7 @@ const TRASH_DIR = path.join(PROJECTS_DIR, '.trash');
 const EXPORTS_DIR = path.join(DATA_DIR, 'exports');
 const MODELS_DIR = path.join(DATA_DIR, 'models');       // imported 3D shapes, made on first import
 const STILLS_DIR = path.join(DATA_DIR, 'stills');       // reference pictures pinned to a project
+const TEMPLATES_DIR = path.join(DATA_DIR, 'templates'), THUMBS_DIR = path.join(DATA_DIR, '.thumbs');
 const CHECKPOINTS_DIR = path.join(DATA_DIR, 'checkpoints');
 const PROFILE_PATH = path.join(DATA_DIR, 'studio.profile.json');
 const LIVE_PATH = path.join(DATA_DIR, '.live_session.json');
@@ -544,6 +545,33 @@ const server = http.createServer(async (req, res) => {
         broadcast('projects', { deleted: name });
         return sendJSON(res, 200, { ok: true, trashed: `projects/.trash/` });
       }
+    }
+
+    // --- My own templates: a project without its animation ---
+    if (p === '/api/templates' && req.method === 'GET') {
+      const items = fs.existsSync(TEMPLATES_DIR) ? fs.readdirSync(TEMPLATES_DIR).filter(f => f.endsWith('.json')).map(f => ({ name: path.basename(f, '.json'), mtime: fs.statSync(path.join(TEMPLATES_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime) : [];
+      return sendJSON(res, 200, { items });
+    }
+    if (p.startsWith('/api/templates/')) {
+      const name = safeName(decodeURIComponent(p.slice('/api/templates/'.length))), fp = path.join(TEMPLATES_DIR, `${name}.json`);
+      if (req.method === 'POST') {
+        const body = await readJSON(req); if (!Array.isArray(body?.keyframes)) return sendJSON(res, 400, { ok: false, error: 'Not a FrameZero project' });
+        fs.mkdirSync(TEMPLATES_DIR, { recursive: true }); writeFileAtomic(fp, JSON.stringify(body, null, 2)); return sendJSON(res, 200, { ok: true, name });
+      }
+      if (!fs.existsSync(fp)) return sendJSON(res, 404, { ok: false, error: 'Not found' });
+      if (req.method === 'DELETE') { fs.mkdirSync(TRASH_DIR, { recursive: true }); fs.renameSync(fp, path.join(TRASH_DIR, `template_${name}_${Date.now()}.json`)); return sendJSON(res, 200, { ok: true }); }
+      return sendJSON(res, 200, JSON.parse(fs.readFileSync(fp, 'utf8')));
+    }
+    // --- Small pictures for the start screen, made when they are asked for and kept until the project changes ---
+    if (p.startsWith('/api/thumbs/') && req.method === 'GET') {
+      const name = safeName(decodeURIComponent(p.slice('/api/thumbs/'.length))), mine = url.searchParams.has('template'), src = mine ? path.join(TEMPLATES_DIR, `${name}.json`) : projectPath(name), out = path.join(THUMBS_DIR, `${mine ? 'template_' : ''}${name}.jpg`);
+      if (!fs.existsSync(src)) return sendJSON(res, 404, { ok: false, error: 'Not found' });
+      if (!fs.existsSync(out) || fs.statSync(out).mtimeMs < fs.statSync(src).mtimeMs) {
+        try { const pj = repairProject(JSON.parse(fs.readFileSync(src, 'utf8'))), [width, height] = pictureSize(pj, {}, 384), r = await takePicture(PORT, pj, { mode: 'preview', t: pj.duration * 0.35, width, height, inlineWidth: 384, file: false }); fs.mkdirSync(THUMBS_DIR, { recursive: true }); fs.writeFileSync(out, Buffer.from(r.jpeg, 'base64')); }
+        catch (err) { return sendJSON(res, 503, { ok: false, error: String(err?.message || err) }); }
+      }
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=31536000' });
+      return fs.createReadStream(out).on('error', () => res.destroy()).pipe(res);
     }
 
     // --- Reference stills (pictures only, kept on this computer) ---

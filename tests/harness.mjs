@@ -55,7 +55,7 @@ export async function launchBrowser(width = 1920, height = 1080) {
 export async function openStudio(browser, base, { width = 1920, height = 1080, query = '', ui = 'pro' } = {}) {
   const page = await browser.newPage();
   // ui: 'pro' = every control, no welcome screen · null = a first visit
-  if (ui) await page.evaluateOnNewDocument((m) => { localStorage.setItem('framezero_ui', m); localStorage.setItem('framezero_welcomed', '1'); }, ui);
+  if (ui) await page.evaluateOnNewDocument((m) => { localStorage.setItem('framezero_ui', m); localStorage.setItem('framezero_welcomed', '1'); sessionStorage.setItem('framezero_home_seen', '1'); }, ui);
   await page.setViewport({ width, height });
   const problems = [];
   page.on('console', m => {

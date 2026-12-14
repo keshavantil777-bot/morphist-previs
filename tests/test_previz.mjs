@@ -108,7 +108,7 @@ try {
     const now = new Date(); utimesSync(`${ROOT}/mcp_server.mjs`, now, now);
     const d = (await call('studio_get_state', {})).d;   // the next call already runs on the new code
     await sleep(100);
-    assert(told && d.name && (await client.listTools()).tools.length === 29, `told: ${told}`);
+    assert(told && d.name && (await client.listTools()).tools.length === 40, `told: ${told}`);
   });
   await rep.step('Tools from before an update get an error that says what to do, never a silent ok', async () => {
     const before = JSON.stringify(await live());

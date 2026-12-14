@@ -186,6 +186,34 @@ try {
       const after = await page.evaluate(() => window.FRAMEZERO_API.getProject()), a = movesOf(repairProject(before.p))[0].compiled.profile, b = movesOf(repairProject(after))[0].compiled.profile; assert((b.brake ?? 0) > (a.brake ?? 0.12) + 0.03, `brake ${a.brake} → ${b.brake}`);
       assert(JSON.stringify(before.p.keyframes.at(-1)) === JSON.stringify(after.keyframes.at(-1)), 'the end pose moved'); assert(!problems.length, problems.join(' | ')); return `brake ${a.brake ?? 0.12} → ${b.brake}s`;
     });
+    const win = await browser.createBrowserContext(), { page, problems } = await openStudio(win, srv.base, { width: 1600, height: 900, ui: null }), P = () => page.evaluate(() => window.FRAMEZERO_API.getProject());
+    const at = (t, track) => page.evaluate((t, track) => { const T = window.FRAMEZERO_API.timeline(), r = T.canvas.getBoundingClientRect(), y = T.trackY(track); return [r.left + T.tToX(t), r.top + y.y + y.h / 2, r.top + y.y + 4]; }, t, track);
+    await rep.step('start screen: a new project with its own length and picture shape', async () => {
+      await page.click('[data-pane="homeNew"]'); await sleep(500); await page.type('#newName', 'window_test'); await page.select('#newTemplate', 'person_product'); await page.type('[data-s="duration"]', '4'); await page.select('[data-s="aspect"]', '9:16'); await page.click('#btnNewCreate'); await sleep(1000);
+      const p = await P(); assert(p.name === 'window_test' && p.duration === 4 && p.aspect === '9:16' && Math.abs(p.keyframes.at(-1).t - 4) < 0.05, `${p.name} ${p.duration} ${p.aspect}`);
+    });
+    await rep.step('a move is one block: picking it shows it in words, Shift + drag retimes everything', async () => {
+      let [x, y] = await at(1.7, 'keys'); await page.mouse.click(x, y); await sleep(300); assert((await page.$eval('#inspector', e => e.innerText)).includes('Camera move'), 'panel'); const before = await P();
+      const [ex, , ey] = await at(4, 'keys'); await page.keyboard.down('Shift'); await page.mouse.move(ex - 2, ey); await page.mouse.down(); await page.mouse.move(ex - 200, ey, { steps: 6 }); await page.mouse.up(); await page.keyboard.up('Shift'); await sleep(400); const p = await P(), k = p.duration / 4;
+      assert(k < 0.95 && Math.abs(p.keyframes.at(-1).t - p.duration) < 0.03, `length ${p.duration}`); assert(Math.abs(p.actions.at(-1).t0 - before.actions.at(-1).t0 * k) < 0.03, 'the product fell out of step'); return `4s → ${p.duration}s`;
+    });
+    await rep.step('add an action from the panel; undo takes it back', async () => {
+      const n = (await P()).actions.length; await page.evaluate(() => { const T = window.FRAMEZERO_API; T.setTime(0.2); [...document.querySelectorAll('#objectList .obj-item')].find(e => e.innerText.includes('Product')).click(); }); await sleep(300);
+      await page.select('#inspector [data-f="newAction"]', 'hold'); await page.click('#inspector [data-do="add"]'); await sleep(400); assert((await P()).actions.length === n + 1 && (await page.$eval('#inspector', e => e.innerText)).includes('Hold'), 'not added');
+      await page.evaluate(() => document.activeElement.blur()); await sleep(500); await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control'); await sleep(700); assert((await P()).actions.length === n, 'undo');
+    });
+    await rep.step('reference picture: pin a face, match the camera to it', async () => {
+      await page.keyboard.press('r'); await (await page.$('#refFile')).uploadFile(path.join(ROOT, 'public', 'starters', 'person_product.jpg')); await sleep(700); assert((await P()).stills?.length === 1, 'still');
+      await page.select('#refWhat', 'woman.face'); await page.click('#refPin'); const r = await page.evaluate(() => { const c = [...document.querySelectorAll('canvas')].find(c => c._frameRect), b = c.getBoundingClientRect(), f = c._frameRect, k = b.width / c.width; return [b.left + (f.ox + f.rw * 0.6) * k, b.top + (f.oy + f.rh * 0.4) * k]; }); await page.mouse.click(...r); await sleep(300);
+      assert((await P()).stills[0].targets?.length === 1, 'pin'); await page.click('#refMatch'); await sleep(600); const s = await page.$eval('#refInfo', e => e.innerText); assert(/9\d% match|100% match/.test(s), s); await page.keyboard.press('r'); return s.split('\n')[0];
+    });
+    await rep.step('a change by Claude is announced and can be listed', async () => {
+      await page.evaluate(() => window.FRAMEZERO_API.flushSync?.()); await sleep(500); await call('studio_get_state', { include: ['keyframes', 'objects'] }); await call('studio_set_objects', { upsert: [{ id: 'woman', name: 'Anna' }] }); await sleep(600); await page.click('#btnChangeShow'); const s = await page.$eval('#changeBar', e => e.innerText); assert(/Claude/.test(s) && /woman|Anna/.test(s), s);
+    });
+    await rep.step('save the scene as my template; it starts a new project without the movement', async () => {
+      await page.evaluate(() => document.getElementById('btnSaveTemplate').click()); await sleep(500); const l = await (await fetch(`${srv.base}/api/templates`)).json(); assert(l.items.length === 1, 'not saved'); const t = await (await fetch(`${srv.base}/api/templates/${l.items[0].name}`)).json(); assert(t.keyframes.length === 1 && !t.actions && t.objects.length > 2, 'content');
+      assert((await fetch(`${srv.base}/api/thumbs/${l.items[0].name}?template=1`)).headers.get('content-type') === 'image/jpeg', 'thumbnail'); assert(!problems.length, problems.join(' | '));
+    });
   }
 } finally {
   await client.close().catch(() => {}); await browser?.close(); await srv.stop();

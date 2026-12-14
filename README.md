@@ -66,6 +66,17 @@ Start from **Product video**. Everything is sized for a table top.
 - **Endless loop** makes the last frame flow into the first. **Camera check → Fix the speed for me** keeps the camera path and
   only changes its timing.
 
+## Camera moves and hands
+
+- **One move, one block.** A circle or a snap is a single block on the timeline. Click it: the panel on the right shows its speed,
+  how long it speeds up and brakes, its length, and the shortest time the rig could do it in. **Speed graph** (`G`) shows the curve.
+- **Change the length of everything at once:** hold `Shift` and drag the end of a move, or `Shift` + drag on the time ruler first
+  to mark a part. Camera, people, products and notes keep step. The marked part also plays in a loop.
+- **Products in hands:** pick the product, choose *Catch it*, *Toss it*, *Hold it* … in the panel and press **Add**. The product
+  follows the hand by itself.
+- **Reference** (`R`) lays a picture over the shot. Pin where the face and the product should be, then **Match the camera**.
+- **Home** has your recent projects, templates, a *New project* dialog and the settings every new project starts with.
+
 ## Essential Shortcuts
 
 | Key / Action | What It Does |
@@ -75,6 +86,8 @@ Start from **Product video**. Everything is sized for a table top.
 | `C` | Insert hard cut at playhead |
 | `W` / `E` | Move / Rotate 3D gizmo in Director View |
 | `L` | Aim camera at tracked subject |
+| `G` / `R` / `F` | Speed graph / Reference picture / Find the picked thing on the map |
+| `Shift + Drag` on the ruler | Loop a part; `Shift + Drag` its end to change its length |
 | `1` / `2` / `3` | Switch viewport layout (`3-View` / `Split` / `Final`) |
 | `Drag` in Final Shot | Pan / tilt camera (`Shift+Drag` to truck/pedestal) |
 | `Scroll` / `Shift+Scroll` | Dolly forward/back / Zoom focal length (`mm`) |
@@ -85,5 +98,5 @@ Start from **Product video**. Everything is sized for a table top.
 
 ## For developers
 
-Claude's tools (29) live in `mcp.mjs`; see `CLAUDE.md` for the code map and rules. All state is plain JSON
+Claude's tools (40) live in `mcp.mjs`; see `CLAUDE.md` for the code map and rules. All state is plain JSON
 (`projects/<name>.json`, `studio.profile.json`); imported models are stored in `models/`.

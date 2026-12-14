@@ -25,6 +25,7 @@
     </div>
 
     <div class="top-group">
+      <button id="btnHome" class="btn btn-sm" title="Start screen: new project, recent projects, templates, settings">Home</button>
       <button id="btnProjects" class="btn btn-sm" title="Open, create or copy a project (P)">☰ Projects</button>
       <input id="projectName" class="input-title" type="text" value="alley_chase_hybrid" title="Project name. Renaming saves a new file; the old one stays in Projects" />
       <button id="btnSaveProject" class="btn btn-sm pro-only" title="Save now (Ctrl+S). FrameZero also saves by itself">Save</button>
@@ -35,15 +36,19 @@
       </div>
     </div>
 
-    <div class="top-group">
+    <div class="top-group top-views">
       <div class="seg-group" id="layoutBtns">
         <button class="seg active" data-layout="studio" title="Final shot, 3D view and map together (1)">All views</button>
         <button class="seg" data-layout="split" title="Final shot next to the 3D view (2)">Shot + 3D</button>
         <button class="seg" data-layout="final" title="Only the final shot (3)">Shot only</button>
       </div>
       <button id="btnImageComp" class="btn btn-sm pro-only" title="Photo mode: compose one still image without distractions (I)">Photo mode</button>
+    </div>
+    <div class="top-group top-status">
       <button id="auditBadge" class="audit-badge pass" title="Checks that a real camera could make this move. Click for details">Camera OK</button>
       <button id="mcpBadge" class="mcp-badge off" title="Claude connection. Click for details">Connecting…</button>
+    </div>
+    <div class="top-group top-actions">
       <button id="btnHelp" class="btn btn-sm" title="How it works and keyboard shortcuts (?)">Help</button>
       <div class="seg-group" id="uiModeBtns" title="Simple shows the everyday controls. Pro shows every control.">
         <button class="seg" data-ui="simple">Simple</button>
@@ -67,6 +72,14 @@
       <!-- TAB: SCENE -->
       <div class="tab-pane active" id="pane-scene">
         <div class="section">
+          <div class="section-title">
+            <span>In the scene</span>
+            <button id="btnClearTrack" class="btn-link" title="The camera stops following anyone and keeps its own aim">Stop following</button>
+          </div>
+          <div id="objectList" class="object-list"></div>
+        </div>
+
+        <div class="section">
           <div class="section-title">Add to the scene</div>
           <div class="btn-grid">
             <button class="btn btn-sm" data-add="pill">+ Person</button>
@@ -79,14 +92,6 @@
             <button class="btn btn-sm" id="btnAddEffect" title="Shockwave ring, particles, glowing strip, light beam">+ More effects</button>
             <input id="fileImportModel" type="file" accept=".glb,.gltf,.obj" hidden />
           </div>
-        </div>
-
-        <div class="section">
-          <div class="section-title">
-            <span>In the scene</span>
-            <button id="btnClearTrack" class="btn-link" title="The camera stops following anyone and keeps its own aim">Stop following</button>
-          </div>
-          <div id="objectList" class="object-list"></div>
         </div>
 
         <div class="section" id="objectInspector" style="display:none;">
@@ -224,6 +229,12 @@
           <button id="btnOpenExports" class="btn" style="width:100%;">Open my saved files</button>
         </div>
 
+        <div class="section">
+          <div class="section-title">Use this scene again</div>
+          <p class="hint">Keeps the scene, camera style, lens and look, without the movement.</p>
+          <button id="btnSaveTemplate" class="btn" style="width:100%;">Save as my template</button>
+        </div>
+
         <div class="section pro-only">
           <div class="section-title">Project file</div>
           <div class="btn-grid">
@@ -238,12 +249,14 @@
 
     <!-- CENTER: 3 SYNCHRONIZED VIEWPORTS -->
     <main class="viewports layout-studio" id="viewportGrid">
+      <div class="change-bar" id="changeBar" style="display:none;"><span id="changeText"></span><button class="btn btn-xs" id="btnChangeShow">Show what</button><button class="btn btn-xs" id="btnChangeUndo">Undo</button><button class="btn btn-xs" id="btnChangeClose" aria-label="Close">✕</button><ul id="changeList" hidden></ul></div>
       <!-- VIEW 1: FINAL SHOT (OPTICAL CAMERA OUTPUT) -->
       <section class="vp-card vp-final">
         <div class="vp-header">
           <span class="vp-title">Final shot <span class="badge" id="badgeLook">Hybrid</span></span>
           <div class="vp-actions">
             <button id="btnOnion" class="btn btn-xs pro-only" title="Show where things were (red) and will be (green) (O)">Ghost frames</button>
+            <button id="btnReference" class="btn btn-xs" title="Lay a reference picture over the shot and match it (R)">Reference</button>
             <button id="btnPickFocus" class="btn btn-xs" title="Then click in the picture on what should be sharp">Click to focus</button>
             <button id="btnLookAt" class="btn btn-xs" title="Turn the camera toward the person it follows (T)">Aim at person</button>
             <button id="btnLevelRoll" class="btn btn-xs pro-only" title="Remove the camera tilt">Level</button>
@@ -251,9 +264,19 @@
         </div>
         <div class="vp-body" id="finalWrap">
           <canvas id="finalCanvas"></canvas>
-          <div class="hud-telemetry pro-only" id="hudTelemetry">35mm · f/2.8 · 180° · Focus 4.0m</div>
+          <div class="hud-telemetry" id="hudTelemetry">35mm · f/2.8 · 180° · Focus 4.0m</div>
           <div class="hud-hint">Drag: look around · Right-drag: slide · Scroll: closer / farther · Shift+scroll: zoom</div>
-          <div class="hud-dyn pro-only" id="hudDynamics"></div>
+          <div class="hud-dyn" id="hudDynamics"></div>
+          <div class="ref-bar" id="refBar" style="display:none;">
+            <span id="refInfo"></span>
+            <label class="tiny">See-through <input id="refOpacity" type="range" min="0" max="1" step="0.05" value="0.5" /></label>
+            <span id="refPins"><select id="refWhat" class="select-sm" title="What should be at that spot"></select>
+            <button id="refPin" class="btn btn-xs" title="Then click in the picture where it should be">Pin a spot</button>
+            <button id="refMatch" class="btn btn-xs btn-primary" title="Moves the camera so everything sits on its pin">Match the camera</button>
+            <button id="refClear" class="btn btn-xs">Remove pins</button></span>
+            <label class="btn btn-xs">Add a picture<input id="refFile" type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
+            <button id="refRemove" class="btn btn-xs danger">Remove</button>
+          </div>
           <div class="comp-bar" id="compBar">
             <div class="seg-group" id="compAspects">
               <button class="seg" data-asp="16:9">16:9</button><button class="seg" data-asp="9:16">9:16</button>
@@ -307,6 +330,43 @@
     <!-- RIGHT PANEL: FULL CINEMA OPTICS, RIG & SHAKE -->
     <aside class="sidebar sidebar-right">
       <div class="scroll-panel">
+        <!-- WHAT IS PICKED -->
+        <div class="section inspector" id="inspector" style="display:none;"></div>
+
+        <!-- RIG, ROLL & EASING -->
+        <div class="section">
+          <div class="section-title">Camera style</div>
+          <div class="field">
+            <label>Moves like a… <em id="rigRegionNote" class="rig-note"></em></label>
+            <select id="selRig"></select>
+            <div class="field-row pro-only" style="margin-top:8px;" title="Only if your own camera rig differs. Empty = the limits of the chosen style">
+              <label class="tiny">My limits: m/s</label><input id="limSpeed" type="number" min="0.1" step="0.5" style="width:56px;" />
+              <span class="tiny">°/s</span><input id="limTurn" type="number" min="1" step="10" style="width:56px;" />
+            </div>
+          </div>
+          <div class="field pro-only">
+            <label>How it leaves the selected point</label>
+            <select id="selEasing">
+              <option value="catmull">Smooth</option>
+              <option value="ease">Slow start and stop</option>
+              <option value="robo_snap">Robot snap (hard stop)</option>
+              <option value="linear">Constant speed</option>
+              <option value="hold">Hold still</option>
+              <option value="ease_in">Slow start only</option>
+              <option value="ease_out">Slow stop only</option>
+              <option value="custom">My own curve</option>
+            </select>
+          </div>
+          <div class="slider-row">
+            <label>Tilt <span id="valRoll">0°</span></label>
+            <input id="sldRoll" type="range" min="-180" max="180" step="1" value="0" />
+          </div>
+          <div class="slider-row pro-only">
+            <label>Lean into turns (drone) <span id="valFpvBank">0%</span></label>
+            <input id="sldFpvBank" type="range" min="0" max="1" step="0.05" value="0" />
+          </div>
+        </div>
+
         <!-- LOOK & DEPTH -->
         <div class="section">
           <div class="section-title">Look</div>
@@ -416,37 +476,6 @@
           <p class="hint">Saved pictures and videos always get full-quality blur.</p>
         </div>
 
-        <!-- RIG, ROLL & EASING -->
-        <div class="section">
-          <div class="section-title">Camera style</div>
-          <div class="field">
-            <label>Moves like a… <em id="rigRegionNote" class="rig-note"></em></label>
-            <select id="selRig"></select>
-            <div class="field-row pro-only" style="margin-top:8px;" title="Only if your own camera rig differs. Empty = the limits of the chosen style">
-              <label class="tiny">My limits: m/s</label><input id="limSpeed" type="number" min="0.1" step="0.5" style="width:56px;" />
-              <span class="tiny">°/s</span><input id="limTurn" type="number" min="1" step="10" style="width:56px;" />
-            </div>
-          </div>
-          <div class="field pro-only">
-            <label>How it leaves the selected point</label>
-            <select id="selEasing">
-              <option value="catmull">Smooth</option>
-              <option value="ease">Slow start and stop</option>
-              <option value="robo_snap">Robot snap (hard stop)</option>
-              <option value="linear">Constant speed</option>
-              <option value="hold">Hold still</option>
-            </select>
-          </div>
-          <div class="slider-row">
-            <label>Tilt <span id="valRoll">0°</span></label>
-            <input id="sldRoll" type="range" min="-180" max="180" step="1" value="0" />
-          </div>
-          <div class="slider-row pro-only">
-            <label>Lean into turns (drone) <span id="valFpvBank">0%</span></label>
-            <input id="sldFpvBank" type="range" min="0" max="1" step="0.05" value="0" />
-          </div>
-        </div>
-
         <!-- NON-DESTRUCTIVE HANDHELD / CAMERA SHAKE -->
         <div class="section">
           <div class="section-title">
@@ -493,6 +522,7 @@
       </div>
 
       <div class="tl-group">
+        <button id="btnGraph" class="btn btn-sm" title="How fast the camera travels and turns, with the limits (G)">Speed graph</button>
         <button id="btnAddBullet" class="btn btn-sm" title="People freeze while the camera keeps moving (2.5 s)">+ Bullet time</button>
         <button id="btnAddSlowMo" class="btn btn-sm" title="Slow everything down for 2 s">+ Slow motion</button>
         <button id="btnAddHoldCam" class="btn btn-sm pro-only" title="The camera stops while people keep moving">+ Hold camera</button>
@@ -514,6 +544,7 @@
         <label class="check" title="Snap to frames, cuts, keys and edges"><input id="chkSnap" type="checkbox" checked /> Snap</label>
       </div>
     </div>
+    <div class="graph-wrap" id="graphWrap" hidden><canvas id="graphCanvas"></canvas><div class="graph-bar"><select id="graphChannel" class="select-sm" aria-label="What the graph shows"></select><button id="btnGraphClose" class="btn btn-xs" aria-label="Close the graph">✕</button></div></div>
     <div class="tl-canvas-wrap"><canvas id="tlCanvas"></canvas></div>
   </footer>
 
@@ -566,18 +597,39 @@
     <div id="auditBody" class="claude-box"></div>
   </div>
 
-  <!-- WELCOME -->
-  <div class="modal-backdrop" id="welcome" style="display:none;">
-    <div class="modal welcome" role="dialog" aria-labelledby="welcomeTitle">
+  <!-- START SCREEN -->
+  <div class="home" id="welcome" style="display:none;" role="dialog" aria-labelledby="welcomeTitle">
+    <nav class="home-side">
+      <div class="brand"><img class="brand-icon" src="icon.svg" alt="" width="28" height="28" /><span class="brand-name">FrameZero</span></div>
+      <button class="btn btn-primary" data-pane="homeNew">+ New project</button>
+      <button class="btn" data-pane="homeMain">Recent and templates</button>
+      <button id="btnWelcomeProjects" class="btn">All my projects</button>
+      <button class="btn" data-pane="homePrefs">Settings</button>
+      <div class="home-space"></div>
+      <button id="btnWelcomeContinue" class="btn">Continue where I left off</button>
+    </nav>
+    <div class="home-main" id="homeMain">
       <h1 id="welcomeTitle">Plan a camera shot</h1>
       <p class="lead">Set up a simple 3D scene, choose how the camera moves, then save it as a picture, a video or an AI prompt.</p>
-      <div class="section-title">Start from an example</div>
+      <div class="section-title">Recent</div>
+      <div class="starter-grid" id="homeRecent"></div>
+      <div class="section-title" id="homeMineTitle" hidden>My templates</div>
+      <div class="starter-grid" id="homeMine" hidden></div>
+      <div class="section-title">Start from a template</div>
       <div class="starter-grid" id="welcomeStarters"></div>
       <div class="welcome-claude"><b>Or just ask Claude.</b> Keep this window open and type in a Claude chat: <q>In FrameZero, make the camera circle the person.</q></div>
-      <div class="welcome-foot">
-        <button id="btnWelcomeProjects" class="btn">Open one of my projects</button>
-        <button id="btnWelcomeContinue" class="btn btn-primary">Continue where I left off</button>
-      </div>
+    </div>
+    <div class="home-main" id="homeNew" hidden>
+      <h1>New project</h1>
+      <p class="lead">Your open project stays saved. You find it again under Recent.</p>
+      <div class="home-form" id="homeNewFields"></div>
+      <button id="btnNewCreate" class="btn btn-primary">Create</button>
+    </div>
+    <div class="home-main" id="homePrefs" hidden>
+      <h1>Settings</h1>
+      <p class="lead">Every new project starts with these.</p>
+      <div class="home-form" id="homePrefFields"></div>
+      <button id="btnPrefsSave" class="btn btn-primary">Save</button>
     </div>
   </div>
 

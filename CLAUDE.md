@@ -35,7 +35,7 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   `/api/live/activity`, `/api/profile`, `/api/projects[/:name]` (atomic write; DELETE → `projects/.trash/`),
   `/api/projects/:name/duplicate`, `/api/export-file`, `/api/render-offline` (mp4|still|depth|sheet), `/api/exports`.
 - `mcp.mjs` — small relay Claude starts; restarts `mcp_server.mjs` when the code changes (keep it small: only it needs a Claude restart).
-- `mcp_server.mjs` — MCP stdio server (official SDK; logs to stderr only). 29 tools (`studio_*`, strict shapes in `lib/mcp_shapes.mjs`) + resources
+- `mcp_server.mjs` — MCP stdio server (official SDK; logs to stderr only). 40 tools (`studio_*`, strict shapes in `lib/mcp_shapes.mjs`) + resources
   `framezero://profile`, `framezero://project/live`. Reads live state, mutates via `lib/studio_ops.mjs`,
   POSTs back with `source:'mcp'`; the browser applies it within ~30 ms and shows a toast + activity entry.
 - `app/` — `FrameZero.cs` (windowless starter exe) → `launch.mjs` (server up? outdated? connect Claude, open window), `install.mjs`.
@@ -55,6 +55,14 @@ node render.mjs --project <file.json> --out exports/x.png --mode still --width 3
   `buildMoveKeyframes`, `createStarterScene` (alley_chase, product_comp, dialogue_two, minimal_void).
 - `public/clocks.js` — time warps. `public/object_engine.js` — where / how turned / how visible every object is (pure, shared by all).
   `public/object_mesh.js` — its Three.js bodies. `public/fit_rig.js` — retimes camera keys until the rig limits hold.
+- Movement: `public/profiles.js` (speed profiles), `public/moves.js` (a move = ONE gesture stored on its first key as `key.move`,
+  compiled on the fly; keys in between are `through: true`), `public/actions.js` (`project.actions`: hold, catch, toss … solved
+  into prop + hand motion), `public/body.js` (hands, arms), `public/retime.js`, `public/framing.js` (framing in words, solver),
+  `public/shot_check.js` (the camera check + fixes). `public/shot_tools.js` = the operations shared by the window AND the tools
+  (project in → `{project, …}` out); `lib/shot_tools.mjs` / `lib/project_diff.mjs` only re-export.
+- Window: `public/curve_panel.js` (speed graph), `inspector.js` (panel of the picked move / point / thing / action),
+  `reference.js` (stills over the shot), `home.js` (start screen, new project, settings, templates), `map_view.js` (trails), `kits.js`.
+- Local data next to the projects: `stills/`, `checkpoints/<project>/`, `templates/`, `.thumbs/`.
 - `public/camera_engine.js` — 3-clock solver (`evaluateClocks`), `sensorGate`, segment-aware
   interpolation (`evaluateBase`: catmull / ease / robo_snap / linear / hold), tracking, FPV banking,
   non-destructive shake, `evaluateCameraAt`, `runPhysicsAudit`.
