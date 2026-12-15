@@ -171,6 +171,21 @@ never leaks into later shots); story time carries across cuts.
   pace (>3.0 w/s in quotes), **camera inside geometry** (≥0.15 s) and **subject hidden behind X** (≥30 %).
   Robo-arm limits follow MRMC Bolt specs (pan 350°/s → 300°/s, 8 m/s).
 
+## Camera paths, per-shot sets, reference matching (Dec 2026)
+- Speed feels live in `public/profiles.js` PROFILE_PRESETS: robo_snap / hit_and_settle / whip hold still after the burst
+  (`share` = part of the window that moves, `lead` = still before). A snap too fast for the rig first takes more of its window.
+- A camera point without t bends the path: inside a move it becomes a through key; between two plain keys the two become one
+  `path` move (`setKeyframes` in lib/studio_ops.mjs). More than 3 through points returns a note.
+- `shots: [n]` on an object = it exists only in those shots; kept as visible keys marked `auto: 'shot'`, rebuilt by
+  `syncShotSets` (presets.js) on every repair, cut change and time warp.
+- With no tracked subject the audit measures `framedSubject` (solid thing nearest the frame centre, cars included) and names it
+  per shot (`shots[].subject`). Checks added: subject_colour, limits_raised; short montage shots are a note, not a fault.
+- `placeInFrame` / `checkFraming` (framing.js): an object by across + tall / wide %, and size-in-frame against numbers.
+- `lib/camera_import.mjs`: per-frame camera CSV → thinned keys (studio_set_keyframes cameraData).
+- MCP: writes reply short by default (`report: 'full'` for every detail); inputs are checked in `tool()` so an unknown field
+  names the right one; studio_get_state / studio_preview take `project` (a saved version, live window untouched);
+  studio_preview `compare` puts a pinned still next to the frame.
+
 ## Architectural Guardrails (non-negotiable)
 - Pure vanilla HTML/CSS/JS + Three.js. No React/Next/Vite/Tailwind/bundlers/build steps.
 - No Blender, no heavy 3D (rigged meshes, skeletal animation, PBR textures, complex lighting).

@@ -3,12 +3,12 @@
 import { RIGS, activeCuts, repairProject } from './presets.js';
 import { evaluateCameraAt, movesOf, syncMoveKeys, rigAt, limitsFor, peakMotion, subjectDistance, isHero, sub3, len3, norm3, clamp, runPhysicsAudit } from './camera_engine.js';
 import { MOVE_TYPES, sweepFor, yawOf, compileMove, spansOf } from './moves.js';
-import { validCurve, PROFILE_TYPES } from './profiles.js';
+import { validCurve, PROFILE_TYPES, baseType } from './profiles.js';
 import { evaluateObject, hasKeyedChannel, upsertObjectKey, startObjectKeys, objectSpeedAt } from './object_engine.js';
 import { ACTION_KINDS, RULES, handRef, anchorPoint, anchorNames, solvedActions, describeActions, heldSpans, actionProblems, isDriven } from './actions.js';
 import { evaluateClocks } from './clocks.js';
 import { retime } from './retime.js';
-import { solveFraming, placeCamera, projector, framingReport } from './framing.js';
+import { solveFraming, placeCamera, projector, framingReport, placeInFrame } from './framing.js';
 import { moveName } from './shot_check.js';
 
 const r3 = (v) => +Number(v).toFixed(3), r4 = (v) => +Number(v).toFixed(4), clone = (o) => structuredClone(o), bad = (m) => { throw new Error(m); };
@@ -106,6 +106,8 @@ export function cameraMove(project, args) {
   const from = resolvePose(src, a.from ?? { t: t0 }, 'from'), to = a.to !== undefined ? resolvePose(src, a.to, 'to') : endPose(p, a, from, pivot);
   for (const k of ['lens', 'aperture', 'roll']) if (a[k] !== undefined) to[k] = a[k];
   if (a.aimAt !== undefined) { const q = point(p, a.aimAt, storyAt(p, end), 'aimAt'); if (a.to === undefined) to.aim = [...q]; if (a.from === undefined && !src.keyframes.some(k => Math.abs(k.t - t0) < halfFrame(p))) from.aim = [...point(p, a.aimAt, sT, 'aimAt')]; }
+  // a point given only as a position looks where the move is told to look, otherwise where the camera already looks
+  if (!from.aim || !to.aim) { const q = a.aimAt !== undefined ? point(p, a.aimAt, storyAt(p, end), 'aimAt') : null; if (!from.aim) from.aim = q ? [...q] : [...poseOf(src, t0).aim]; if (!to.aim) to.aim = q ? [...q] : [...from.aim]; }
   if (a.minRadius && round && Math.hypot(to.pos[0] - pivotEnd[0], to.pos[2] - pivotEnd[2]) < a.minRadius - 1e-3) bad(`minRadius ${a.minRadius}m is farther out than the end pose (${Math.hypot(to.pos[0] - pivotEnd[0], to.pos[2] - pivotEnd[2]).toFixed(2)}m). Use a smaller minRadius or another end`);
   let sweep; if (round) sweep = a.to === undefined ? a.sweep : a.sweep ?? sweepFor(from.pos, to.pos, pivot, a.direction || 'shortest', a.faceYaw, a.turns || 0);
   if (a.type === 'whip_pan') sweep = a.sweep;
@@ -114,7 +116,7 @@ export function cameraMove(project, args) {
   if (given.curve && !given.type) given.type = 'custom';
   if (given.curve && !validCurve(given.curve)) bad('profile.curve: use [x1, y1, x2, y2] handles between 0 and 1, or points [[0, 0], …, [1, 1]] with rising times');
   if (given.type === 'custom' && !given.curve) bad('profile "custom" needs curve');
-  for (const k of ['accel', 'brake', 'overshoot', 'settle']) if (given[k] !== undefined && !['robo_snap', 'trapezoid', 's_curve'].includes(given.type)) bad(`profile.${k} has no effect on "${given.type}"; it works on robo_snap, trapezoid and s_curve`);
+  for (const k of ['accel', 'brake', 'overshoot', 'settle']) if (given[k] !== undefined && !['robo_snap', 'trapezoid', 's_curve'].includes(baseType(given.type))) bad(`profile.${k} has no effect on "${given.type}"; it works on robo_snap, trapezoid and s_curve`);
   const move = { type: a.type, ...(a.name ? { name: a.name } : {}), ...(round ? { pivot: around, sweep: r3(sweep) } : sweep !== undefined && a.type === 'whip_pan' ? { sweep: r3(sweep) } : {}), ...(a.minRadius ? { minRadius: a.minRadius } : {}), ...(a.ease ? { ease: a.ease } : {}),
     aimMode: a.aimMode || (a.aimAt !== undefined ? 'look_at' : 'turn'), ...(a.aimAt !== undefined ? { target: a.aimAt } : {}), profile: { ...given, ...(a.maxDegPerS ? { maxDegPerS: a.maxDegPerS } : {}), ...(a.maxSpeed ? { maxSpeed: a.maxSpeed } : {}) } };
   if (typeof move.target === 'string' && move.target.includes('.')) { const o = byId(p, move.target.split('.')[0]); if (o.kind === 'pill' || !['center'].includes(move.target.split('.')[1])) move.target = point(p, move.target, sT, 'aimAt'); else move.target = o.id; }
@@ -144,7 +146,8 @@ export function cameraMove(project, args) {
   const c = compiled(), min = c.minDuration(Math.min(lim.maxDegPerS, a.maxDegPerS || Infinity), Math.min(lim.maxSpeed, a.maxSpeed || Infinity)), m = measure(p, t0, end, pivotObj || focus), fits = min <= end - t0 + 5e-3;
   const later = p.keyframes.filter(k => here(k) && k.t > end + edge).map(k => k.t);
   const gap = Math.abs(end - t0), lost = gone.filter(k => ![t0, end].some(t => Math.abs(t - k.t) < halfFrame(p))).map(k => k.t);
-  return { project: p, move: { type: a.type, name: moveName({ key: first, compiled: c }), t0: r3(t0), t1: r3(end), duration: r3(gap), ...(round ? { sweepDeg: Math.round(sweep), around: pivotObj?.id ?? around } : {}), profile: given.type, ...m, minDuration: Math.ceil(min * 100 - 1e-6) / 100, fitsRig: fits || Boolean(a.allowOverLimit) },
+  const many = (a.through || []).length > 3 ? { note: `${a.through.length} points shape this move. 1–3 well-placed points give almost any curve; more make the path wobble and are hard to change` } : {};
+  return { project: p, ...many, move: { type: a.type, name: moveName({ key: first, compiled: c }), t0: r3(t0), t1: r3(end), duration: r3(gap), ...(round ? { sweepDeg: Math.round(sweep), around: pivotObj?.id ?? around } : {}), profile: given.type, ...m, minDuration: Math.ceil(min * 100 - 1e-6) / 100, fitsRig: fits || Boolean(a.allowOverLimit) },
     ...(fits || a.allowOverLimit ? {} : { tooFast: `This move needs at least ${(Math.ceil(min * 100) / 100).toFixed(2)}s to stay under ${Math.min(lim.maxDegPerS, a.maxDegPerS || Infinity)}°/s and ${Math.min(lim.maxSpeed, a.maxSpeed || Infinity)}m/s; it has ${r3(gap)}s. Call studio_fix { t: ${r3(t0)}, how: "lengthen" } (or reduce_sweep, allow_overlimit)` }),
     removed: lost.length ? `removed ${lost.length} camera key${lost.length > 1 ? 's' : ''} that were inside: ${lost.map(t => `${t}s`).join(', ')}` : 'removed 0 camera keys',
     ...(later.length ? { laterKeys: later, hint: 'The camera goes on to these later keys after the move. Add clear: "after" if the move should be the end of the shot' } : {}) };
@@ -330,7 +333,15 @@ export function placeIt(project, a) {
     if (a.savePose) p.poses = (p.poses || []).filter(x => x.name !== a.savePose).concat({ name: a.savePose, ...cam, aperture: 2.8 });
     return { project: p, t: r3(t), camera: cam };
   }
-  const o = byId(p, a.place); if (!a.rel) bad('Placing an object needs rel: what it is placed next to, on, or in front of');
+  const o = byId(p, a.place);
+  if (!a.rel && (a.across != null || a.tall != null || a.wide != null)) {   // by the picture: where and how big, camera unchanged
+    if (a.tall == null && a.wide == null) bad('Placing an object in the picture needs tall or wide (% of the frame) as well as across');
+    const r = placeInFrame(p, o, t, { across: a.across ?? 50, tall: a.tall ?? null, wide: a.wide ?? null }), pos = r.pos.map(r4);
+    if (isDriven(o) || hasKeyedChannel(o, 'pos')) upsertObjectKey(o, { t: r3(st), pos }, halfFrame(p)); else { const d = sub3(pos, o.posStart); o.posStart = pos; o.posEnd = o.posEnd.map((v, i) => r4(v + d[i])); }
+    if (!r.reached) bad(`"${o.name}" cannot be ${a.tall != null ? `${a.tall}% tall` : `${a.wide}% wide`} at ${a.across ?? 50}% across from this camera (closest: ${r.across}% across, ${r.tall}% tall, ${r.wide}% wide). Something that big has to sit nearer the middle of the frame, or move the camera instead (studio_match_frame)`);
+    return { project: p, placed: `"${o.name}" now sits ${r.across}% across, ${r.down}% down, ${r.tall}% of the frame height, ${r.wide}% of its width (camera unchanged)`, frame: { across: r.across, down: r.down, tall: r.tall, wide: r.wide } };
+  }
+  if (!a.rel) bad('Placing an object needs rel (what it is placed next to, on, or in front of), or across with tall / wide to place it in the picture');
   const base = point(p, a.rel, st, 'rel'), ref = byId(p, String(a.rel).split('.')[0]), s = evaluateObject(ref, st, p.duration), on = /\.(top|roof|bonnet)$/.test(a.rel) && !a.side;
   let pos;
   if (on) pos = [...base];

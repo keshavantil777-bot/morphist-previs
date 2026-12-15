@@ -45,7 +45,7 @@ export function framingReport(project, t) {
     const s = evaluateObject(o, storyT, project.duration); if (!s.visible) continue;
     const b = frameBox(project, o, s, proj); if (!b) continue;
     const seen = b.x + b.w / 2 > 0 && b.x - b.w / 2 < 100 && b.y + b.h / 2 > 0 && b.y - b.h / 2 < 100;
-    const e = { id: o.id, name: o.name, across: Math.round(b.x), down: Math.round(b.y), tall: Math.round(b.h), distance: +len3(sub3(s.pos.map((v, i) => v + (i === 1 ? o.size[1] / 2 : 0)), st.pos)).toFixed(2) };
+    const e = { id: o.id, name: o.name, across: Math.round(b.x), down: Math.round(b.y), tall: Math.round(b.h), wide: Math.round(b.w), distance: +len3(sub3(s.pos.map((v, i) => v + (i === 1 ? o.size[1] / 2 : 0)), st.pos)).toFixed(2) };
     if (!seen) { out.push({ ...e, inFrame: false, text: `${o.name}: out of frame` }); continue; }
     if (o.kind === 'pill' && o.size[1] > 0.9) {
       const parts = personParts(o), y = s.rot[1] / DEG, at = (q) => [s.pos[0] + q[0] * Math.cos(y) + q[2] * Math.sin(y), s.pos[1] + q[1], s.pos[2] - q[0] * Math.sin(y) + q[2] * Math.cos(y)], h = proj(at(parts.points.face));
@@ -56,6 +56,43 @@ export function framingReport(project, t) {
     } else out.push({ ...e, inFrame: true, text: `${o.name}: ${place(b.x)}, ${Math.round(b.x)}% across, ${Math.round(b.y)}% down, ${Math.round(b.h)}% of the frame height` });
   }
   return out.sort((a, b) => (b.inFrame ? b.tall : -1) - (a.inFrame ? a.tall : -1));
+}
+
+/**
+ * Size and place in frame against wanted numbers (all % of the frame): [{ t, object, across?, down?, tall?, wide?, tolerance? }].
+ * For checking a shot against the numbers of a reference analysis ("the car fills 94 % of the width").
+ */
+export function checkFraming(project, targets) {
+  return targets.map(g => {
+    const o = (project.objects || []).find(x => x.id === g.object); if (!o) return { ...g, ok: false, text: `there is no object "${g.object}"` };
+    const proj = projectorAt(project, g.t ?? 0), s = evaluateObject(o, proj.st.clocks.storyT, project.duration), b = s.visible ? frameBox(project, o, s, proj) : null;
+    if (!b) return { ...g, ok: false, text: `${o.name} is not in the picture at ${g.t ?? 0}s` };
+    const tol = g.tolerance ?? 3, got = { across: b.x, down: b.y, tall: b.h, wide: b.w }, off = [];
+    for (const k of ['across', 'down', 'tall', 'wide']) if (g[k] != null && Math.abs(got[k] - g[k]) > tol) off.push(`${k} ${Math.round(got[k])}% (wanted ${g[k]})`);
+    const now = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, Math.round(v)]));
+    return { ...g, ok: !off.length, measured: now, text: off.length ? `${o.name} at ${g.t ?? 0}s: ${off.join(', ')}` : `${o.name} at ${g.t ?? 0}s: on target` };
+  });
+}
+
+/**
+ * Put an object where it should be in the picture, with the camera left alone: across % (left to right) and tall % of the
+ * frame height; it keeps its height above the ground, so "down" follows from the camera. Returns the base position.
+ */
+export function placeInFrame(project, o, t, { across = 50, tall = null, wide = null }) {
+  const proj = projectorAt(project, t), st = proj.st, sT = st.clocks.storyT, s0 = evaluateObject(o, sT, project.duration), y0 = s0.pos[1];
+  const f = norm3(sub3(st.aim, st.pos)), flat = norm3([f[0], 0, f[2]]), side = [-flat[2], 0, flat[0]];
+  let depth = Math.max(0.5, len3(sub3(s0.pos, st.pos))), lat = 0;
+  const at = () => [st.pos[0] + flat[0] * depth + side[0] * lat, y0, st.pos[2] + flat[2] * depth + side[2] * lat];
+  for (let i = 0; i < 60; i++) {
+    const b = frameBox(project, o, { ...s0, pos: at() }, proj); if (!b) { depth *= 1.15; continue; }
+    const size = tall != null ? b.h / tall : wide != null ? b.w / wide : 1;
+    depth = clamp(depth * size ** 0.7, 0.3, 400);
+    lat -= ((b.x - across) / 50) * Math.max(0.1, b.z) * sensorGate(project).width / (2 * st.lens);   // screen % back to metres at that depth
+    if (Math.abs(b.x - across) < 0.3 && Math.abs(size - 1) < 0.004) break;
+  }
+  const pos = at(), b = frameBox(project, o, { ...s0, pos }, proj);
+  const miss = !b || Math.abs(b.x - across) > 2 || (tall != null && Math.abs(b.h - tall) > 2) || (wide != null && Math.abs(b.w - wide) > 2);
+  return { pos, reached: !miss, across: b ? Math.round(b.x) : null, down: b ? Math.round(b.y) : null, tall: b ? Math.round(b.h) : null, wide: b ? Math.round(b.w) : null };
 }
 
 // ---------------------------------------------------------------------------

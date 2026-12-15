@@ -172,7 +172,7 @@ export function describeObjectMotion(project, o) {
 
 /** What people do with props: [{ t0, t1, text }] in playback seconds. */
 const actionLines = (project) => describeActions(project).map(a => ({ ...a, t0: playbackAtStory(project, a.t0), t1: Math.min(project.duration, playbackAtStory(project, a.t1)) }));
-const MOVE_FEEL = { robo_snap: 'a robotic snap: instant acceleration, then a hard, precise stop', trapezoid: 'quick start, steady speed, quick stop', s_curve: 'soft start, steady speed, soft landing', smooth: 'soft start and soft landing, no pause on the way', linear: 'one constant speed', ease_in: 'slow start, getting faster', ease_out: 'fast start, slowing into the last frame' };
+const MOVE_FEEL = { robo_snap: 'a robotic snap: instant acceleration, then a hard, precise stop and a still hold', hit_and_settle: 'a robotic hit: a hard burst, a hard stop that swings a touch past the mark and settles back, then a still hold', whip: 'a whip: a very short violent burst and an instant stop', slow_fast_stop: 'creeps, then accelerates hard and stops dead', trapezoid: 'quick start, steady speed, quick stop', s_curve: 'soft start, steady speed, soft landing', smooth: 'soft start and soft landing, no pause on the way', linear: 'one constant speed', ease_in: 'slow start, getting faster', ease_out: 'fast start, slowing into the last frame' };
 /** "one uninterrupted move …" for the camera gestures inside a shot. */
 function gestureText(project, t0, t1) {
   const l = movesOf(project).filter(m => m.key.t >= t0 - 0.02 && m.end.t <= t1 + 0.05); if (!l.length) return '';

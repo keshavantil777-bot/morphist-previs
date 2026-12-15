@@ -153,6 +153,21 @@ export function limitsFor(project, rigDef) {
   return { name: rigDef.name, maxDegPerS: o.maxDegPerS ?? rigDef.maxDegPerS, maxSpeed: o.maxSpeed ?? rigDef.maxSpeed, minDist: o.minDist ?? +(rigDef.minDist * k).toFixed(3) };
 }
 
+/**
+ * What the shot is about when no subject is chosen: the solid thing nearest the middle of the frame (a car counts as much as
+ * a person). Ground, walls and other big set pieces (longer than 8 m), effects and lights never do.
+ */
+export function framedSubject(project, st, dur = project.duration || 10) {
+  const look = norm3(sub3(st.aim, st.pos)); let best = null;
+  for (const o of project.objects || []) {
+    if (!SOLID_KINDS.has(o.kind) || isHidden(o, st.clocks.storyT, dur) || Math.max(...(o.size || [1, 1, 1])) > 8) continue;
+    const c = objectPoint(o, st.clocks.storyT, dur, aimFrac(o)), v = sub3(c, st.pos), d = len3(v); if (d < 0.05) continue;
+    const off = Math.acos(clamp((v[0] * look[0] + v[1] * look[1] + v[2] * look[2]) / d, -1, 1));   // radians from the frame centre
+    const score = off + d * 0.002;
+    if (!best || score < best.score) best = { o, score };
+  }
+  return best?.o || null;
+}
 /** The thing the shot is about: pills, imported models and anything marked "highlight". */
 export const isHero = (o) => o.kind === 'pill' || o.kind === 'mesh' || (o.highlight === true && o.kind !== 'cue' && o.kind !== 'light');
 /** Pills are aimed at face / chest height, objects at their middle. */
@@ -596,13 +611,16 @@ export function runPhysicsAudit(project) {
   const add = (type, message, d = {}) => details.push({ type, message, ...d });
   const rigViolations = new Map(); // rigName -> {rot, spd, dist, spin} with the time of each peak
   const fresh = (rr) => ({ rig: limitsFor(project, rr), rot: 0, spd: 0, spin: 0, dist: Infinity });
-  const shots = [];
+  const shots = [], shortShots = [];
 
   for (let s = 0; s < cuts.length - 1; s++) {
     const t0 = cuts[s], t1 = cuts[s + 1];
     const shotDur = t1 - t0;
-    if (shotDur < 0.7) add('shot_length', `Shot ${s + 1} is ${shotDur.toFixed(2)}s (<0.7s too short)`, { shot: s + 1, t: +t0.toFixed(3), value: +shotDur.toFixed(2), limit: 0.7, unit: 's' });
-    else if (shotDur < 2.0 && cuts.length > 2) add('shot_length', `Shot ${s + 1} is ${shotDur.toFixed(1)}s (<2.0s Seedance/HappyWan sweet spot)`, { shot: s + 1, t: +t0.toFixed(3), value: +shotDur.toFixed(2), limit: 2, unit: 's' });
+    // Short shots are normal in a fast montage: Seedance 2.5 makes them all inside one prompt with its cuts. Only a shot of
+    // under two frames cannot be seen at all.
+    const frames = shotDur * (project.fps || 24);
+    if (frames < 2) add('shot_length', `Shot ${s + 1} is ${shotDur.toFixed(2)}s, under two frames: it cannot be seen`, { shot: s + 1, t: +t0.toFixed(3), value: +shotDur.toFixed(2), limit: +(2 / (project.fps || 24)).toFixed(3), unit: 's' });
+    else if (shotDur < 2.0 && cuts.length > 2) shortShots.push({ s: s + 1, d: shotDur, t: t0 });
 
     const step = 1 / 12;
     const pass = new Map(); let was = null, count = 0;
@@ -629,22 +647,16 @@ export function runPhysicsAudit(project) {
     const shotMaxRot = peak.rot, shotMaxSpeed = peak.spd;
     maxRot = Math.max(maxRot, peak.rot); maxSpeed = Math.max(maxSpeed, peak.spd);
     let samples = 0;
-    const insideBy = new Map(), blockedBy = new Map(), firstInside = new Map();
+    const insideBy = new Map(), blockedBy = new Map(), firstInside = new Map(), subjCount = new Map();
     const blockedSeq = [];   // blocker name (or null) per sample, to catch a subject covered on the cut frames
     for (let t = t0 + 0.02; t < t1 - 0.02; t += step) {
       const st = evaluateCameraAt(project, t, false);
       // Proximity gate measures the subject actually being filmed: the tracked subject, otherwise the
       // pill nearest the aim point (so an intentional OTS foreground shoulder is not flagged).
       const tid = trackedIdAt(project, t);
-      let subj = tid ? ((project.objects || []).find(o => o.id === tid) || hero) : hero;
-      if (!tid) {
-        let bestD = Infinity;
-        for (const o of project.objects || []) {
-          if (!isHero(o)) continue;
-          const d = len3(sub3(st.aim, objectPoint(o, st.clocks.storyT, dur, 0.6)));
-          if (d < bestD) { bestD = d; subj = o; }
-        }
-      }
+      let subj = tid ? (project.objects || []).find(o => o.id === tid) : null;
+      if (!subj) subj = framedSubject(project, st, dur);
+      if (subj) subjCount.set(subj.name || subj.id, (subjCount.get(subj.name || subj.id) || 0) + 1);
       samples++;
       let blocker = null;
       for (const o of project.objects || []) {
@@ -685,7 +697,8 @@ export function runPhysicsAudit(project) {
       else if (head >= 0.2) add('subject_hidden', `Shot ${s + 1}: opens with the subject hidden behind "${name}" (first ${head.toFixed(1)}s)`, { ...hid, t: +t0.toFixed(2), value: +head.toFixed(2), limit: 0.2, unit: 's' });
       occlusion.push({ type: 'blocked', object: name, fraction: +frac.toFixed(2) });
     }
-    shots.push({ index: s + 1, t0: +t0.toFixed(3), t1: +t1.toFixed(3), duration: +shotDur.toFixed(3), occlusion,
+    const subject = [...subjCount].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+    shots.push({ index: s + 1, t0: +t0.toFixed(3), t1: +t1.toFixed(3), duration: +shotDur.toFixed(3), occlusion, subject,
       rig: rigAt(project, t0 + 0.01).rigId, maxRot: +shotMaxRot.toFixed(1), maxSpeed: +shotMaxSpeed.toFixed(2) });
   }
 
@@ -712,9 +725,33 @@ export function runPhysicsAudit(project) {
     if (words / win > 3.0) add('dialogue', `Dialogue at ${n.t0.toFixed(1)}s: ${words} words in ${win.toFixed(1)}s (${(words / win).toFixed(1)} w/s > 2.5 natural pace)`, { t: n.t0, value: +(words / win).toFixed(1), limit: 3, unit: 'words/s' });
   }
 
+  // Can the subject be seen in the depth look? Only pills and things marked highlight keep a colour there; everything else is
+  // drawn as distance, so near it turns as white as the floor around it. A pale or grey colour vanishes the same way.
+  if ((project.look || 'hybrid') === 'hybrid') {
+    const told = new Set(), hsl = (hex) => { const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; return { s: mx === mn ? 0 : (mx - mn) / (1 - Math.abs(2 * l - 1)), l }; };
+    for (const sh of shots) {
+      const o = (project.objects || []).find(x => (x.name || x.id) === sh.subject); if (!o || told.has(o.id)) continue;
+      const own = o.kind === 'pill' || o.highlight === true;
+      if (!own) { told.add(o.id); add('subject_colour', `Shot ${sh.index} is about "${sh.subject}", which has no colour of its own in the depth look: it turns the same white or grey as the ground around it. Mark it highlight so it keeps its colour`, { shot: sh.index, t: sh.t0, object: sh.subject, objectId: o.id, value: 0, limit: 1, unit: 'colour' }); continue; }
+      const c = /^#[0-9a-f]{6}$/i.test(o.color || '') ? hsl(o.color) : null;
+      if (c && (c.s < 0.18 || c.l > 0.85 || c.l < 0.12)) { told.add(o.id); add('subject_colour', `Shot ${sh.index}: "${sh.subject}" is ${c.l > 0.85 ? 'almost white' : c.l < 0.12 ? 'almost black' : 'grey'} (${o.color}), so it vanishes into the black-and-white depth look. Give it a muted colour (e.g. #c96a5b, #5d7ea3, #5f8f6a)`, { shot: sh.index, t: sh.t0, object: sh.subject, objectId: o.id, value: +c.s.toFixed(2), limit: 0.18, unit: 'saturation' }); }
+    }
+  }
+  // Limits raised for the whole take hide every speed problem everywhere: say so, once
+  if (project.rigLimits && (project.rigLimits.maxSpeed != null || project.rigLimits.maxDegPerS != null)) {
+    const own = rigAt(project, 0).rigDef, o = project.rigLimits, up = [];
+    if (o.maxSpeed != null && o.maxSpeed > own.maxSpeed * 1.05) up.push(`${o.maxSpeed} m/s instead of ${own.maxSpeed}`);
+    if (o.maxDegPerS != null && o.maxDegPerS > own.maxDegPerS * 1.05) up.push(`${o.maxDegPerS}°/s instead of ${own.maxDegPerS}`);
+    if (up.length) add('limits_raised', `Speed limits are raised for the whole take (${up.join(', ')}), so speed problems are hidden in every shot. Raise them only where the fast moment is`, { t: 0, value: o.maxSpeed ?? o.maxDegPerS, limit: own.maxSpeed, unit: 'm/s' });
+  }
+
   const props = propChecks(project);
   for (const { type, message, ...d } of props.details) add(type, message, d);
   const moves = movesReport(project, track), notes = shotNotes(project);
+  if (shortShots.length) {
+    const quick = shortShots.filter(x => x.d < 0.7);
+    notes.push({ type: 'montage_cuts', t: +shortShots[0].t.toFixed(2), text: `${shortShots.length} shot${shortShots.length > 1 ? 's are' : ' is'} under 2 s${quick.length ? ` (${quick.length} under 0.7 s: ${quick.map(x => x.s).join(', ')})` : ''}. Fine for a fast montage: Seedance 2.5 makes every cut inside one prompt. A single short shot on its own is better generated longer and cut down in the edit` });
+  }
   for (const n of allowed) notes.push({ type: 'over_limit_allowed', t: +n.t.toFixed(2), text: `Over the ${n.rig} limit on purpose (up to ${n.spd.toFixed(1)}m/s, ${n.rot.toFixed(0)}°/s): fine for an AI shot, not for a real rig` });
 
   const loop = project.loop ? loopSeam(project) : null;

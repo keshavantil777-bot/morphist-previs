@@ -4,6 +4,7 @@ import { OBJECT_KINDS, CUE_SHAPES, LIGHT_ROLES, RENDER_IN, OBJECT_EASINGS } from
 import { MOVE_TYPES, AIM_MODES } from './moves.js';
 import { PROFILE_TYPES, validCurve } from './profiles.js';
 import { ACTION_KINDS } from './actions.js';
+import { evaluateClocks } from './clocks.js';
 
 export const SENSORS = {
   full_frame:    { name: 'Full Frame (36×24mm)',  width: 36.0,  height: 24.0,  squeeze: 1.0 },
@@ -616,6 +617,7 @@ export function repairProject(p) {
     if (o.model !== undefined && typeof o.model !== 'string') delete o.model;
     for (const k of ['cueStart', 'cueEnd']) if (o[k] !== undefined && !Number.isFinite(o[k])) delete o[k];
     if (o.keyframes !== undefined) repairObjectKeys(o);
+    if (o.shots !== undefined && !(Array.isArray(o.shots) && o.shots.length && o.shots.every(n => Number.isInteger(n) && n >= 1))) delete o.shots;
   }
 
   keep('keyframes', k => isObj(k) && k.t !== null && k.t !== '' && Number.isFinite(Number(k.t)));
@@ -628,6 +630,29 @@ export function repairProject(p) {
   }
   if (!p.keyframes.length) p.keyframes.push({ t: 0, pos: [2.2, 1.55, 6.2], aim: [0, 1.25, 0], lens: 35, roll: 0, aperture: 2.8, focusDist: null, easing: 'catmull' });
   if (p.keyframes.some((k, i) => i && k.t < p.keyframes[i - 1].t)) p.keyframes.sort((a, b) => a.t - b.t);
+  syncShotSets(p);
+  return p;
+}
+
+/**
+ * Per-shot sets: an object with shots: [2, 5] is there only in shots 2 and 5 (the windows between cuts), so every shot can
+ * have its own world. Kept as visible keys marked auto: 'shot', made again from the cuts on every repair.
+ */
+export function syncShotSets(p) {
+  const objs = (p.objects || []).filter(o => o.shots || o.keyframes?.some(k => k.auto === 'shot'));
+  if (!objs.length) return p;
+  const bounds = [0, ...activeCuts(p).filter(c => c > 0 && c < p.duration), p.duration];
+  const story = (t) => +evaluateClocks(p, t).storyT.toFixed(4);
+  for (const o of objs) {
+    const own = (o.keyframes || []).filter(k => k.auto !== 'shot');
+    if (!o.shots) { if (own.length) o.keyframes = own; else delete o.keyframes; continue; }
+    const on = new Set(o.shots), auto = [];
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const was = i > 0 && on.has(i), is = on.has(i + 1);
+      if (i === 0 || was !== is) auto.push({ t: story(bounds[i]), visible: is, auto: 'shot' });
+    }
+    o.keyframes = [...own.filter(k => !auto.some(a => Math.abs(a.t - k.t) < 1e-4 && k.visible !== undefined && !k.pos && !k.rot && k.scale === undefined)), ...auto].sort((a, b) => a.t - b.t);
+  }
   return p;
 }
 

@@ -50,8 +50,9 @@ try {
     const brake = v.findIndex((x, i) => i > top && x < 0.35); assert(peaks(v.slice(0, brake + 1)) <= 1, `speed peaks: ${v.map(x => x.toFixed(1)).join(' ')}`);
     assert(v.slice(4, top).every(x => x > 0.2), 'stops on the way');
     assert(Math.min(...near) > 0.35, `closest ${Math.min(...near).toFixed(2)} m`);
-    assert(Math.abs(r.move.sweepDeg) > 150 && evaluateCameraAt(p, 0.6, false).pos[0] < -0.3, 'round her right side (-X)');
-    const m = movesOf(p)[0].compiled, prog = []; for (let t = 0; t <= 1.2; t += 1 / 200) prog.push(m.progress(t)); assert(Math.abs(Math.max(...prog) - 1.04) < 0.006, `overshoot ${Math.max(...prog).toFixed(3)}`);
+    const m = movesOf(p)[0].compiled, prog = [];
+    let half = 0; while (half < 1.2 && m.progress(half) < 0.5) half += 1 / 200;   // a snap is half way long before half the time
+    assert(Math.abs(r.move.sweepDeg) > 150 && evaluateCameraAt(p, half, false).pos[0] < -0.3, 'round her right side (-X)'); for (let t = 0; t <= 1.2; t += 1 / 200) prog.push(m.progress(t)); assert(Math.abs(Math.max(...prog) - 1.04) < 0.006, `overshoot ${Math.max(...prog).toFixed(3)}`);
     assert(len(evaluateCameraAt(p, 1.2, false).pos, BEHIND.pos) < 1e-3, 'lands on the end pose');
     assert(r.framing && r.move.peakSpeed <= 8.05 && r.removed.startsWith('removed 1'), JSON.stringify([r.move, r.removed]));
     return `${r.move.peakSpeed} m/s, ${r.move.peakDegPerS}°/s, shortest ${r.move.minDuration}s`;
@@ -119,7 +120,7 @@ try {
   });
   await rep.step('T11 a too fast catch is flagged with a way out', async () => {
     await load(bridge()); let a = await call('studio_audit'); const fast = a.details.find(x => x.type === 'prop_too_fast'); assert(fast?.suggestedSeconds > 0.4 && fast.objectId === 'bottle', JSON.stringify(a.issues));
-    const f = await call('studio_fix', { how: 'slow_prop', object: 'bottle' }); assert(!f.audit.details?.some(x => x.type === 'prop_too_fast' && x.t < 0.6), JSON.stringify(f.audit.issues));
+    const f = await call('studio_fix', { how: 'slow_prop', object: 'bottle', report: 'full' }); assert(!f.audit.details?.some(x => x.type === 'prop_too_fast' && x.t < 0.6), JSON.stringify(f.audit.issues));
     return `give it ${fast.suggestedSeconds}s`;
   });
   await rep.step('T12 catch and hold as actions: stays in her hand, and the prompt says so', async () => {

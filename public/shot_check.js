@@ -118,7 +118,22 @@ export function suggestFix(project, d, moves) {
     if (need) d.needSeconds = need;
     return { text: `${need ? `This stretch needs about ${need}s (it has ${r2(seg[1] - seg[0])}s). ` : ''}Change the timing, or make it one move with studio_move`, tool: 'studio_fit_to_rig', args: {}, other: ['allow_overlimit'] };
   }
-  if (d.type === 'path_through') return { text: `Go around instead: one orbit around "${d.object}"`, tool: 'studio_move', args: { type: 'orbit', around: d.objectId, ...(seg ? { t0: seg[0], t1: seg[1] } : {}), direction: 'shortest' } };
+  if (d.type === 'path_through' || d.type === 'camera_inside') {
+    // keep the move, its timing and speed: bend the path out beside the thing, on the side the camera already leans to
+    const o = (project.objects || []).find(x => x.id === d.objectId) || (project.objects || []).find(x => (x.name || x.id) === d.object), t = d.t ?? 0;
+    if (o) {
+      const st = evaluateCameraAt(project, t, false), sT = evaluateClocks(project, t).storyT, c = objectPoint(o, sT, project.duration, 0.5);
+      const a = evaluateCameraAt(project, Math.max(0, t - 0.1), false).pos, b = evaluateCameraAt(project, Math.min(project.duration, t + 0.1), false).pos;
+      let dir = [b[0] - a[0], 0, b[2] - a[2]]; const dl = Math.hypot(dir[0], dir[2]) || 1; dir = [dir[0] / dl, 0, dir[2] / dl];
+      let side = [-dir[2], 0, dir[0]]; if ((st.pos[0] - c[0]) * side[0] + (st.pos[2] - c[2]) * side[2] < 0) side = side.map(v => -v);
+      const [w, , dd] = o.size || [1, 1, 1], out = Math.hypot(w, dd) / 2 + 0.6;
+      const pos = [r2(c[0] + side[0] * out), r2(Math.max(0.2, st.pos[1])), r2(c[2] + side[2] * out)];
+      return { text: `Pass beside "${d.object}" instead: one point ${r2(out)}m out to the side bends the path round it and keeps the move's timing and speed. If flying through it is the idea (a gap, a window), ignore this`, tool: 'studio_set_keyframes', args: { keyframes: [{ pos }] } };
+    }
+    return { text: `Bend the path beside "${d.object}" with one point without a time (studio_set_keyframes)`, tool: 'studio_set_keyframes', args: {} };
+  }
+  if (d.type === 'subject_colour') return { text: d.unit === 'colour' ? `Mark "${d.object}" highlight` : `Give "${d.object}" a muted colour`, tool: 'studio_set_objects', args: { upsert: [{ id: d.objectId, ...(d.unit === 'colour' ? { highlight: true } : { color: '#5d7ea3' }) }] } };
+  if (d.type === 'limits_raised') return { text: 'Put the whole-take limits back to the rig\'s own and raise them only for the fast moment: a faster rig for t0–t1, or allowOverLimit on that one move', tool: 'studio_set_rig_and_shake', args: { limits: { maxSpeed: null, maxDegPerS: null } } };
   if (d.type === 'prop_too_fast') return { text: `Give it ${d.suggestedSeconds}s, or use a throw / catch action`, tool: 'studio_fix', args: { t: d.t, object: d.objectId, how: 'slow_prop' } };
   if (d.type === 'prop_not_in_hand') return { text: 'Move the catch or the person closer, or change the time', tool: 'studio_action', args: { action: 'catch', object: d.object } };
   if (d.type === 'distance') return { text: `Keep the camera at least ${d.limit}m away (minRadius on an orbit), or set rigLimits.minDist for this shot`, tool: 'studio_camfix', args: { op: 'closer', amount: -r2(Math.max(0.05, d.limit - d.value + 0.05)), ...(seg ? { t0: seg[0], t1: seg[1] } : { t: d.t }) } };

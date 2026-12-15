@@ -59,7 +59,7 @@ try {
       rig: [{ rig: 'robo_arm' }, { t0: 6.1, t1: 8, rig: 'robo_arm', track: null }],
       notes: [{ t0: 0, t1: 1.5, text: 'Hero, then a robotic snap back and in.' }, { t0: 6.2, t1: 7.8, text: 'Macro slide along the side.' }],
       markers: [{ t: 0, label: 'Seam' }, { t: 1.5, label: 'Dead stop' }, { t: 2.2, label: 'Floating' }, { t: 3.1, label: 'Orbit' }, { t: 4.3, label: 'Overhead' }, { t: 4.85, label: 'SLAM' }, { t: 5.1, label: 'Impact' }, { t: 7, label: 'Macro' }, { t: 10, label: 'Seam' }],
-      preview: false,
+      preview: false, report: 'full',
     });
     const over = scene.data.audit.details.filter(d => ['speed', 'rotation'].includes(d.type));
     assert(over.length, 'the draft should be too fast');
