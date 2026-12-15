@@ -102,3 +102,7 @@ Start from **Product video**. Everything is sized for a table top.
 
 Claude's tools (40) live in `mcp.mjs`; see `CLAUDE.md` for the code map and rules. All state is plain JSON
 (`projects/<name>.json`, `studio.profile.json`); imported models are stored in `models/`.
+
+## License
+
+MIT — see [LICENSE](LICENSE). The bundled Three.js in `public/vendor/three` keeps its own MIT license.
