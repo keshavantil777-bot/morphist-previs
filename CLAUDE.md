@@ -1,6 +1,6 @@
 # ⛔ SACRED SHAPE & PREVIS LAW (NEVER VIOLATE)
 
-**FrameZero is an optical signal generator for AI image and video models, NOT a 3D modelling app.**
+**Morphist Previs is an optical signal generator for AI image and video models, NOT a 3D modelling app.**
 A 3D reference carries TWO signals: (1) camera / depth / optics, (2) silhouette / motion. **AI models copy BOTH.** Limbs, sculpted cars,
 leaves or textured props get traced into stiff plastic CGI. Dumb primitives are not a shortcut, they ARE the breakthrough: a camera and
 a depth map to follow, and nobody to copy.
@@ -37,7 +37,7 @@ loosen that test to make a change pass. Shapes are built in ONE place, `public/o
 
 ---
 
-# FrameZero Studio — Claude Guide
+# Morphist Previs — Claude Guide
 
 Local, browser-based 3D camera / optical previs studio (vanilla Three.js r170 + Node 20+) that replaces
 Blender blocking for **AI image comps** (Nano Banana, Seedream, Flux) and **AI video previs**
@@ -51,7 +51,7 @@ Not built: storyboard→project, external model API dispatch — ask before addi
 npm test                  # tests/run_all.mjs → app, robust, studio (UI), mcp (stdio), previz (objects, loops, fit), acceptance (sneaker loop, ≤ 8 calls), motion, **shapes (the shape lock)**
 npm run qa -- qa_screenshots/<dir>   # stress variations A–E via MCP → stills, sheets, MP4s, UI shots
 claude mcp add framezero -- node "<repo>/mcp.mjs"   # MCP (auto-starts serve.mjs if it is not running)
-npm run install-app       # builds "FrameZero Studio.exe" (csc) + desktop shortcut; node app/make_assets.mjs remakes the icon
+npm run install-app       # builds "Morphist Previs.exe" (csc) + desktop shortcut; node app/make_assets.mjs remakes the icon
 npm start                 # http://127.0.0.1:5811  (zero deps needed to run the studio)
 npm install               # only for render.mjs (puppeteer-core)
 node render.mjs --project <file.json> --out exports/x.mp4 [--start 0 --end 2 --width 1280 --height 720]

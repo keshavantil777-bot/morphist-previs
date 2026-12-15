@@ -1,4 +1,4 @@
-// FrameZero Studio — "make this move possible": keeps every camera position and aim, and changes only WHEN the camera gets
+// Morphist Previs — "make this move possible": keeps every camera position and aim, and changes only WHEN the camera gets
 // there (and, if that is enough, how it speeds up) until speed, turning and picture spin fit the rig. Used by the Claude tool
 // studio_fit_to_rig and by the button in the camera check.
 import { runPhysicsAudit, peakMotion, limitsFor, rigAt } from './camera_engine.js';

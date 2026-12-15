@@ -1,4 +1,4 @@
-// FrameZero Studio — framing: where things sit in the picture (in % of the frame, and in words), and the other way round:
+// Morphist Previs — framing: where things sit in the picture (in % of the frame, and in words), and the other way round:
 // which camera puts them there. Used by Claude's tools, the still overlay and the score in the window.
 import { evaluateCameraAt, cameraUpAt, sensorGate, norm3, sub3, dot3, len3, isHero, clamp } from './camera_engine.js';
 import { evaluateObject } from './object_engine.js';

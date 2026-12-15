@@ -123,7 +123,7 @@ await rep.step('Claude: connecting keeps every other setting and makes a backup'
   assert(JSON.parse(fs.readFileSync(`${cfgPath}.before-framezero`, 'utf8')).mcpServers.other, 'no backup');
   await shot('8_claude_after');
 });
-await rep.step('Claude: Disconnect removes only FrameZero and app start respects it', async () => {
+await rep.step('Claude: Disconnect removes only Morphist Previs and app start respects it', async () => {
   await page.click('#btnClaudeOff');
   await waitFor(async () => !cfg().mcpServers.framezero, { label: 'entry removed', timeout: 10000 });
   assert(cfg().mcpServers.other, 'other server removed');

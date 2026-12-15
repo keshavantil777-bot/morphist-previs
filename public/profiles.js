@@ -1,4 +1,4 @@
-// FrameZero Studio — speed profiles: how far along a move the camera is (0..1) at every moment. One profile spans the whole
+// Morphist Previs — speed profiles: how far along a move the camera is (0..1) at every moment. One profile spans the whole
 // move, however many points shape its path. Times (accel, brake, settle) are seconds.
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const smoother = (u) => u * u * u * (u * (6 * u - 15) + 10);

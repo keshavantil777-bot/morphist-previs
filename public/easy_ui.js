@@ -1,4 +1,4 @@
-// FrameZero Studio — the friendly shell around the editor: Simple / Pro interface, start screen, help,
+// Morphist Previs — the friendly shell around the editor: Simple / Pro interface, start screen, help,
 // Claude connection panel and camera check. Editing itself lives in app.js.
 const $ = (id) => document.getElementById(id);
 const store = {   // private windows can refuse storage; the studio must still open
@@ -7,11 +7,11 @@ const store = {   // private windows can refuse storage; the studio must still o
 };
 
 const CLAUDE_EXAMPLES = [
-  'In FrameZero, make a slow orbit around the person and blur the background.',
-  'In FrameZero, create a 10 second chase with 3 shots and bullet time at the end.',
-  'In FrameZero, make the camera move calmer and check that a real camera could do it.',
-  'In FrameZero, start a product video: the sneaker lifts off the plinth, floats, then slams down with dust.',
-  'In FrameZero, save the video and give me the Seedance prompt.',
+  'In Morphist Previs, make a slow orbit around the person and blur the background.',
+  'In Morphist Previs, create a 10 second chase with 3 shots and bullet time at the end.',
+  'In Morphist Previs, make the camera move calmer and check that a real camera could do it.',
+  'In Morphist Previs, start a product video: the sneaker lifts off the plinth, floats, then slams down with dust.',
+  'In Morphist Previs, save the video and give me the Seedance prompt.',
 ];
 
 const SHORTCUTS = [
@@ -93,7 +93,7 @@ export function initEasyUI(host) {
     b.textContent = txt;
     const row = (ok, t) => `<div class="row${ok ? ' ok' : ''}"><i></i><span>${t}</span></div>`;
     let html = '';
-    if (!serverOn) html = row(false, 'The studio is not running. Open “FrameZero Studio” from the desktop again; this window then reconnects by itself.');
+    if (!serverOn) html = row(false, 'The studio is not running. Open “Morphist Previs” from the desktop again; this window then reconnects by itself.');
     else if (claude) {
       if (claude.desktop.found) html += row(claude.desktop.connected, claude.desktop.connected ? 'Added to the Claude app' : 'Not added to the Claude app yet');
       if (claude.code.found) html += row(claude.code.connected, claude.code.connected ? 'Added to Claude Code' : 'Not added to Claude Code yet');
@@ -186,7 +186,7 @@ export function initEasyUI(host) {
     onClaudeInfo(info) {
       const addedNow = info.connected && claude && !claude.connected;
       claude = info; drawClaude();
-      if (addedNow) host.toast('FrameZero was added to Claude. Restart the Claude app once to finish', 'ok');
+      if (addedNow) host.toast('Morphist Previs was added to Claude. Restart the Claude app once to finish', 'ok');
     },
     onClaudeWork() {
       working = true;

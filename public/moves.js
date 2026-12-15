@@ -1,4 +1,4 @@
-// FrameZero Studio — one camera gesture with one speed profile.
+// Morphist Previs — one camera gesture with one speed profile.
 //
 // A camera key with `move` starts a gesture that ends at the next key that is not `through: true`. The keys marked `through`
 // only shape the path: the camera passes them without slowing down, and WHEN it passes follows from the profile (their `t` is

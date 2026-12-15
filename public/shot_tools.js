@@ -1,4 +1,4 @@
-// FrameZero Studio — the operations behind the window's own buttons and behind studio_move, studio_retime, studio_fix, studio_action, studio_objfix, studio_match_frame,
+// Morphist Previs — the operations behind the window's own buttons and behind studio_move, studio_retime, studio_fix, studio_action, studio_objfix, studio_match_frame,
 // studio_place, studio_set_curve and studio_get_curves. Pure: a project goes in, a new project comes out.
 import { RIGS, activeCuts, repairProject } from './presets.js';
 import { evaluateCameraAt, movesOf, syncMoveKeys, rigAt, limitsFor, peakMotion, subjectDistance, isHero, sub3, len3, norm3, clamp, runPhysicsAudit } from './camera_engine.js';

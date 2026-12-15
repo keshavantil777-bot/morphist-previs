@@ -1,4 +1,4 @@
-// FrameZero Studio — Zero-Drift Prompt Compiler
+// Morphist Previs — Zero-Drift Prompt Compiler
 // Reads exact evaluated camera telemetry & objects to compile copy-paste prompts for:
 //   1. AI Image Composition (Nano Banana / Seedream / Flux / Midjourney)
 //   2. HappyWan 4.0 / HappyWan Prime (up to 45s)
@@ -286,7 +286,7 @@ export function compilePrompt(project, currentT, mode = 'image', profile = null)
   products.forEach((p, i) => mappingLines.push(`- The ${colorLabel(p.color)} ${p.kind === 'mesh' ? 'stand-in model' : p.kind} "${p.name}" is @Image${pills.length + i + 1} — the one real product, with its true shape, materials and logo. No plain ${p.kind === 'mesh' ? 'untextured' : 'block'} shape ever appears in the final output.`));
   const byColor = new Map();
   [...pills, ...products].forEach(p => { const c = String(p.color || '').toLowerCase(); byColor.set(c, [...(byColor.get(c) || []), p.name]); });
-  for (const [c, names] of byColor) if (names.length > 1) mappingLines.push(`!! WARNING: ${names.join(' and ')} share the same color (${c}) — give each subject its own color in FrameZero, or the model cannot tell them apart.`);
+  for (const [c, names] of byColor) if (names.length > 1) mappingLines.push(`!! WARNING: ${names.join(' and ')} share the same color (${c}) — give each subject its own color in Morphist Previs, or the model cannot tell them apart.`);
   const hasCones = props.some(p => p.kind === 'cone');
   const hasPillars = props.some(p => p.kind === 'pillar');
   const hasVehicles = props.some(p => p.kind === 'vehicle');

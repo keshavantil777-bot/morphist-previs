@@ -1,4 +1,4 @@
-// FrameZero Studio — scene kits: small ready-made sets for common kinds of scenes, from the same plain shapes, with a camera
+// Morphist Previs — scene kits: small ready-made sets for common kinds of scenes, from the same plain shapes, with a camera
 // move and the rig that suits them. The five older starters live in presets.js.
 import { createStarterScene as builtIn, repairProject } from './presets.js';
 import { cameraMove, setActions } from './shot_tools.js';

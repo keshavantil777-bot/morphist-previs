@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FrameZero Studio — Local Server (127.0.0.1:5811)
+ * Morphist Previs — Local Server (127.0.0.1:5811)
  * Zero external npm dependencies required to run the full studio.
  *
  *  - Serves public/ UI (Three.js vendored in public/vendor → works 100% offline)
@@ -410,7 +410,7 @@ const server = http.createServer(async (req, res) => {
   lastUse = Date.now(); busy++;
   res.once('close', () => { busy--; lastUse = Date.now(); });
   try {
-    if (!isLocalRequest(req)) return sendJSON(res, 403, { ok: false, error: 'FrameZero only answers its own pages on this computer' });
+    if (!isLocalRequest(req)) return sendJSON(res, 403, { ok: false, error: 'Morphist Previs only answers its own pages on this computer' });
     const url = new URL(`http://${HOST}:${PORT}${req.url.startsWith('/') ? req.url : '/'}`);   // not new URL(url, base): "//" throws
     const p = url.pathname;
     if (req.headers['x-framezero-client'] === 'mcp') mcpSeenAt = Date.now();
@@ -453,7 +453,7 @@ const server = http.createServer(async (req, res) => {
     }
     // Tools from before the update know none of today's fields: they would answer "ok" and drop them. Say what to do instead.
     if (req.headers['x-framezero-client'] === 'mcp' && !req.headers['x-framezero-tools'] && req.method === 'POST' && p.startsWith('/api/live') && p !== '/api/live/activity') {
-      return sendJSON(res, 409, { ok: false, error: 'Nothing was changed: FrameZero was updated, but this Claude app still runs the old FrameZero tools it loaded when it was opened. The files and settings are fine. Ask the user to quit the Claude app completely (right-click the Claude icon near the clock, Quit; closing the window is not enough), open it again and start a new chat. The new version has the tool studio_set_object_keys.' });
+      return sendJSON(res, 409, { ok: false, error: 'Nothing was changed: Morphist Previs was updated, but this Claude app still runs the old Morphist Previs tools it loaded when it was opened. The files and settings are fine. Ask the user to quit the Claude app completely (right-click the Claude icon near the clock, Quit; closing the window is not enough), open it again and start a new chat. The new version has the tool studio_set_object_keys.' });
     }
     if (p === '/api/live' && req.method === 'POST') {
       const body = await readJSON(req);
@@ -532,7 +532,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST') {
         const body = await readJSON(req);
         if (!body || typeof body !== 'object' || !Array.isArray(body.keyframes)) {
-          return sendJSON(res, 400, { ok: false, error: 'Not a FrameZero project (missing keyframes[])' });
+          return sendJSON(res, 400, { ok: false, error: 'Not a Morphist Previs project (missing keyframes[])' });
         }
         writeFileAtomic(fp, JSON.stringify(body, null, 2));
         broadcast('projects', { changed: name });
@@ -555,7 +555,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/templates/')) {
       const name = safeName(decodeURIComponent(p.slice('/api/templates/'.length))), fp = path.join(TEMPLATES_DIR, `${name}.json`);
       if (req.method === 'POST') {
-        const body = await readJSON(req); if (!Array.isArray(body?.keyframes)) return sendJSON(res, 400, { ok: false, error: 'Not a FrameZero project' });
+        const body = await readJSON(req); if (!Array.isArray(body?.keyframes)) return sendJSON(res, 400, { ok: false, error: 'Not a Morphist Previs project' });
         fs.mkdirSync(TEMPLATES_DIR, { recursive: true }); writeFileAtomic(fp, JSON.stringify(body, null, 2)); return sendJSON(res, 200, { ok: true, name });
       }
       if (!fs.existsSync(fp)) return sendJSON(res, 404, { ok: false, error: 'Not found' });
@@ -687,14 +687,14 @@ const server = http.createServer(async (req, res) => {
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
-    console.error(`Port ${PORT} is already in use — FrameZero may already be running at http://${HOST}:${PORT}`);
+    console.error(`Port ${PORT} is already in use — Morphist Previs may already be running at http://${HOST}:${PORT}`);
     process.exit(2);
   }
   throw err;
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`\n  FrameZero Studio running at  http://${HOST}:${PORT}`);
+  console.log(`\n  Morphist Previs running at  http://${HOST}:${PORT}`);
   console.log(`  Data folder:                 ${DATA_DIR}`);
   console.log(`  Live sync:                   SSE /api/live/events  (MCP: node mcp.mjs)\n`);
 });

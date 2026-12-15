@@ -5,6 +5,8 @@ qa_screenshots/cycle_*/
 .live_session*.json
 .app_state.json
 FrameZero Studio.exe
+Morphist Previs.exe
+projects/
 models/
 stills/
 checkpoints/

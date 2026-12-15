@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FrameZero Studio — Claude MCP server (stdio).
+ * Morphist Previs — Claude MCP server (stdio).
  *
  * Claude starts mcp.mjs, a small relay that runs this file and swaps it for the new one after an update.
  *
@@ -75,7 +75,7 @@ async function ensureServer() {
     await new Promise(r => setTimeout(r, 150));
     if (await isUp()) return { started: true };
   }
-  throw new Error(`Could not start FrameZero studio server on ${BASE}`);
+  throw new Error(`Could not start Morphist Previs studio server on ${BASE}`);
 }
 
 async function getLive() {
@@ -245,8 +245,8 @@ export function buildServer() {
   const server = new McpServer(
     { name: 'framezero-studio', version: VERSION },
     { instructions:
-      'FrameZero Studio is a local 3D camera/optical previs studio (Hybrid Depth environment + basic-colour pill subjects + real lens DOF & shutter motion blur) for AI image comps and HappyWan 4.0 (≤45s) / Seedance 2.5 (≤30s) video previs. ' +
-      'Use these tools whenever the user talks about their scene, shot, camera or FrameZero, even in casual words ("make the camera circle the person"). ' +
+      'Morphist Previs (formerly FrameZero Studio) is a local 3D camera/optical previs studio (Hybrid Depth environment + basic-colour pill subjects + real lens DOF & shutter motion blur) for AI image comps and HappyWan 4.0 (≤45s) / Seedance 2.5 (≤30s) video previs. ' +
+      'Use these tools whenever the user talks about their scene, shot, camera, Morphist Previs or FrameZero, even in casual words ("make the camera circle the person"). ' +
       'All tools edit ONE live project that is mirrored instantly into the studio window on the user\'s screen. The user is usually not a 3D expert: describe results in plain words, not coordinates. ' +
       'Start with studio_open + studio_get_state. Units: metres, degrees, seconds. Axes: +Y up, -Z is "into the scene", an object faces local +Z (its white dot). A position is the middle of an object\'s underside (its base), so y = 0 stands on the ground. ' + CLOCKS + ' ' +
       'ORDER OF WORK: 1 set up the scene (studio_new_project with a starter kit, or ONE studio_apply_scene call; products: starter product_tabletop, a person with a prop: person_product). 2 Pin reference stills or framing targets (studio_set_stills). 3 Lock the key poses: studio_match_frame for "this must look like the still", studio_place for film words (MCU, OTS, POV, low angle); keep them with savePose. ' +
@@ -257,7 +257,7 @@ export function buildServer() {
   );
 
   // 1. open ------------------------------------------------------------------
-  tool(server, 'studio_open', 'Start FrameZero Studio if needed and show its window on the user\'s screen (opens it, or brings it to the front). Use it when the user asks to see or open the studio; the first edit of a session also opens the window by itself. Returns the URL and how many studio windows are connected.', {
+  tool(server, 'studio_open', 'Start Morphist Previs if needed and show its window on the user\'s screen (opens it, or brings it to the front). Use it when the user asks to see or open the studio; the first edit of a session also opens the window by itself. Returns the URL and how many studio windows are connected.', {
     openBrowser: z.boolean().optional().describe('Show the window on screen (default true); false only checks the connection'),
   }, async ({ openBrowser = true }) => {
     const s = await ensureServer();
@@ -265,7 +265,7 @@ export function buildServer() {
     let opened = false;
     if (openBrowser) { opened = (await showStudio(true)).open; health = (await api('/api/health')).data; }
     return { url: `${BASE}/`, serverStarted: s.started, browserOpened: opened, liveClients: health.clients, rev: health.rev, dataDir: health.dataDir,
-      ...(health.clients ? {} : { hint: 'No studio window is open. Ask the user to open "FrameZero Studio" from the desktop.' }) };
+      ...(health.clients ? {} : { hint: 'No studio window is open. Ask the user to open "Morphist Previs" from the desktop.' }) };
   });
 
   // 2. profile ---------------------------------------------------------------
@@ -644,11 +644,11 @@ export function buildServer() {
 
   // Resources ---------------------------------------------------------------
   server.registerResource('studio-profile', 'framezero://profile', {
-    title: 'FrameZero studio profile', description: 'studio.profile.json — personal defaults, saved moves, prompt rules', mimeType: 'application/json',
+    title: 'Morphist Previs studio profile', description: 'studio.profile.json — personal defaults, saved moves, prompt rules', mimeType: 'application/json',
   }, async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await getProfile(), null, 2) }] }));
 
   server.registerResource('live-project', 'framezero://project/live', {
-    title: 'Live FrameZero project', description: 'The project currently open in the studio (includes manual UI edits)', mimeType: 'application/json',
+    title: 'Live Morphist Previs project', description: 'The project currently open in the studio (includes manual UI edits)', mimeType: 'application/json',
   }, async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify((await getLive()).project, null, 2) }] }));
 
   return server;

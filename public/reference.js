@@ -1,4 +1,4 @@
-// FrameZero Studio — reference stills over the final shot: see how close the framing is, mark what should sit where, and let the
+// Morphist Previs — reference stills over the final shot: see how close the framing is, mark what should sit where, and let the
 // camera be solved for it.
 import { matchScore, projectorAt } from './framing.js';
 import { anchorPoint } from './actions.js';

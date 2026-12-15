@@ -1,4 +1,4 @@
-// FrameZero Studio — Pure Camera, 3-Clock Time Warp, Shake & 6-Gate Physics Engine
+// Morphist Previs — Pure Camera, 3-Clock Time Warp, Shake & 6-Gate Physics Engine
 
 import { RIGS, SENSORS, ASPECTS, CAMERA_MOVES, buildMoveKeyframes, activeCuts } from './presets.js';
 import { evaluateClocks, smootherstep } from './clocks.js';

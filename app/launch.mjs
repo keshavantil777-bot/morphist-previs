@@ -1,4 +1,4 @@
-// What "FrameZero Studio.exe" runs: make sure the studio server is up, connect Claude, open the window.
+// What "Morphist Previs.exe" runs: make sure the studio server is up, connect Claude, open the window.
 //   node app/launch.mjs [--no-window]      exit 0 = fine · anything else = the last stderr line is shown to the user
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ const LOG = path.join(ROOT, 'studio.log');
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const fail = (msg) => { console.error(msg); process.exit(1); };
 
-if (Number(process.versions.node.split('.')[0]) < 20) fail(`FrameZero needs Node.js 20 or newer (this is ${process.versions.node}). Get it from nodejs.org.`);
+if (Number(process.versions.node.split('.')[0]) < 20) fail(`Morphist Previs needs Node.js 20 or newer (this is ${process.versions.node}). Get it from nodejs.org.`);
 const { codeStamp, openAppWindow } = await import('../lib/app_window.mjs');
 
 /** null = nothing there · {studio:'FrameZero', …} = our server · {other:true} = a different program */
@@ -23,15 +23,15 @@ async function health() {
     return d.studio === 'FrameZero' ? d : { other: true };
   } catch (err) { return err.cause?.code === 'ECONNREFUSED' ? null : { other: true }; }
 }
-const otherProgram = () => fail(`Another program is using port ${PORT}, which FrameZero needs. Close that program (or restart the computer) and try again.`);
+const otherProgram = () => fail(`Another program is using port ${PORT}, which Morphist Previs needs. Close that program (or restart the computer) and try again.`);
 
 let h = await health();
 if (h?.other) { await sleep(1500); h = await health(); }
 if (h?.other) otherProgram();
-if (h && h.build !== codeStamp()) {   // FrameZero was updated while its old server kept running
+if (h && h.build !== codeStamp()) {   // Morphist Previs was updated while its old server kept running
   await fetch(`${BASE}/api/shutdown`, { method: 'POST' }).catch(() => {});
   for (let i = 0; i < 30 && h; i++) { await sleep(100); h = await health(); }
-  if (h) fail('An older FrameZero is still running. Restart the computer, then open FrameZero again.');
+  if (h) fail('An older Morphist Previs is still running. Restart the computer, then open Morphist Previs again.');
 }
 if (!h) {
   const out = fs.openSync(LOG, 'w');

@@ -1,4 +1,4 @@
-// FrameZero Studio — what the map from above shows about movement: trails of the camera and the props with even time dots
+// Morphist Previs — what the map from above shows about movement: trails of the camera and the props with even time dots
 // (far apart = fast), hands that hold something, the line of action. Shared by the window and the motion picture for Claude.
 import { evaluateCameraAt, isHero, len3, sub3 } from './camera_engine.js';
 import { evaluateObject, isAnimated } from './object_engine.js';

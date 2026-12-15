@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FrameZero Studio — what Claude starts (stdio):  claude mcp add framezero -- node "<path>/mcp.mjs"
+ * Morphist Previs — what Claude starts (stdio):  claude mcp add framezero -- node "<path>/mcp.mjs"
  *
  * The tools live in mcp_server.mjs. Claude keeps this process for as long as the Claude app is open, so after an update it would
  * keep offering the old tools. This thin relay therefore runs mcp_server.mjs as a child, restarts it when the code on disk
@@ -33,7 +33,7 @@ function start(replay) {
       ready = true;
       for (const l of waiting.splice(0)) forward(l);
       send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
-      return log('updated to the new FrameZero version');
+      return log('updated to the new Morphist Previs version');
     }
     if (m.id !== undefined && !m.method) open.delete(m.id);
     process.stdout.write(`${line}\n`);
@@ -42,7 +42,7 @@ function start(replay) {
     if (c !== child || closing) return;
     child = null; ready = true;
     log(`tools stopped (code ${code})`);
-    for (const id of open.keys()) send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'The FrameZero tools stopped unexpectedly. Try again.' } });
+    for (const id of open.keys()) send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'The Morphist Previs tools stopped unexpectedly. Try again.' } });
     open.clear(); waiting.length = 0;
   });
   if (replay && handshake) { ready = false; c.stdin.write(`${JSON.stringify({ ...handshake, id: REPLAY })}\n`); }

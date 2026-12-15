@@ -1,7 +1,7 @@
 {
   "name": "framezero-studio",
   "version": "1.0.0",
-  "description": "FrameZero Studio — Lightweight local 3D Camera & Optical Previs Studio (Hybrid Depth + Basic-Color Pills + Real DOF + Motion Blur) for AI Image Comps & Video (HappyWan 4.0 / Seedance 2.5).",
+  "description": "Morphist Previs — Lightweight local 3D Camera & Optical Previs Studio (Hybrid Depth + Basic-Color Pills + Real DOF + Motion Blur) for AI Image Comps & Video (HappyWan 4.0 / Seedance 2.5).",
   "type": "module",
   "scripts": {
     "start": "node serve.mjs",

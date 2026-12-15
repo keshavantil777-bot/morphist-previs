@@ -1,4 +1,4 @@
-// FrameZero Studio — the three clocks.
+// Morphist Previs — the three clocks.
 //   playback : seconds on the timeline and in the finished video (cuts, notes, markers, cueStart/cueEnd, time warps)
 //   camera   : what camera keys run on   (playback time slowed or sped up by camScale)
 //   story    : what objects run on        (playback time slowed or sped up by storyScale)

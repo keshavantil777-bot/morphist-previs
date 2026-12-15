@@ -1,4 +1,4 @@
-// FrameZero Studio — THE SHAPE LAW. Read "SACRED SHAPE & PREVIS LAW" in CLAUDE.md before touching this file.
+// Morphist Previs — THE SHAPE LAW. Read "SACRED SHAPE & PREVIS LAW" in CLAUDE.md before touching this file.
 // A 3D reference carries two signals, the camera and the silhouette, and AI models copy BOTH. So every object is one plain
 // primitive: a camera and a depth map to follow, and nobody to copy. tests/test_shapes.mjs hard-fails when this drifts.
 

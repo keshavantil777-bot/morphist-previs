@@ -1,4 +1,4 @@
-// FrameZero Studio — the graph above the timeline: how fast the camera travels and turns, with the limits of the rig as red
+// Morphist Previs — the graph above the timeline: how fast the camera travels and turns, with the limits of the rig as red
 // lines, and handles to change how a move speeds up and brakes. It shares the time axis of the timeline below it.
 import { evaluateCameraAt, peakMotion, movesOf, limitsFor, rigAt, subjectDistance, isHero, clamp, trackedIdAt } from './camera_engine.js';
 import { RAMPED, resolveProfile } from './profiles.js';

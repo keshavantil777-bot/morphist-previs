@@ -1,4 +1,4 @@
-// FrameZero Studio — Main Application (Three.js r170 + Cinema Optical Engine)
+// Morphist Previs — Main Application (Three.js r170 + Cinema Optical Engine)
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
@@ -1979,7 +1979,7 @@ function initStaticUI() {
     e.target.value = '';   // picking the same file again must fire again
     f.text().then(txt => {
       let pj;
-      try { pj = repairProject(JSON.parse(txt)); } catch { toast(`"${escapeHtml(f.name)}" is not a FrameZero project`, 'warn'); return; }
+      try { pj = repairProject(JSON.parse(txt)); } catch { toast(`"${escapeHtml(f.name)}" is not a Morphist Previs project`, 'warn'); return; }
       return switchToProject(pj, `Imported ${f.name}`);
     });
   });
@@ -2391,7 +2391,7 @@ async function liveHistory(dir) {
     setLiveStatus(true, d);
     hideChanges();
     toast(`${dir === 'undo' ? 'Undo' : 'Redo'}: ${escapeHtml(d.reverted || '')}`);
-  } catch { toast('The studio is not running. Open FrameZero Studio from the desktop again', 'warn'); }
+  } catch { toast('The studio is not running. Open Morphist Previs from the desktop again', 'warn'); }
 }
 
 let liveInfo = {};
@@ -2524,7 +2524,7 @@ async function refreshProjectList() {
   } catch {
     if (seq !== projListSeq) return;
     projListSig = '';
-    list.innerHTML = '<div class="empty-hint">The studio is not running. Open FrameZero Studio from the desktop again.</div>';
+    list.innerHTML = '<div class="empty-hint">The studio is not running. Open Morphist Previs from the desktop again.</div>';
   }
 }
 

@@ -240,7 +240,7 @@ try {
     const imp = path.join(srv.dataDir, 'import.json');
     fs.writeFileSync(imp, 'hello');
     await (await page.$('#fileImportJSON')).uploadFile(imp);
-    await waitFor(async () => /not a FrameZero project/.test(await toasts()), { label: 'import message' });
+    await waitFor(async () => /not a Morphist Previs project/.test(await toasts()), { label: 'import message' });
     fs.writeFileSync(imp, JSON.stringify({ ...createStarterScene('minimal_void'), name: 'alley_chase_hybrid' }));
     await (await page.$('#fileImportJSON')).uploadFile(imp);
     await waitFor(async () => /^alley_chase_hybrid_\d$/.test((await proj()).name), { label: 'import under a free name' });

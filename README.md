@@ -1,6 +1,8 @@
-# FrameZero Studio
+# Morphist Previs
 
-**FrameZero Studio** is a lightweight, local 3D Camera & Optical Previs Studio
+*Formerly FrameZero Studio. Behind the scenes some names stay `framezero` (the Claude connection, `window.FRAMEZERO_API`, the `FRAMEZERO_*` settings) so nothing that already connects to it breaks.*
+
+**Morphist Previs** is a lightweight, local 3D Camera & Optical Previs Studio
 built on Three.js (zero Blender, zero React build step, zero heavy lighting).
 
 It is designed around the **"Middle Gap" Hybrid Depth** workflow for both
@@ -33,8 +35,8 @@ It is designed around the **"Middle Gap" Hybrid Depth** workflow for both
 
 ## Open it
 
-Double-click **FrameZero Studio** on the desktop (or find it in the Start menu). It starts the studio in the background,
-opens it in its own window and adds FrameZero to Claude. It stops by itself about 15 minutes after the last window closes.
+Double-click **Morphist Previs** on the desktop (or find it in the Start menu). It starts the studio in the background,
+opens it in its own window and adds Morphist Previs to Claude. It stops by itself about 15 minutes after the last window closes.
 
 First time on a computer (needs **Node.js 20+** and **Chrome** or Edge; **FFmpeg** for MP4 video):
 
@@ -47,7 +49,7 @@ If you move this folder, run `npm run install-app` again and open the app once, 
 
 ### Use it from Claude
 Quit and reopen the Claude app once after the first start. Then write in a chat, for example:
-*"In FrameZero, make the camera circle the person and blur the background."* The studio window opens by itself and shows each change.
+*"In Morphist Previs, make the camera circle the person and blur the background."* The studio window opens by itself and shows each change.
 The **Claude** button in the studio shows the connection, and can connect or disconnect it.
 
 ### Without the app

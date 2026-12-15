@@ -1,4 +1,4 @@
-// FrameZero Studio — retiming: a stretch of the take becomes longer or shorter, and everything in it keeps step (camera, props,
+// Morphist Previs — retiming: a stretch of the take becomes longer or shorter, and everything in it keeps step (camera, props,
 // actions, cuts, notes, markers, speed changes). Used by Claude's tool and by Shift + drag in the timeline.
 import { evaluateClocks } from './clocks.js';
 import { activeCuts } from './presets.js';

@@ -1,4 +1,4 @@
-// FrameZero Studio — Pro multi-track NLE timeline (single <canvas>, zero DOM churn, 60 fps drags).
+// Morphist Previs — Pro multi-track NLE timeline (single <canvas>, zero DOM churn, 60 fps drags).
 //
 // Tracks: SHOTS (cuts) · CAMERA KEYS · LENS / FOCUS (sparklines) · RIG / SHAKE · 3-CLOCK SPEED ·
 //         SUBJECTS / VFX · BEATS / NOTES

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FrameZero Studio — Offline Flipbook Renderer (Headless Chrome + FFmpeg)
+ * Morphist Previs — Offline Flipbook Renderer (Headless Chrome + FFmpeg)
  * Renders zero-dropped-frame 24fps H.264 MP4s (with full 9–64-sample sub-frame
  * shutter motion blur + physical DOF) or 4K PNG stills.
  *

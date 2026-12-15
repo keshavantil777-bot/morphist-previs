@@ -1,4 +1,4 @@
-// FrameZero Studio — invisible reference points on a person, used for framing words, focus and where a prop is carried. NOTHING here
+// Morphist Previs — invisible reference points on a person, used for framing words, focus and where a prop is carried. NOTHING here
 // is ever drawn: a person is one limbless capsule (THE SHAPE LAW). Local space: faces +Z, stands on y = 0, THEIR left is +X.
 const RATIO = { eyes: 0.93, head: 0.93, chin: 0.87, neck: 0.85, shoulder: 0.815, chest: 0.72, waist: 0.6, hips: 0.53, knee: 0.28 };
 const HEAD_W = 0.095, HEAD_H = 0.135, SHOULDER_W = 0.25;   // fractions of the body height

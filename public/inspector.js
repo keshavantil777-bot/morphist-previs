@@ -1,4 +1,4 @@
-// FrameZero Studio — the panel at the top right: everything about the one thing that is picked (a camera move, a camera point,
+// Morphist Previs — the panel at the top right: everything about the one thing that is picked (a camera move, a camera point,
 // a thing in the scene, or what somebody does with it), in plain words. It runs the same operations as Claude's tools.
 import { movesOf, limitsFor, rigAt, evaluateCameraAt, runPhysicsAudit } from './camera_engine.js';
 import { PROFILE_NAMES, RAMPED, resolveProfile } from './profiles.js';

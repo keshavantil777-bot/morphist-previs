@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FrameZero Studio</title>
+  <title>Morphist Previs</title>
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <meta name="theme-color" content="#13151a" />
   <link rel="stylesheet" href="styles.css" />
@@ -21,14 +21,14 @@
   <header class="topbar">
     <div class="brand">
       <img class="brand-icon" src="icon.svg" alt="" width="24" height="24" />
-      <span class="brand-name">FrameZero</span>
+      <span class="brand-name">Morphist Previs</span>
     </div>
 
     <div class="top-group">
       <button id="btnHome" class="btn btn-sm" title="Start screen: new project, recent projects, templates, settings">Home</button>
       <button id="btnProjects" class="btn btn-sm" title="Open, create or copy a project (P)">☰ Projects</button>
       <input id="projectName" class="input-title" type="text" value="alley_chase_hybrid" title="Project name. Renaming saves a new file; the old one stays in Projects" />
-      <button id="btnSaveProject" class="btn btn-sm pro-only" title="Save now (Ctrl+S). FrameZero also saves by itself">Save</button>
+      <button id="btnSaveProject" class="btn btn-sm pro-only" title="Save now (Ctrl+S). Morphist Previs also saves by itself">Save</button>
       <span id="saveState" class="save-state" title="Project save status">—</span>
       <div class="seg-group">
         <button id="btnUndo" class="seg" title="Undo (Ctrl+Z) — covers your edits AND Claude's MCP edits">↶</button>
@@ -596,7 +596,7 @@
   <!-- START SCREEN -->
   <div class="home" id="welcome" style="display:none;" role="dialog" aria-labelledby="welcomeTitle">
     <nav class="home-side">
-      <div class="brand"><img class="brand-icon" src="icon.svg" alt="" width="28" height="28" /><span class="brand-name">FrameZero</span></div>
+      <div class="brand"><img class="brand-icon" src="icon.svg" alt="" width="28" height="28" /><span class="brand-name">Morphist Previs</span></div>
       <button class="btn btn-primary" data-pane="homeNew">+ New project</button>
       <button class="btn" data-pane="homeMain">Recent and templates</button>
       <button id="btnWelcomeProjects" class="btn">All my projects</button>
@@ -613,7 +613,7 @@
       <div class="starter-grid" id="homeMine" hidden></div>
       <div class="section-title">Start from a template</div>
       <div class="starter-grid" id="welcomeStarters"></div>
-      <div class="welcome-claude"><b>Or just ask Claude.</b> Keep this window open and type in a Claude chat: <q>In FrameZero, make the camera circle the person.</q></div>
+      <div class="welcome-claude"><b>Or just ask Claude.</b> Keep this window open and type in a Claude chat: <q>In Morphist Previs, make the camera circle the person.</q></div>
     </div>
     <div class="home-main" id="homeNew" hidden>
       <h1>New project</h1>
@@ -632,7 +632,7 @@
   <!-- HELP -->
   <div class="modal-backdrop" id="helpModal" style="display:none;">
     <div class="modal help" role="dialog" aria-label="Help">
-      <div class="modal-header"><span>How FrameZero works</span><button id="btnCloseHelp" class="btn btn-xs" aria-label="Close">✕</button></div>
+      <div class="modal-header"><span>How Morphist Previs works</span><button id="btnCloseHelp" class="btn btn-xs" aria-label="Close">✕</button></div>
       <div class="help-body" id="helpBody"></div>
       <div class="modal-footer"><button id="btnHelpWelcome" class="btn">Show the start screen</button></div>
     </div>

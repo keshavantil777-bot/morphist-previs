@@ -1,4 +1,4 @@
-// FrameZero Studio — the checks that understand moves and props: how long a move needs at least, whether the camera flies through
+// Morphist Previs — the checks that understand moves and props: how long a move needs at least, whether the camera flies through
 // somebody, whether a prop moves like a hand moves it and stays in that hand, and a suggested fix for everything that is wrong.
 // Called by runPhysicsAudit (camera_engine.js).
 import { movesOf, evaluateCameraAt, limitsFor, rigAt, isHero } from './camera_engine.js';

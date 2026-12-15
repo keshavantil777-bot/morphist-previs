@@ -17,12 +17,12 @@
 
 ## Start it
 ```powershell
-cd "C:\Users\kesha\OneDrive\Desktop\Morphist 3d tool\framezero-studio"
+cd "<folder where you put framezero-studio>"
 npm start            # → http://127.0.0.1:5811
 ```
 Connect Claude Code (it auto-starts the server if it is not running):
 ```powershell
-claude mcp add framezero -- node "C:\Users\kesha\OneDrive\Desktop\Morphist 3d tool\framezero-studio\mcp.mjs"
+claude mcp add framezero -- node "<folder where you put framezero-studio>\mcp.mjs"
 ```
 Run the suites and the stress renders:
 ```powershell

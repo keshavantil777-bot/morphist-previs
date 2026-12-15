@@ -1,4 +1,4 @@
-// FrameZero Studio — Cinema Optical Rendering Engine
+// Morphist Previs — Cinema Optical Rendering Engine
 // 1. Custom View-Z Depth Mask shader (near = white, far = black)
 // 2. Basic-color Hero Pill material ("Middle Gap" — soft clay / flat basic color, zero neon bleed)
 // 3. Real physical Circle-of-Confusion Bokeh Depth of Field (DepthTexture + adaptive Vogel disc)

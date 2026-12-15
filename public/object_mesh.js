@@ -1,4 +1,4 @@
-// FrameZero Studio — builds THE plain primitive of every object and puts an evaluated state (object_engine.js) on it.
+// Morphist Previs — builds THE plain primitive of every object and puts an evaluated state (object_engine.js) on it.
 // SACRED SHAPE LAW (shape_law.js, CLAUDE.md): one primitive per object. Never add a limb, bevel, label, ornament or particle.
 // `size` in metres: [width, height, depth]; round things use width as their diameter. pos = middle of the underside.
 import * as THREE from 'three';

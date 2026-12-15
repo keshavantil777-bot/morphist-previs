@@ -1,4 +1,4 @@
-// FrameZero Studio — object evaluation: where a thing is, how it is turned, how big and how visible, at any time.
+// Morphist Previs — object evaluation: where a thing is, how it is turned, how big and how visible, at any time.
 // One source of truth for the renderer, camera tracking, audit, telemetry, timeline and prompt compiler.
 //
 // An object without `keyframes` moves in a straight line posStart → posEnd over the whole take (story time).

@@ -1,4 +1,4 @@
-// FrameZero Studio — what changed between two versions of a project, in words. Used to tell Claude what a write removed and to
+// Morphist Previs — what changed between two versions of a project, in words. Used to tell Claude what a write removed and to
 // stop it from overwriting work the user did in the window since Claude last looked.
 const s2 = (t) => `${+Number(t).toFixed(2)}s`;
 

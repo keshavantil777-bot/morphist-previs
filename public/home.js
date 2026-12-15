@@ -1,4 +1,4 @@
-// FrameZero Studio — the start screen: recent projects with pictures, templates, a real "New project" dialog and the defaults
+// Morphist Previs — the start screen: recent projects with pictures, templates, a real "New project" dialog and the defaults
 // every new project starts from. Opening or creating something never touches what was open before.
 import { KITS, createStarterScene } from './kits.js';
 import { retime } from './retime.js';
@@ -61,7 +61,7 @@ export function initHome(host) {
     <label class="field"><span>Camera sensor</span><select data-s="sensor">${opts(Object.fromEntries(Object.entries(SENSORS).map(([k, s]) => [k, s.name])), d.sensor || 'full_frame')}</select></label>
     <label class="field"><span>Look</span><select data-s="look">${opts(LOOKS, d.look || 'hybrid')}</select></label><label class="field"><span>Guide lines</span><select data-s="overlay">${opts(GUIDES, d.overlay || 'thirds')}</select></label>
     <label class="field"><span>Color of the first person</span><select data-s="heroColor">${opts(Object.fromEntries(BASIC_PALETTE.map(c => [c.hex, c.name])), d.heroColor || BASIC_PALETTE[0].hex)}</select></label>
-    <label class="field"><span>When FrameZero opens</span><select id="prefStart">${opts({ home: 'Show this start screen', resume: 'Go on with the last project' }, profile().startWith || 'home')}</select></label>`}`;
+    <label class="field"><span>When Morphist Previs opens</span><select id="prefStart">${opts({ home: 'Show this start screen', resume: 'Go on with the last project' }, profile().startWith || 'home')}</select></label>`}`;
   const read = (root) => Object.fromEntries([...root.querySelectorAll('[data-s]')].filter(e => e.value !== '').map(e => [e.dataset.s, ['fps', 'duration', 'lens'].includes(e.dataset.s) ? Number(e.value) : e.value]));
 
   async function build(id) {

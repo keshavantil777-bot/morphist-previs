@@ -1,4 +1,4 @@
-// FrameZero Studio — Cinema Sensors, Rigs, Basic Palette, 13 Camera Moves & Starter Scenes
+// Morphist Previs — Cinema Sensors, Rigs, Basic Palette, 13 Camera Moves & Starter Scenes
 import { conformObject } from './shape_law.js';
 import { OBJECT_KINDS, CUE_SHAPES, LIGHT_ROLES, RENDER_IN, OBJECT_EASINGS } from './object_engine.js';
 import { MOVE_TYPES, AIM_MODES } from './moves.js';
@@ -525,7 +525,7 @@ const isObj = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
  * left untouched (live sync compares JSON snapshots). Throws when the input is not a project object at all.
  */
 export function repairProject(p) {
-  if (!isObj(p)) throw new Error('Not a FrameZero project');
+  if (!isObj(p)) throw new Error('Not a Morphist Previs project');
   const num = (o, k, dflt, ok = () => true) => {
     if (typeof o[k] === 'number' && Number.isFinite(o[k]) && ok(o[k])) return;
     const v = typeof o[k] === 'string' && o[k].trim() ? Number(o[k]) : NaN;
