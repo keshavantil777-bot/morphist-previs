@@ -48,7 +48,8 @@ Not built: storyboard→project, external model API dispatch — ask before addi
 
 ## Run / Test
 ```
-npm test                  # tests/run_all.mjs → app, robust, studio (UI), mcp (stdio), previz (objects, loops, fit), acceptance (sneaker loop, ≤ 8 calls), motion, **shapes (the shape lock)**
+npm test                  # tests/run_all.mjs → app, robust, studio (UI), mcp (stdio), previz (objects, loops, fit), acceptance (sneaker loop, ≤ 8 calls), motion, fixes, **shapes (the shape lock)**, engine, fields
+node tests/test_engine.mjs   # the engine alone: no server, no MCP, no browser (ENGINE_DIR=… runs it on another app's copy of public/)
 npm run qa -- qa_screenshots/<dir>   # stress variations A–E via MCP → stills, sheets, MP4s, UI shots
 claude mcp add framezero -- node "<repo>/mcp.mjs"   # MCP (auto-starts serve.mjs if it is not running)
 npm run install-app       # builds "Morphist Previs.exe" (csc) + desktop shortcut; node app/make_assets.mjs remakes the icon
@@ -193,6 +194,8 @@ never leaks into later shots); story time carries across cuts.
   backward compatible (render.mjs, tests and the MCP bridge depend on it). Servers bind to `127.0.0.1` only.
 - Edit large files with uniqueness-checked replacements (a splice once silently deleted a block of app.js).
 - Keep project JSON schema backward compatible; new fields must be optional with defaults.
+- **Unknown fields are kept** (other apps store their own, e.g. `ref` on an object): repair, every op, the server and the window
+  must pass them through. Locked by `tests/test_fields.mjs`; never loosen it. Name new fields so they cannot clash (no `ref`, no `prodstage`).
 - Change take length only through `setDuration()` (keeps subject speed); read cuts through `activeCuts()` (cuts past a
   shortened take stay in the JSON). New keys store `keyRoll`, never `roll` (which includes automatic FPV banking).
 - Audit speed / rotation come from `peakMotion()` (48 Hz); `evaluateClocks` caches its integrals per warp set.
